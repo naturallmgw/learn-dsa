@@ -1,0 +1,736 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Big-O and complexity"
+module: a2
+meta: about 55 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "Big-O is how programmers say how an algorithm's work grows with the size of its input. This stop shows how to count steps, why constants and small terms are dropped, what O, Omega and Theta each promise, how best, worst and average cases differ, and how to turn an input size into a time estimate before you write a line of code."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>Six ways for work to grow
+
+<Fig name="a2-growth" wide caption="<b>Left:</b> how many steps six common running times need as <i>n</i> grows from 1 to 40; 2ⁿ leaves the chart almost at once. <b>Right:</b> what happens to each when the input doubles. Constant and logarithmic times barely notice, linear time doubles, quadratic time quadruples, and exponential time squares." />
+
+Three ideas carry this stop:
+
+1. **Count steps, not seconds.** Seconds depend on the machine, the compiler and what else is running. The number of basic steps (comparisons, additions, memory reads) depends only on the algorithm and the input, so that's what we analyse.
+2. **Keep only the part that grows fastest.** A program doing 3*n*² + 50*n* + 7 steps behaves like *n*² once *n* is large: at *n* = 10,000 the 3*n*² part is 300 million and everything else is half a million. Big-O keeps the *n*² and drops both the 3 and the rest.
+3. **Big-O is a promise about the worst case unless you say otherwise.** "Linear search is O(*n*)" means: however unlucky the input, the steps grow no faster than *n*. Sometimes you also want the best case or the average, and those get their own words.
+
+## <span class="sec-tag">The idea</span>From counting to Big-O
+
+### Counting steps
+
+Take a function that sums an array:
+
+```python
+def total(a):
+    s = 0              # 1 step
+    for x in a:        # the body runs n times
+        s += x         # 1 step each time
+    return s           # 1 step
+```
+
+It does about *n* + 2 steps. We never need the exact constant: whether `s += x` counts as one step or three (load, add, store), the total is still "some constant times *n*, plus a constant". That shape is what matters.
+
+Now two nested loops over the same array:
+
+```python
+for i in range(n):
+    for j in range(n):
+        work()         # runs n * n times
+```
+
+The inner body runs *n*² times. If the inner loop starts at `i + 1` instead, it runs *n*(*n* − 1)/2 times, which is still a constant (½) times *n*² minus smaller terms: also quadratic.
+
+### The definition
+
+We say *f*(*n*) is **O(*g*(*n*))** if there are constants *c* > 0 and *n*₀ such that *f*(*n*) ≤ *c*·*g*(*n*) for every *n* ≥ *n*₀. In words: beyond some size, *f* never grows faster than a constant multiple of *g*. For 3*n*² + 50*n* + 7 we can take *c* = 4 and *n*₀ = 51: from there on, 50*n* + 7 is less than *n*², so the whole thing is below 4*n*².
+
+Two companion symbols complete the set:
+
+| Symbol | Read as | Means | Like |
+|---|---|---|---|
+| O(*g*) | "big O of g" | grows **no faster** than *g* (upper bound) | ≤ |
+| Ω(*g*) | "big Omega of g" | grows **at least as fast** as *g* (lower bound) | ≥ |
+| Θ(*g*) | "big Theta of g" | grows **exactly like** *g*, up to constants (both) | = |
+
+Strictly, binary search is O(*n*) too, because *n* is an upper bound on log *n*, just a loose one. In practice people say "O" and mean the tightest bound they know, which is really Θ. This course does the same, and uses Θ when the difference matters.
+
+### The rules you'll use every day
+
+- **Drop constant factors.** O(5*n*) = O(*n*); O(*n*/2) = O(*n*).
+- **Keep the dominant term.** O(*n*² + *n* log *n* + 100) = O(*n*²).
+- **Sequence adds, nesting multiplies.** A loop of *n* followed by a loop of *m* is O(*n* + *m*). A loop of *n* containing a loop of *m* is O(*n*·*m*).
+- **Different inputs get different letters.** Comparing every word in a list of *n* words with every word in a list of *m* words is O(*n*·*m*), not O(*n*²).
+- **Logarithm bases don't matter.** log₂ *n* and log₁₀ *n* differ by a constant factor (about 3.32), so we just write log *n*.
+- **Library calls have costs too.** `sorted(a)` is O(*n* log *n*), `x in some_list` is O(*n*), `x in some_set` is O(1) on average, and slicing `a[i:j]` copies *j* − *i* items.
+
+### The common classes
+
+| Class | Name | Typical source | Steps for *n* = 1,000,000 |
+|---|---|---|---|
+| O(1) | constant | array index, hash look-up | 1 |
+| O(log *n*) | logarithmic | binary search, balanced tree step | 20 |
+| O(*n*) | linear | one pass over the data | 10⁶ |
+| O(*n* log *n*) | linearithmic | good sorting, divide and conquer | 2 × 10⁷ |
+| O(*n*²) | quadratic | all pairs | 10¹² |
+| O(*n*³) | cubic | all triples, naive matrix product | 10¹⁸ |
+| O(2ⁿ) | exponential | all subsets | unthinkable past *n* ≈ 50 |
+| O(*n*!) | factorial | all orderings | unthinkable past *n* ≈ 12 |
+
+### Best, worst and average case
+
+The same algorithm can do very different amounts of work on different inputs of the same size. Linear search for `x` in an array of *n* items:
+
+- **Best case:** `x` is first: 1 comparison, Θ(1).
+- **Worst case:** `x` is last or missing: *n* comparisons, Θ(*n*).
+- **Average case:** if `x` is present and equally likely to be anywhere, (*n* + 1)/2 comparisons on average, still Θ(*n*).
+
+Worst case is the default because it's a guarantee. Average case needs an assumption about what inputs look like, and real inputs often break that assumption (quicksort's average is great, but already-sorted input used to make naive versions quadratic). Best case is rarely useful on its own: almost every algorithm is fast on some lucky input.
+
+### From size to time: the estimate that saves you
+
+A compiled C or C++ program does very roughly **10⁸ to 10⁹ simple steps per second**; Python does roughly **10⁷**. So before coding, plug the input size into your complexity:
+
+| Input size *n* | Fine in C/C++ | Fine in Python |
+|---|---|---|
+| up to about 12 | O(*n*!) | O(*n*!) for *n* ≤ 9 |
+| up to about 25 | O(2ⁿ) | O(2ⁿ) for *n* ≤ 20 |
+| up to about 500 | O(*n*³) | O(*n*³) for *n* ≤ 200 |
+| up to about 10,000 | O(*n*²) | O(*n*²) for *n* ≤ 3,000 |
+| up to about 10⁶ to 10⁷ | O(*n* log *n*) | O(*n* log *n*) for *n* ≤ 10⁶ |
+| 10⁸ and more | O(*n*) or O(log *n*) | O(*n*) with built-ins only |
+
+This table is the single most useful tool in competitive programming and interviews. If a problem says *n* ≤ 200,000, it's telling you that O(*n*²) won't do and O(*n* log *n*) will.
+
+<Callout kind="warn" title="Hidden loops">
+The most common Big-O mistake is a loop you can't see. <code>if x in my_list</code> inside a loop is a nested loop. So is <code>s = s + ch</code> building a string in a loop in Python or Java (each addition copies the whole string), <code>list.insert(0, x)</code>, <code>list.pop(0)</code>, and <code>strlen(s)</code> in a C loop condition. Each one turns O(<i>n</i>) into O(<i>n</i>²).
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Double the input, again and again
+
+<Viz kind="growth-doubling" args="8" caption="Each step doubles n and adds a column. Watch the ratio between neighbouring columns: about 1 for log n, exactly 2 for n, a little over 2 for n log n, 4 for n², and 2ⁿ squares itself. Start from a different n to see the same ratios." />
+
+## <span class="sec-tag">The code</span>Counting steps for real
+
+The first program runs six pieces of code with very different shapes and counts how many times each innermost line executes, for *n* = 10, 20, 40 and 80. It counts instead of timing, so all three languages print exactly the same table. Look down each column: the ratios as *n* doubles tell you the complexity without any algebra.
+
+<Code title="1. Count the steps of six loop shapes">
+
+```c
+#include <stdio.h>
+
+long constant_work(long n)  { (void)n; return 1; }
+
+long log_work(long n) {          // halve until nothing is left
+    long steps = 0;
+    for (long k = n; k > 0; k /= 2) steps++;
+    return steps;
+}
+
+long linear_work(long n) {
+    long steps = 0;
+    for (long i = 0; i < n; i++) steps++;
+    return steps;
+}
+
+long nlogn_work(long n) {        // a log loop inside a linear loop
+    long steps = 0;
+    for (long i = 0; i < n; i++)
+        for (long k = n; k > 0; k /= 2) steps++;
+    return steps;
+}
+
+long quadratic_work(long n) {    // every pair i < j
+    long steps = 0;
+    for (long i = 0; i < n; i++)
+        for (long j = i + 1; j < n; j++) steps++;
+    return steps;
+}
+
+long cubic_work(long n) {        // every triple i < j < k
+    long steps = 0;
+    for (long i = 0; i < n; i++)
+        for (long j = i + 1; j < n; j++)
+            for (long k = j + 1; k < n; k++) steps++;
+    return steps;
+}
+
+int main(void) {
+    const char *names[] = {"O(1)", "O(log n)", "O(n)", "O(n log n)", "O(n^2)", "O(n^3)"};
+    long (*f[])(long) = {constant_work, log_work, linear_work, nlogn_work, quadratic_work, cubic_work};
+    long sizes[] = {10, 20, 40, 80};
+    printf("%-11s", "n =");
+    for (int s = 0; s < 4; s++) printf("%10ld", sizes[s]);
+    printf("   last/previous\n");
+    for (int i = 0; i < 6; i++) {
+        printf("%-11s", names[i]);
+        long prev = 0, cur = 0;
+        for (int s = 0; s < 4; s++) { prev = cur; cur = f[i](sizes[s]); printf("%10ld", cur); }
+        printf("   %.2f\n", (double)cur / prev);
+    }
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <functional>
+#include <string>
+#include <vector>
+using namespace std;
+
+int main() {
+    // each entry: a name and a function that counts the steps of one loop shape
+    vector<pair<string, function<long(long)>>> shapes = {
+        {"O(1)", [](long) { return 1L; }},
+        {"O(log n)", [](long n) { long s = 0; for (long k = n; k > 0; k /= 2) s++; return s; }},
+        {"O(n)", [](long n) { long s = 0; for (long i = 0; i < n; i++) s++; return s; }},
+        {"O(n log n)", [](long n) {
+            long s = 0;
+            for (long i = 0; i < n; i++)
+                for (long k = n; k > 0; k /= 2) s++;
+            return s; }},
+        {"O(n^2)", [](long n) {
+            long s = 0;
+            for (long i = 0; i < n; i++)
+                for (long j = i + 1; j < n; j++) s++;
+            return s; }},
+        {"O(n^3)", [](long n) {
+            long s = 0;
+            for (long i = 0; i < n; i++)
+                for (long j = i + 1; j < n; j++)
+                    for (long k = j + 1; k < n; k++) s++;
+            return s; }},
+    };
+    vector<long> sizes = {10, 20, 40, 80};
+    printf("%-11s", "n =");
+    for (long n : sizes) printf("%10ld", n);
+    printf("   last/previous\n");
+    for (auto& [name, f] : shapes) {
+        printf("%-11s", name.c_str());
+        long prev = 0, cur = 0;
+        for (long n : sizes) { prev = cur; cur = f(n); printf("%10ld", cur); }
+        printf("   %.2f\n", (double)cur / prev);
+    }
+}
+```
+
+```python
+def constant_work(n):
+    return 1
+
+
+def log_work(n):            # halve until nothing is left
+    steps, k = 0, n
+    while k > 0:
+        steps += 1
+        k //= 2
+    return steps
+
+
+def linear_work(n):
+    return sum(1 for _ in range(n))
+
+
+def nlogn_work(n):          # a log loop inside a linear loop
+    return sum(log_work(n) for _ in range(n))
+
+
+def quadratic_work(n):      # every pair i < j
+    return sum(1 for i in range(n) for j in range(i + 1, n))
+
+
+def cubic_work(n):          # every triple i < j < k
+    return sum(1 for i in range(n) for j in range(i + 1, n) for k in range(j + 1, n))
+
+
+shapes = [("O(1)", constant_work), ("O(log n)", log_work), ("O(n)", linear_work),
+          ("O(n log n)", nlogn_work), ("O(n^2)", quadratic_work), ("O(n^3)", cubic_work)]
+sizes = [10, 20, 40, 80]
+print(f"{'n =':<11}" + "".join(f"{n:10d}" for n in sizes) + "   last/previous")
+for name, f in shapes:
+    counts = [f(n) for n in sizes]
+    print(f"{name:<11}" + "".join(f"{c:10d}" for c in counts) + f"   {counts[-1] / counts[-2]:.2f}")
+```
+
+```text
+n =                10        20        40        80   last/previous
+O(1)                1         1         1         1   1.00
+O(log n)            4         5         6         7   1.17
+O(n)               10        20        40        80   2.00
+O(n log n)         40       100       240       560   2.33
+O(n^2)             45       190       780      3160   4.05
+O(n^3)            120      1140      9880     82160   8.32
+```
+
+</Code>
+
+Read the last column. Doubling *n* multiplies linear work by exactly 2 and quadratic and cubic work by roughly 4 and 8 (a little more, because *n*(*n* − 1)/2 is slightly below *n*²/2 for small *n* and the gap shrinks as *n* grows). The log loop adds just 1 step per doubling, so its ratio drifts towards 1. Notice that O(*n* log *n*) is only slightly worse than linear, which is why it's such a good place to land.
+
+The second program shows best, worst and average case for linear search, by counting comparisons for every possible position of the target in an array of 1,000 items, plus a missing target.
+
+<Code title="2. Best, worst and average case of linear search">
+
+```c
+#include <stdio.h>
+
+// returns the number of comparisons made; *found gets the index or -1
+int linear_search(const int *a, int n, int x, int *found) {
+    int comparisons = 0;
+    for (int i = 0; i < n; i++) {
+        comparisons++;
+        if (a[i] == x) { *found = i; return comparisons; }
+    }
+    *found = -1;
+    return comparisons;
+}
+
+int main(void) {
+    enum { N = 1000 };
+    int a[N];
+    for (int i = 0; i < N; i++) a[i] = 3 * i + 1;        // 1, 4, 7, ...
+    int pos, best = N + 1, worst = 0;
+    long total = 0;
+    for (int i = 0; i < N; i++) {                         // search for each item in turn
+        int c = linear_search(a, N, a[i], &pos);
+        total += c;
+        if (c < best) best = c;
+        if (c > worst) worst = c;
+    }
+    printf("present: best %d, worst %d, average %.1f comparisons\n", best, worst, (double)total / N);
+    int c = linear_search(a, N, 2, &pos);                 // 2 is not in the array
+    printf("missing: %d comparisons, index %d\n", c, pos);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+// returns {index or -1, number of comparisons}
+pair<int, int> linear_search(const vector<int>& a, int x) {
+    int comparisons = 0;
+    for (size_t i = 0; i < a.size(); i++) {
+        comparisons++;
+        if (a[i] == x) return {(int)i, comparisons};
+    }
+    return {-1, comparisons};
+}
+
+int main() {
+    const int N = 1000;
+    vector<int> a(N);
+    for (int i = 0; i < N; i++) a[i] = 3 * i + 1;        // 1, 4, 7, ...
+    int best = N + 1, worst = 0;
+    long total = 0;
+    for (int x : a) {                                     // search for each item in turn
+        int c = linear_search(a, x).second;
+        total += c;
+        best = min(best, c);
+        worst = max(worst, c);
+    }
+    printf("present: best %d, worst %d, average %.1f comparisons\n", best, worst, (double)total / N);
+    auto [pos, c] = linear_search(a, 2);                  // 2 is not in the array
+    printf("missing: %d comparisons, index %d\n", c, pos);
+}
+```
+
+```python
+def linear_search(a, x):
+    """Return (index or -1, number of comparisons)."""
+    comparisons = 0
+    for i, v in enumerate(a):
+        comparisons += 1
+        if v == x:
+            return i, comparisons
+    return -1, comparisons
+
+
+N = 1000
+a = [3 * i + 1 for i in range(N)]                 # 1, 4, 7, ...
+counts = [linear_search(a, x)[1] for x in a]      # search for each item in turn
+print(f"present: best {min(counts)}, worst {max(counts)}, average {sum(counts) / N:.1f} comparisons")
+pos, c = linear_search(a, 2)                      # 2 is not in the array
+print(f"missing: {c} comparisons, index {pos}")
+```
+
+```text
+present: best 1, worst 1000, average 500.5 comparisons
+missing: 1000 comparisons, index -1
+```
+
+</Code>
+
+The average, 500.5, is exactly (*n* + 1)/2. Halving the work is a constant factor, so the average case is still Θ(*n*).
+
+<Callout kind="lang">
+Python's <code>min</code>, <code>max</code>, <code>sum</code> and <code>x in list</code> are each a hidden O(<i>n</i>) loop, written in C so they're fast, but still linear. C++'s <code>std::find</code> and <code>std::count</code> are the same. A loop that calls one of them on every iteration is quadratic.
+</Callout>
+
+## <span class="sec-tag">Costs at a glance</span>Rules of thumb
+
+| You see | It costs |
+|---|---|
+| a single loop over *n* items | O(*n*) |
+| a loop that halves or doubles its counter | O(log *n*) |
+| a loop inside a loop, both over *n* | O(*n*²) |
+| a loop of *n* calling an O(log *n*) operation | O(*n* log *n*) |
+| sorting | O(*n* log *n*) |
+| trying every subset of *n* items | O(2ⁿ) |
+| trying every ordering of *n* items | O(*n*!) |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="Pair with a given sum">
+
+Write `has_pair_sum(nums, target)` that returns `True` if two different positions hold numbers adding up to `target`. The starter checks every pair, which is O(*n*²) and too slow for the 200,000-number test. Use a set of numbers seen so far: for each `x`, is `target - x` already there?
+
+```python
+def has_pair_sum(nums, target):
+    n = len(nums)
+    for i in range(n):
+        for j in range(i + 1, n):
+            if nums[i] + nums[j] == target:
+                return True
+    return False
+```
+
+```python
+has_pair_sum([2, 7, 11, 15], 9) ==> True
+has_pair_sum([2, 7, 11, 15], 10) ==> False
+has_pair_sum([5], 10) ==> False
+has_pair_sum([5, 5], 10) ==> True
+has_pair_sum([-3, 4, 1], 1) ==> True
+big = list(range(0, 400000, 2))
+has_pair_sum(big, 1) ==> False
+has_pair_sum(big, 799994) ==> True
+```
+
+<details>
+<summary>Solution</summary>
+
+One pass with a set is O(*n*) on average. Checking `target - x` **before** adding `x` stops a single 5 from pairing with itself when the target is 10.
+
+<Code title="Pair with a given sum: solution">
+
+```c
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+// open-addressing set of ints, sized for n items
+typedef struct { int *slot; bool *used; unsigned mask; } Set;
+static unsigned h(int x, unsigned mask) { return ((unsigned)x * 2654435761u) & mask; }
+bool set_has(const Set *s, int x) {
+    for (unsigned i = h(x, s->mask); s->used[i]; i = (i + 1) & s->mask)
+        if (s->slot[i] == x) return true;
+    return false;
+}
+void set_add(Set *s, int x) {
+    unsigned i = h(x, s->mask);
+    while (s->used[i] && s->slot[i] != x) i = (i + 1) & s->mask;
+    s->used[i] = true; s->slot[i] = x;
+}
+
+bool has_pair_sum(const int *nums, int n, int target) {
+    unsigned cap = 2;
+    while (cap < 2u * (unsigned)n) cap *= 2;
+    Set s = {malloc(cap * sizeof(int)), calloc(cap, sizeof(bool)), cap - 1};
+    bool found = false;
+    for (int i = 0; i < n && !found; i++) {
+        if (set_has(&s, target - nums[i])) found = true;
+        set_add(&s, nums[i]);
+    }
+    free(s.slot); free(s.used);
+    return found;
+}
+
+int main(void) {
+    int a[] = {2, 7, 11, 15}, b[] = {5, 5};
+    printf("%d %d %d\n", has_pair_sum(a, 4, 9), has_pair_sum(a, 4, 10), has_pair_sum(b, 2, 10));
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <unordered_set>
+#include <vector>
+using namespace std;
+
+bool has_pair_sum(const vector<int>& nums, int target) {
+    unordered_set<int> seen;
+    for (int x : nums) {
+        if (seen.count(target - x)) return true;
+        seen.insert(x);
+    }
+    return false;
+}
+
+int main() {
+    vector<int> a = {2, 7, 11, 15};
+    printf("%d %d %d\n", has_pair_sum(a, 9), has_pair_sum(a, 10), has_pair_sum({5, 5}, 10));
+}
+```
+
+```python
+def has_pair_sum(nums, target):
+    seen = set()
+    for x in nums:
+        if target - x in seen:
+            return True
+        seen.add(x)
+    return False
+
+
+a = [2, 7, 11, 15]
+print(int(has_pair_sum(a, 9)), int(has_pair_sum(a, 10)), int(has_pair_sum([5, 5], 10)))
+```
+
+```text
+1 0 1
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="Best stretch of days">
+
+`gains` holds the daily change in a stock price. Write `best_stretch(gains)` that returns the largest total of any run of **consecutive** days (at least one day). The starter tries every start and end and re-adds the run each time: O(*n*³). Get it to O(*n*). Hint: walk once, keeping the best total of a run that **ends today**; a run ending today either continues yesterday's best run or starts fresh today.
+
+```python
+def best_stretch(gains):
+    best = gains[0]
+    n = len(gains)
+    for i in range(n):
+        for j in range(i, n):
+            best = max(best, sum(gains[i:j + 1]))
+    return best
+```
+
+```python
+best_stretch([2, -5, 3, 1, -2, 4, -1]) ==> 6
+best_stretch([-3, -1, -2]) ==> -1
+best_stretch([5]) ==> 5
+best_stretch([1, 2, 3]) ==> 6
+best_stretch([4, -10, 4]) ==> 4
+big = [(-1) ** i * (i % 97) for i in range(100000)]
+best_stretch(big) ==> 144
+```
+
+<details>
+<summary>Solution</summary>
+
+This is Kadane's algorithm. `here` is the best total of a run ending at the current day: either today alone, or yesterday's best run plus today, whichever is bigger. The answer is the largest `here` ever seen. One pass, O(*n*) time, O(1) memory. The dynamic programming line returns to this idea.
+
+<Code title="Best stretch of days: solution">
+
+```c
+#include <stdio.h>
+
+long best_stretch(const int *g, int n) {
+    long here = g[0], best = g[0];
+    for (int i = 1; i < n; i++) {
+        here = here + g[i] > g[i] ? here + g[i] : g[i];
+        if (here > best) best = here;
+    }
+    return best;
+}
+
+int main(void) {
+    int a[] = {2, -5, 3, 1, -2, 4, -1}, b[] = {-3, -1, -2};
+    printf("%ld %ld\n", best_stretch(a, 7), best_stretch(b, 3));
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+long best_stretch(const vector<int>& g) {
+    long here = g[0], best = g[0];
+    for (size_t i = 1; i < g.size(); i++) {
+        here = max<long>(g[i], here + g[i]);
+        best = max(best, here);
+    }
+    return best;
+}
+
+int main() {
+    printf("%ld %ld\n", best_stretch({2, -5, 3, 1, -2, 4, -1}), best_stretch({-3, -1, -2}));
+}
+```
+
+```python
+def best_stretch(gains):
+    here = best = gains[0]
+    for g in gains[1:]:
+        here = max(g, here + g)
+        best = max(best, here)
+    return best
+
+
+print(best_stretch([2, -5, 3, 1, -2, 4, -1]), best_stretch([-3, -1, -2]))
+```
+
+```text
+6 -1
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Answer many questions fast">
+
+Write `count_at_most(nums, queries)` that returns a list: for each query `q`, how many numbers in `nums` are ≤ `q`. With 50,000 numbers and 50,000 queries, the starter's O(*n* × *q*) is 2.5 billion steps. Sort `nums` once (O(*n* log *n*)), then answer each query in O(log *n*) with `bisect.bisect_right` from Python's `bisect` module, which finds where `q` would go in a sorted list.
+
+```python
+def count_at_most(nums, queries):
+    return [sum(1 for x in nums if x <= q) for q in queries]
+```
+
+```python
+count_at_most([5, 1, 3, 3], [0, 1, 3, 10]) ==> [0, 1, 3, 4]
+count_at_most([], [1, 2]) ==> [0, 0]
+count_at_most([2, 2, 2], [2]) ==> [3]
+count_at_most([-5, 0, 5], [-1, 4]) ==> [1, 2]
+nums = [(i * 7919) % 100003 for i in range(50000)]
+qs = list(range(0, 100003, 2))[:50000]
+r = count_at_most(nums, qs)
+(r[0], r[100], r[-1]) ==> (1, 101, 49998)
+```
+
+<details>
+<summary>Solution</summary>
+
+After sorting, the numbers ≤ `q` form a prefix of the list, and the length of that prefix is the position where `q` would be inserted after any equal values. Binary search finds it in O(log *n*), so the total is O((*n* + *q*) log *n*). C++ calls this `upper_bound`; in C we write the binary search by hand (the Searching and sorting line explains it).
+
+<Code title="Answer many questions fast: solution">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+static int cmp(const void *x, const void *y) { int a = *(const int *)x, b = *(const int *)y; return (a > b) - (a < b); }
+
+// first position whose value is > q (so it equals the count of values <= q)
+int upper_bound(const int *a, int n, int q) {
+    int lo = 0, hi = n;
+    while (lo < hi) {
+        int mid = lo + (hi - lo) / 2;
+        if (a[mid] <= q) lo = mid + 1; else hi = mid;
+    }
+    return lo;
+}
+
+int main(void) {
+    int nums[] = {5, 1, 3, 3}, qs[] = {0, 1, 3, 10};
+    qsort(nums, 4, sizeof nums[0], cmp);
+    for (int i = 0; i < 4; i++) printf("%d ", upper_bound(nums, 4, qs[i]));
+    printf("\n");
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+vector<int> count_at_most(vector<int> nums, const vector<int>& queries) {
+    sort(nums.begin(), nums.end());
+    vector<int> out;
+    for (int q : queries)
+        out.push_back(upper_bound(nums.begin(), nums.end(), q) - nums.begin());
+    return out;
+}
+
+int main() {
+    for (int c : count_at_most({5, 1, 3, 3}, {0, 1, 3, 10})) printf("%d ", c);
+    printf("\n");
+}
+```
+
+```python
+from bisect import bisect_right
+
+
+def count_at_most(nums, queries):
+    s = sorted(nums)
+    return [bisect_right(s, q) for q in queries]
+
+
+print(*count_at_most([5, 1, 3, 3], [0, 1, 3, 10]), "")
+```
+
+```text
+0 1 3 4 
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'A function does 4n² + 100n + 5000 steps. What is its Big-O?', o:['O(4n²)','O(n²)','O(n² + n)','O(5000)'], a:1, w:'Drop constant factors and keep only the fastest-growing term.'},
+{q:'Which grows fastest as n becomes large?', o:['n log n','n^1.5','100n','log(n)²'], a:1, w:'n^1.5 = n × √n, and √n eventually beats log n, so n^1.5 grows faster than n log n.'},
+{q:'A loop over n items calls a function that does a binary search over m items. What does the loop cost?', o:['O(n + m)','O(n log m)','O(n m)','O(log(n m))'], a:1, w:'Nesting multiplies: n iterations, each costing O(log m).'},
+{q:'A problem allows n up to 200,000 and a time limit of one second in C++. Which complexity is safe?', o:['O(n³)','O(n²)','O(n log n)','O(2ⁿ)'], a:2, w:'n² would be 4 × 10¹⁰ steps, far too many. n log n is about 3.5 million.'},
+{q:'"Quicksort is O(n log n) on average" makes a claim about...', o:['every input','the worst input','inputs drawn from some assumed distribution (or random pivots)','the best input'], a:2, w:'An average-case bound depends on an assumption about how inputs (or random choices) are distributed. Its worst case is O(n²).'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Name the cost.** Give the Big-O of each, in terms of *n*: (a) `for i in range(n): for j in range(10): work()`; (b) `i = 1; while i < n: i *= 3`; (c) `for i in range(n): for j in range(i): work()`; (d) a loop of *n* iterations, each doing `x in my_list` on a list of length *n*.
+
+<details>
+<summary>Answer</summary>
+
+(a) O(*n*): the inner loop is a constant 10. (b) O(log *n*): *i* triples each time, so it takes about log₃ *n* steps. (c) O(*n*²): 0 + 1 + … + (*n* − 1) = *n*(*n* − 1)/2. (d) O(*n*²): the membership test is a hidden linear loop.
+
+</details>
+
+**2. Prove a bound.** Show that 2*n* + 10 is O(*n*) by giving *c* and *n*₀, and explain why *n*² is not O(*n*).
+
+<details>
+<summary>Answer</summary>
+
+Take *c* = 3, *n*₀ = 10: for *n* ≥ 10, 2*n* + 10 ≤ 2*n* + *n* = 3*n*. For *n*² ≤ *c*·*n* we'd need *n* ≤ *c* for all large *n*, but whatever constant *c* you pick, *n* = *c* + 1 breaks it. So no constant works.
+
+</details>
+
+**3. Estimate before coding.** You have 10⁵ customers and must report, for every pair, whether they share a postcode. A friend writes the double loop in Python. Estimate how long it will take, and suggest a faster plan.
+
+<details>
+<summary>Answer</summary>
+
+About 5 × 10⁹ pairs at about 10⁷ steps a second is roughly 500 seconds, over eight minutes. Better: group customers by postcode with a dictionary (O(*n*)), then each group of size *k* has *k*(*k* − 1)/2 sharing pairs, which you can count instantly or list only if you really need them.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+Loops are easy to count. Recursion is harder, because a function's cost is defined in terms of itself. The next stop shows how to write that down as a recurrence and solve it with recursion trees and the master theorem.

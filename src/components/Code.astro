@@ -8,9 +8,10 @@
 //   </Code>
 // tools/check.py compiles and runs all three and checks each prints exactly the text fence.
 // stdin: text fed to all three programs (\n for new lines).
-const { title, stdin = '', note } = Astro.props;
+// mask: a regular expression for parts that change from run to run (timings); the output shown is a sample run.
+const { title, stdin = '', note, mask } = Astro.props;
 ---
-<div class="code3" data-stdin={stdin}>
+<div class="code3" data-stdin={stdin} data-sample={mask ? '1' : undefined}>
   <div class="c3-h"><span class="c3-t">{title}</span>{note && <span class="c3-note">{note}</span>}</div>
   <div class="c3-body"><slot /></div>
 </div>

@@ -1,0 +1,729 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Recursion"
+module: a5
+meta: about 55 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "A recursive function solves a problem by solving smaller copies of the same problem. This stop shows how to write one (base case, recursive case, trust), what the call stack does while it runs, when to turn recursion into a loop, and works through power, palindromes, the Tower of Hanoi and flood fill in all three languages."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>Down to the base case and back up
+
+<Fig name="a5-stack" wide caption="<b>Left:</b> <code>fact(4)</code> calls <code>fact(3)</code>, which calls <code>fact(2)</code>, and so on. Each call waits in its own stack frame with its own <code>n</code>. <b>Right:</b> when <code>fact(0)</code> returns 1, the frames finish one by one from the top, each multiplying by its own <code>n</code>, until <code>fact(4)</code> returns 24. The deepest the stack gets is the space the recursion costs." />
+
+Three ideas carry this stop:
+
+1. **Every recursive function has a base case and a recursive case.** The base case answers the smallest inputs directly. The recursive case reduces the problem to a smaller one and builds the answer from it. Missing or unreachable base cases mean infinite recursion and a crash.
+2. **Trust the recursive call.** When writing `fact(n)`, assume `fact(n − 1)` already works and only ask: how do I get `fact(n)` from it? This "leap of faith" is mathematical induction in disguise, and it's what makes recursive code short.
+3. **Each call gets its own frame on the call stack.** Local variables live in the frame, so every active call keeps its own `n`. Deep recursion uses memory and can overflow the stack; then you convert it into a loop, usually with an explicit stack.
+
+## <span class="sec-tag">The idea</span>Thinking recursively
+
+### The recipe
+
+1. **Define the function precisely**, including what it returns for every allowed input. "`total(a, i)` returns the sum of `a[i:]`" is precise; "adds things up" isn't.
+2. **Find the base case**: an input so small the answer is obvious (an empty list, `n == 0`, a single character).
+3. **Find the recursive case**: express the answer for this input using the answer for a strictly smaller input.
+4. **Check progress**: every recursive call must move towards a base case. `fact(n − 1)` does; `fact(n)` doesn't.
+
+### Examples, smallest first
+
+| Problem | Base case | Recursive case |
+|---|---|---|
+| *n*! | 0! = 1 | *n*! = *n* × (*n* − 1)! |
+| sum of a list | empty list → 0 | first + sum of the rest |
+| *x*ⁿ, fast | *x*⁰ = 1 | *x*ⁿ = (*x*^(*n*/2))², times *x* if *n* is odd |
+| is `s` a palindrome? | length ≤ 1 → yes | first = last, and the middle is a palindrome |
+| Tower of Hanoi with *n* discs | 0 discs → nothing to do | move *n* − 1 out of the way, move the biggest, move *n* − 1 back on top |
+| flood fill from a cell | outside the grid, a wall, or seen → stop | mark it, then flood fill its four neighbours |
+| greatest common divisor | gcd(*a*, 0) = *a* | gcd(*a*, *b*) = gcd(*b*, *a* mod *b*) |
+
+### The Tower of Hanoi, the classic
+
+Move a stack of *n* discs from peg A to peg C, one disc at a time, never putting a bigger disc on a smaller one. Thinking iteratively it's baffling; thinking recursively it's three lines: to move *n* discs from A to C, move the top *n* − 1 from A to B (trust it), move the biggest from A to C, then move the *n* − 1 from B to C (trust it again). The moves satisfy M(*n*) = 2M(*n* − 1) + 1, so M(*n*) = 2ⁿ − 1: 1,023 moves for 10 discs, about a million for 20. The recursion depth is only *n*.
+
+### What the computer does
+
+Each call pushes a **stack frame** holding its parameters, local variables and the place to return to. The frame is popped when the call returns. So recursion costs O(depth) memory, and in C and C++ each frame also costs a little time to set up. Most programs have 1 to 8 MB of stack: a few hundred thousand small frames at most. Python adds its own limit of 1,000 frames by default (`sys.setrecursionlimit` raises it, but a very deep recursion can still crash the interpreter).
+
+### Recursion versus loops
+
+Any loop can be written as recursion and any recursion as a loop with an explicit stack. Use whichever makes the code clearer:
+
+- **Linear recursion** (one call that just passes along a smaller version, like summing a list) is usually clearer as a loop and safer for big inputs.
+- **Tail recursion** (the recursive call is the very last thing done, as in gcd) can be turned into a loop mechanically. Some C and C++ compilers do this for you at `-O2`; Python never does.
+- **Branching recursion** (several calls, like Hanoi, tree traversals, flood fill, backtracking) is where recursion shines. Rewriting it with an explicit stack is possible and sometimes necessary, but the recursive version is usually easier to get right.
+
+<Callout kind="warn" title="Repeated work">
+Branching recursion can solve the same subproblem many times: naive Fibonacci recomputes <code>fib(2)</code> thousands of times. If your recursive calls overlap like that, remember answers in a table (memoisation). That one change is the whole idea of dynamic programming, on its own line later.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Frames on the call stack
+
+<Viz kind="call-stack" args="fact 4" caption="Each step is one call or one return. New frames go on top; a frame disappears when it returns its value to the frame below. Try fact 6, sum 3 1 4 1 5, or fib 4 to see a branching recursion revisit the same calls." />
+
+## <span class="sec-tag">The code</span>Four recursive functions, then flood fill two ways
+
+<Code title="1. Power, palindromes, digit sums and the Tower of Hanoi">
+
+```c
+#include <ctype.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <string.h>
+
+long long power(long long x, int n) {                // x^n with O(log n) calls
+    if (n == 0) return 1;
+    long long half = power(x, n / 2);
+    return n % 2 ? half * half * x : half * half;
+}
+
+bool palindrome(const char *s, int lo, int hi) {     // is s[lo..hi] a palindrome?
+    if (lo >= hi) return true;
+    if (s[lo] != s[hi]) return false;
+    return palindrome(s, lo + 1, hi - 1);
+}
+
+int digit_sum(long n) { return n < 10 ? (int)n : (int)(n % 10) + digit_sum(n / 10); }
+
+long moves;
+void hanoi(int n, char from, char to, char via, bool show) {
+    if (n == 0) return;
+    hanoi(n - 1, from, via, to, show);               // park n-1 discs on the spare peg
+    moves++;
+    if (show) printf("  move disc %d from %c to %c\n", n, from, to);
+    hanoi(n - 1, via, to, from, show);               // bring them back on top
+}
+
+int main(void) {
+    printf("3^13 = %lld, 2^62 = %lld\n", power(3, 13), power(2, 62));
+    const char *words[] = {"racecar", "level", "ab", "a", "abca"};
+    for (int i = 0; i < 5; i++)
+        printf("%s: %s\n", words[i], palindrome(words[i], 0, (int)strlen(words[i]) - 1) ? "palindrome" : "no");
+    printf("digit sum of 987654321 = %d\n", digit_sum(987654321));
+    printf("hanoi(3):\n");
+    moves = 0; hanoi(3, 'A', 'C', 'B', true);
+    for (int n = 10; n <= 20; n += 10) {
+        moves = 0; hanoi(n, 'A', 'C', 'B', false);
+        printf("hanoi(%d) needs %ld moves\n", n, moves);
+    }
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <string>
+using namespace std;
+
+long long power(long long x, int n) {                // x^n with O(log n) calls
+    if (n == 0) return 1;
+    long long half = power(x, n / 2);
+    return n % 2 ? half * half * x : half * half;
+}
+
+bool palindrome(const string& s, int lo, int hi) {   // is s[lo..hi] a palindrome?
+    if (lo >= hi) return true;
+    return s[lo] == s[hi] && palindrome(s, lo + 1, hi - 1);
+}
+
+int digit_sum(long n) { return n < 10 ? n : n % 10 + digit_sum(n / 10); }
+
+long moves = 0;
+void hanoi(int n, char from, char to, char via, bool show) {
+    if (n == 0) return;
+    hanoi(n - 1, from, via, to, show);               // park n-1 discs on the spare peg
+    moves++;
+    if (show) printf("  move disc %d from %c to %c\n", n, from, to);
+    hanoi(n - 1, via, to, from, show);               // bring them back on top
+}
+
+int main() {
+    printf("3^13 = %lld, 2^62 = %lld\n", power(3, 13), power(2, 62));
+    for (string w : {"racecar", "level", "ab", "a", "abca"})
+        printf("%s: %s\n", w.c_str(), palindrome(w, 0, (int)w.size() - 1) ? "palindrome" : "no");
+    printf("digit sum of 987654321 = %d\n", digit_sum(987654321));
+    printf("hanoi(3):\n");
+    hanoi(3, 'A', 'C', 'B', true);
+    for (int n = 10; n <= 20; n += 10) {
+        moves = 0; hanoi(n, 'A', 'C', 'B', false);
+        printf("hanoi(%d) needs %ld moves\n", n, moves);
+    }
+}
+```
+
+```python
+def power(x, n):                       # x^n with O(log n) calls
+    if n == 0:
+        return 1
+    half = power(x, n // 2)
+    return half * half * x if n % 2 else half * half
+
+
+def palindrome(s, lo, hi):             # is s[lo..hi] a palindrome?
+    if lo >= hi:
+        return True
+    return s[lo] == s[hi] and palindrome(s, lo + 1, hi - 1)
+
+
+def digit_sum(n):
+    return n if n < 10 else n % 10 + digit_sum(n // 10)
+
+
+moves = 0
+def hanoi(n, frm, to, via, show):
+    global moves
+    if n == 0:
+        return
+    hanoi(n - 1, frm, via, to, show)   # park n-1 discs on the spare peg
+    moves += 1
+    if show:
+        print(f"  move disc {n} from {frm} to {to}")
+    hanoi(n - 1, via, to, frm, show)   # bring them back on top
+
+
+print(f"3^13 = {power(3, 13)}, 2^62 = {power(2, 62)}")
+for w in ["racecar", "level", "ab", "a", "abca"]:
+    print(f"{w}: {'palindrome' if palindrome(w, 0, len(w) - 1) else 'no'}")
+print("digit sum of 987654321 =", digit_sum(987654321))
+print("hanoi(3):")
+hanoi(3, "A", "C", "B", True)
+for n in (10, 20):
+    moves = 0
+    hanoi(n, "A", "C", "B", False)
+    print(f"hanoi({n}) needs {moves} moves")
+```
+
+```text
+3^13 = 1594323, 2^62 = 4611686018427387904
+racecar: palindrome
+level: palindrome
+ab: no
+a: palindrome
+abca: no
+digit sum of 987654321 = 45
+hanoi(3):
+  move disc 1 from A to C
+  move disc 2 from A to B
+  move disc 1 from C to B
+  move disc 3 from A to C
+  move disc 1 from B to A
+  move disc 2 from B to C
+  move disc 1 from A to C
+hanoi(10) needs 1023 moves
+hanoi(20) needs 1048575 moves
+```
+
+</Code>
+
+The palindrome check passes indices instead of slicing, so each call is O(1) and there's no copying. The digit sum is linear recursion: as a loop it would be just as clear. Hanoi is genuinely branching, and its three-line body is far easier than any loop version.
+
+The second program counts the cells of a region in a grid, starting from one cell and spreading to the four neighbours (flood fill, the "paint bucket" tool). It does it recursively and again with an explicit stack; both must agree. The grid uses `#` for walls.
+
+<Code title="2. Flood fill: recursion and an explicit stack">
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+#define R 6
+#define C 10
+const char *start[R] = {
+    "..#.......",
+    "..#..###..",
+    "###..#.#..",
+    ".....###..",
+    ".##.......",
+    ".##..#####",
+};
+char g[R][C + 1];
+
+int fill_rec(int r, int c) {
+    if (r < 0 || r >= R || c < 0 || c >= C || g[r][c] != '.') return 0;
+    g[r][c] = 'o';                                   // mark it so we never count it twice
+    return 1 + fill_rec(r + 1, c) + fill_rec(r - 1, c) + fill_rec(r, c + 1) + fill_rec(r, c - 1);
+}
+
+int fill_stack(int r0, int c0) {
+    int stack[R * C * 4][2], top = 0, count = 0;
+    stack[top][0] = r0; stack[top++][1] = c0;
+    while (top > 0) {
+        top--;
+        int r = stack[top][0], c = stack[top][1];
+        if (r < 0 || r >= R || c < 0 || c >= C || g[r][c] != '.') continue;
+        g[r][c] = 'o';
+        count++;
+        int d[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+        for (int k = 0; k < 4; k++) { stack[top][0] = r + d[k][0]; stack[top++][1] = c + d[k][1]; }
+    }
+    return count;
+}
+
+void reset(void) { for (int i = 0; i < R; i++) strcpy(g[i], start[i]); }
+
+int main(void) {
+    int starts[3][2] = {{0, 0}, {0, 3}, {2, 6}};
+    for (int k = 0; k < 3; k++) {
+        reset(); int a = fill_rec(starts[k][0], starts[k][1]);
+        reset(); int b = fill_stack(starts[k][0], starts[k][1]);
+        printf("from (%d,%d): recursive %d, stack %d\n", starts[k][0], starts[k][1], a, b);
+    }
+    reset(); fill_rec(0, 3);
+    for (int i = 0; i < R; i++) printf("%s\n", g[i]);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <stack>
+#include <string>
+#include <utility>
+#include <vector>
+using namespace std;
+
+const vector<string> start = {
+    "..#.......",
+    "..#..###..",
+    "###..#.#..",
+    ".....###..",
+    ".##.......",
+    ".##..#####",
+};
+vector<string> g;
+const int R = start.size(), C = start[0].size();
+
+int fill_rec(int r, int c) {
+    if (r < 0 || r >= R || c < 0 || c >= C || g[r][c] != '.') return 0;
+    g[r][c] = 'o';                                   // mark it so we never count it twice
+    return 1 + fill_rec(r + 1, c) + fill_rec(r - 1, c) + fill_rec(r, c + 1) + fill_rec(r, c - 1);
+}
+
+int fill_stack(int r0, int c0) {
+    stack<pair<int, int>> st;
+    st.push({r0, c0});
+    int count = 0;
+    while (!st.empty()) {
+        auto [r, c] = st.top(); st.pop();
+        if (r < 0 || r >= R || c < 0 || c >= C || g[r][c] != '.') continue;
+        g[r][c] = 'o';
+        count++;
+        st.push({r + 1, c}); st.push({r - 1, c}); st.push({r, c + 1}); st.push({r, c - 1});
+    }
+    return count;
+}
+
+int main() {
+    for (auto [r, c] : vector<pair<int, int>>{{0, 0}, {0, 3}, {2, 6}}) {
+        g = start; int a = fill_rec(r, c);
+        g = start; int b = fill_stack(r, c);
+        printf("from (%d,%d): recursive %d, stack %d\n", r, c, a, b);
+    }
+    g = start; fill_rec(0, 3);
+    for (auto& row : g) printf("%s\n", row.c_str());
+}
+```
+
+```python
+START = [
+    "..#.......",
+    "..#..###..",
+    "###..#.#..",
+    ".....###..",
+    ".##.......",
+    ".##..#####",
+]
+R, C = len(START), len(START[0])
+
+
+def fill_rec(g, r, c):
+    if not (0 <= r < R and 0 <= c < C) or g[r][c] != ".":
+        return 0
+    g[r][c] = "o"                                    # mark it so we never count it twice
+    return 1 + fill_rec(g, r + 1, c) + fill_rec(g, r - 1, c) + fill_rec(g, r, c + 1) + fill_rec(g, r, c - 1)
+
+
+def fill_stack(g, r0, c0):
+    stack, count = [(r0, c0)], 0
+    while stack:
+        r, c = stack.pop()
+        if not (0 <= r < R and 0 <= c < C) or g[r][c] != ".":
+            continue
+        g[r][c] = "o"
+        count += 1
+        stack += [(r + 1, c), (r - 1, c), (r, c + 1), (r, c - 1)]
+    return count
+
+
+fresh = lambda: [list(row) for row in START]
+for r, c in [(0, 0), (0, 3), (2, 6)]:
+    print(f"from ({r},{c}): recursive {fill_rec(fresh(), r, c)}, stack {fill_stack(fresh(), r, c)}")
+g = fresh()
+fill_rec(g, 0, 3)
+print("\n".join("".join(row) for row in g))
+```
+
+```text
+from (0,0): recursive 4, stack 4
+from (0,3): recursive 33, stack 33
+from (2,6): recursive 1, stack 1
+..#ooooooo
+..#oo###oo
+###oo#.#oo
+ooooo###oo
+o##ooooooo
+o##oo#####
+```
+
+</Code>
+
+The explicit-stack version pushes neighbours and checks them when popped, exactly mirroring the recursive version's "check at the top of the call". On a 2,000 × 2,000 open grid the recursive version could go millions of calls deep and crash, while the explicit stack just grows on the heap. That's the main reason to convert.
+
+## <span class="sec-tag">Costs at a glance</span>Time and stack depth
+
+| Function | Calls | Time | Stack depth |
+|---|---|---|---|
+| `fact(n)`, `digit_sum`, recursive sum | *n* | O(*n*) | O(*n*) |
+| `power(x, n)` by halving | log *n* | O(log *n*) | O(log *n*) |
+| palindrome with indices | *n*/2 | O(*n*) | O(*n*) |
+| palindrome by slicing `s[1:-1]` | *n*/2 | O(*n*²) | O(*n*) |
+| Tower of Hanoi | 2ⁿ | O(2ⁿ) | O(*n*) |
+| flood fill of a region of *k* cells | about 5*k* | O(*k*) | up to O(*k*) |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="Flatten a nested list">
+
+Write `flatten(x)` that takes a list whose items may themselves be lists (to any depth) and returns a flat list of all the non-list items, in order. Use recursion: a list's flattening is the flattening of each item, joined. `isinstance(item, list)` tells you whether something is a list.
+
+```python
+def flatten(x):
+    # Base case: what if x is empty? Recursive case: handle x item by item.
+    return x
+```
+
+```python
+flatten([1, [2, 3], [[4]], []]) ==> [1, 2, 3, 4]
+flatten([]) ==> []
+flatten([[[[]]]]) ==> []
+flatten(["a", ["b", ["c", ["d"]]], "e"]) ==> ["a", "b", "c", "d", "e"]
+flatten([[1, 2], 3, [4, [5, [6, 7]]], 8]) ==> [1, 2, 3, 4, 5, 6, 7, 8]
+deep = [0]
+for i in range(1, 300): deep = [deep, i]
+flatten(deep) ==> list(range(300))
+```
+
+<details>
+<summary>Solution</summary>
+
+For each item: if it's a list, add its flattening (trust the recursive call); otherwise add the item. The base case is implicit: an empty list has no items and returns `[]`. In C and C++ a nested list needs a type that can hold either a value or a list; here a small tree of nodes plays that part.
+
+<Code title="Flatten a nested list: solution">
+
+```c
+#include <stdio.h>
+
+// A nested list as a tree: a node is either a value (kids == 0) or a list of kids.
+typedef struct Node { int value, nkids; struct Node *kids[4]; } Node;
+
+void flatten(const Node *x, int *out, int *n) {
+    if (x->nkids == 0 && x->value >= 0) { out[(*n)++] = x->value; return; }   // a plain item
+    for (int i = 0; i < x->nkids; i++) flatten(x->kids[i], out, n);           // trust the call
+}
+
+int main(void) {
+    // [[1, 2], 3, [4, [5]]]   (value -1 marks a list node)
+    Node n1 = {1, 0, {0}}, n2 = {2, 0, {0}}, n3 = {3, 0, {0}}, n4 = {4, 0, {0}}, n5 = {5, 0, {0}};
+    Node l5 = {-1, 1, {&n5}}, l45 = {-1, 2, {&n4, &l5}}, l12 = {-1, 2, {&n1, &n2}};
+    Node root = {-1, 3, {&l12, &n3, &l45}};
+    int out[16], n = 0;
+    flatten(&root, out, &n);
+    for (int i = 0; i < n; i++) printf("%d ", out[i]);
+    printf("\n");
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <variant>
+#include <vector>
+using namespace std;
+
+struct Nested;                                     // an item is an int or a list of items
+using Item = variant<int, vector<Nested>>;
+struct Nested { Item item; };
+
+void flatten(const Nested& x, vector<int>& out) {
+    if (auto v = get_if<int>(&x.item)) { out.push_back(*v); return; }
+    for (const Nested& k : get<vector<Nested>>(x.item)) flatten(k, out);   // trust the call
+}
+
+int main() {
+    // [[1, 2], 3, [4, [5]]]
+    Nested root{vector<Nested>{
+        {vector<Nested>{{1}, {2}}}, {3}, {vector<Nested>{{4}, {vector<Nested>{{5}}}}}}};
+    vector<int> out;
+    flatten(root, out);
+    for (int v : out) printf("%d ", v);
+    printf("\n");
+}
+```
+
+```python
+def flatten(x):
+    out = []
+    for item in x:
+        if isinstance(item, list):
+            out += flatten(item)       # trust the recursive call
+        else:
+            out.append(item)
+    return out
+
+
+print(*flatten([[1, 2], 3, [4, [5]]]), "")
+```
+
+```text
+1 2 3 4 5 
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="Tower of Hanoi moves">
+
+Write `hanoi(n, src, dst, via)` that returns the list of moves needed to move `n` discs from peg `src` to peg `dst`, each move a pair `(from_peg, to_peg)`. For `n = 0` return an empty list.
+
+```python
+def hanoi(n, src, dst, via):
+    return []
+```
+
+```python
+hanoi(1, "A", "C", "B") ==> [("A", "C")]
+hanoi(2, "A", "C", "B") ==> [("A", "B"), ("A", "C"), ("B", "C")]
+hanoi(0, "A", "C", "B") ==> []
+hanoi(3, "L", "R", "M") ==> [("L", "R"), ("L", "M"), ("R", "M"), ("L", "R"), ("M", "L"), ("M", "R"), ("L", "R")]
+len(hanoi(10, "A", "C", "B")) ==> 1023
+hanoi(12, "A", "C", "B")[2047] ==> ("A", "C")
+```
+
+<details>
+<summary>Solution</summary>
+
+Move `n − 1` discs from `src` to `via` (using `dst` as the spare), move the biggest from `src` to `dst`, then move `n − 1` from `via` to `dst` (using `src` as the spare). Exactly 2ⁿ − 1 moves, and the middle one always moves the biggest disc from `src` to `dst`.
+
+<Code title="Tower of Hanoi moves: solution">
+
+```c
+#include <stdio.h>
+
+void hanoi(int n, char src, char dst, char via) {
+    if (n == 0) return;
+    hanoi(n - 1, src, via, dst);
+    printf("%c%c ", src, dst);
+    hanoi(n - 1, via, dst, src);
+}
+
+int main(void) {
+    hanoi(3, 'L', 'R', 'M');
+    printf("\n");
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <utility>
+#include <vector>
+using namespace std;
+
+void hanoi(int n, char src, char dst, char via, vector<pair<char, char>>& moves) {
+    if (n == 0) return;
+    hanoi(n - 1, src, via, dst, moves);
+    moves.push_back({src, dst});
+    hanoi(n - 1, via, dst, src, moves);
+}
+
+int main() {
+    vector<pair<char, char>> moves;
+    hanoi(3, 'L', 'R', 'M', moves);
+    for (auto [a, b] : moves) printf("%c%c ", a, b);
+    printf("\n");
+}
+```
+
+```python
+def hanoi(n, src, dst, via):
+    if n == 0:
+        return []
+    return hanoi(n - 1, src, via, dst) + [(src, dst)] + hanoi(n - 1, via, dst, src)
+
+
+print(*(a + b for a, b in hanoi(3, "L", "R", "M")), "")
+```
+
+```text
+LR LM RM LR ML MR LR 
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Strings with no two 1s together">
+
+Write `no_adjacent_ones(n)` returning, in increasing order, every binary string of length `n` that never has two `1`s next to each other. Build them recursively: a valid string of length *n* is a valid string of length *n* − 1 followed by `0`, or one ending in `0` (or empty) followed by `1`. Generating in order is easiest by choosing characters left to right: put `0`, recurse; then put `1` if the previous character isn't `1`, recurse.
+
+```python
+def no_adjacent_ones(n):
+    return []
+```
+
+```python
+no_adjacent_ones(1) ==> ["0", "1"]
+no_adjacent_ones(2) ==> ["00", "01", "10"]
+no_adjacent_ones(3) ==> ["000", "001", "010", "100", "101"]
+no_adjacent_ones(0) ==> [""]
+len(no_adjacent_ones(15)) ==> 1597
+no_adjacent_ones(12)[-1] ==> "101010101010"
+```
+
+<details>
+<summary>Solution</summary>
+
+Pass the string built so far. At each position try `0`, then try `1` only if the last character isn't `1`. Because `0` is always tried first, the strings come out in increasing order. The counts are Fibonacci numbers (2, 3, 5, 8, …), which is no accident: the strings of length *n* are those of length *n* − 1 plus a `0` and those of length *n* − 2 plus `01`.
+
+<Code title="Strings with no two 1s together: solution">
+
+```c
+#include <stdio.h>
+
+int count = 0;
+void gen(char *buf, int pos, int n, int show) {
+    if (pos == n) {
+        buf[pos] = '\0';
+        count++;
+        if (show) printf("%s ", buf);
+        return;
+    }
+    buf[pos] = '0'; gen(buf, pos + 1, n, show);
+    if (pos == 0 || buf[pos - 1] != '1') { buf[pos] = '1'; gen(buf, pos + 1, n, show); }
+}
+
+int main(void) {
+    char buf[32];
+    gen(buf, 0, 3, 1);
+    count = 0; gen(buf, 0, 15, 0);
+    printf("| %d\n", count);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <string>
+#include <vector>
+using namespace std;
+
+void gen(string& cur, int n, vector<string>& out) {
+    if ((int)cur.size() == n) { out.push_back(cur); return; }
+    cur.push_back('0'); gen(cur, n, out); cur.pop_back();
+    if (cur.empty() || cur.back() != '1') { cur.push_back('1'); gen(cur, n, out); cur.pop_back(); }
+}
+
+vector<string> no_adjacent_ones(int n) {
+    vector<string> out;
+    string cur;
+    gen(cur, n, out);
+    return out;
+}
+
+int main() {
+    for (auto& s : no_adjacent_ones(3)) printf("%s ", s.c_str());
+    printf("| %zu\n", no_adjacent_ones(15).size());
+}
+```
+
+```python
+def no_adjacent_ones(n):
+    out = []
+
+    def gen(cur):
+        if len(cur) == n:
+            out.append(cur)
+            return
+        gen(cur + "0")
+        if not cur or cur[-1] != "1":
+            gen(cur + "1")
+
+    gen("")
+    return out
+
+
+print(*no_adjacent_ones(3), "|", len(no_adjacent_ones(15)))
+```
+
+```text
+000 001 010 100 101 | 1597
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'What happens if a recursive function has no reachable base case?', o:['It returns 0','It runs until the stack overflows (or Python raises RecursionError)','The compiler refuses to build it','It loops forever using no memory'], a:1, w:'Every call pushes a frame and none ever returns, so the stack fills up.'},
+{q:'How many moves does the Tower of Hanoi need for 6 discs?', o:['12','36','63','64'], a:2, w:'M(n) = 2ⁿ − 1 = 63.'},
+{q:'Which of these is tail recursive?', o:['return n * fact(n − 1)','return gcd(b, a % b)','return fib(n − 1) + fib(n − 2)','return 1 + depth(node.left)'], a:1, w:'The recursive call is the last thing done, with nothing waiting to use its result.'},
+{q:'Why does checking a palindrome with s[1:-1] cost O(n²) in Python?', o:['Recursion is quadratic','Each slice copies the string','Comparing characters is slow','The base case is wrong'], a:1, w:'Every call copies n − 2 characters, then n − 4, and so on. Passing indices avoids the copies.'},
+{q:'When is it worth converting a recursive function into a loop with an explicit stack?', o:['Always, recursion is bad style','When the recursion could go very deep and overflow the stack','When the function has two recursive calls','Never, it is impossible in general'], a:1, w:'The explicit stack lives on the heap, which can be far larger than the call stack.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Write it down.** Give the base case and recursive case for: (a) the number of digits in a non-negative integer; (b) the maximum of a non-empty list; (c) whether a sorted list contains `x`, halving each time.
+
+<details>
+<summary>Answer</summary>
+
+(a) Base: *n* < 10 → 1. Recursive: 1 + digits(*n* // 10). (b) Base: a list of one item → that item. Recursive: max(first, maximum of the rest) (or split in halves for O(log *n*) depth). (c) Base: empty range → false. Recursive: look at the middle; if it's `x` → true, else recurse into the half that could hold `x`.
+
+</details>
+
+**2. Trace it.** What does `f(5)` print? `def f(n): if n == 0: return; print(n); f(n - 1); print(n)`
+
+<details>
+<summary>Answer</summary>
+
+`5 4 3 2 1 1 2 3 4 5` (one per line). The first `print` runs on the way down; the second runs on the way back up as each frame resumes after its recursive call returns.
+
+</details>
+
+**3. Count the ways.** In how many ways can you climb a staircase of *n* steps taking 1 or 2 steps at a time? Write the recurrence, then explain why the plain recursive function is slow and how to fix it.
+
+<details>
+<summary>Answer</summary>
+
+W(0) = 1, W(1) = 1, W(*n*) = W(*n* − 1) + W(*n* − 2): your last move was a 1-step or a 2-step. That's Fibonacci, so the plain recursion makes exponentially many calls recomputing the same values. Remember each W(*k*) once computed (memoisation), or loop upwards keeping the last two values: O(*n*) time, O(1) space.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+So far, cost has meant counting steps. Real computers have caches, and two O(*n*) algorithms can differ by a factor of ten depending on how they touch memory. The next stop shows why, and how to measure speed properly.

@@ -1,0 +1,687 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Solving problems and testing them"
+module: a7
+meta: about 50 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "Knowing algorithms isn't the same as knowing which one a problem needs. This stop gives you a repeatable method: understand the question, work examples by hand, write the brute force, find its bottleneck and remove it, then test with edge cases and a random stress tester that compares your fast answer with the slow one."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>A route through any problem
+
+<Fig name="a7-method" wide caption="The six steps, with the loop back when a test fails. The brute force isn't wasted: it's the reference that the stress tester compares your fast solution against." />
+
+Three ideas carry this stop:
+
+1. **Slow and correct beats fast and wrong, and comes first.** A brute force answer is usually short, obviously right, and tells you what the real problem is. Many good algorithms are a brute force with one bottleneck removed.
+2. **Name the bottleneck, then pick the tool.** "For every item I search the list again" asks for a hash set. "I re-add the same range again and again" asks for prefix sums. "I try every split point" asks for binary search or dynamic programming. The rest of this course is a catalogue of these moves.
+3. **Test beyond your examples.** Hand-picked examples share your blind spots. Edge cases (empty, one item, all equal, negatives, the largest input) and random tests checked against the brute force find the bugs you didn't think of.
+
+## <span class="sec-tag">The idea</span>Six steps
+
+### 1. Understand the question
+
+Restate it in your own words. Write down the input and output exactly: types, ranges, sizes. Ask about anything unclear: can the list be empty? Are numbers negative? Are there duplicates? Is the answer unique, and if not, which one is wanted? Check the **constraints**: they tell you which complexities can work (the size table from the Big-O stop).
+
+### 2. Work examples by hand
+
+Do two or three small examples on paper, including an awkward one. Watch what *you* do: the steps you take by hand are often the algorithm. If you can't solve a small example by hand, you can't program it yet.
+
+### 3. Write the brute force
+
+Try every possibility in the most direct way, and work out its cost. If the constraints say it's fast enough, you're done: don't optimise what doesn't need it. If not, keep it anyway; it will check your faster version.
+
+### 4. Find the bottleneck and remove it
+
+Ask "what work is repeated?" and "what am I searching for?". Common moves:
+
+| Bottleneck | Move | Line |
+|---|---|---|
+| searching an unsorted collection again and again | hash set or map | Hashing |
+| "smallest / largest so far" again and again | heap | Trees |
+| summing ranges again and again | prefix sums | Linear structures |
+| checking every pair in sorted data | two pointers | Linear structures |
+| checking every window | sliding window | Linear structures |
+| trying every value of an answer that's monotonic | binary search on the answer | Searching and sorting |
+| the same subproblems solved again and again | dynamic programming | Dynamic programming |
+| a choice that's never regretted | greedy | Design techniques |
+| connectivity questions | BFS, DFS or union-find | Graphs |
+
+### 5. Write it carefully
+
+Name things well, keep functions short, and state your **invariant**: a fact your loop keeps true every iteration. "Everything left of `lo` is smaller than the target" is the invariant of a binary search; if you can say it, you can check each line against it, and off-by-one bugs get much rarer.
+
+### 6. Test it
+
+- **Examples** from the problem, then your hand-worked ones.
+- **Edge cases**: empty input, one item, two items, all equal, already sorted, reverse sorted, negative numbers and zero, the maximum size (does it finish in time? does an `int` overflow?).
+- **Stress test**: generate many small random inputs, run both the fast and the brute force, and stop at the first disagreement. Small inputs keep the failing case readable. This finds bugs faster than staring at code.
+
+<Callout kind="interview">
+In an interview, say each step out loud. Interviewers want to hear you clarify the input, propose a brute force with its cost, spot the bottleneck, improve it, and then test with edge cases before declaring victory. A correct brute force plus a clear plan often scores better than a silent, buggy "optimal" solution.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>A stress tester at work
+
+<Viz kind="stress-test" args="11" caption="The fast answer here is a buggy maximum-subarray function that starts its best total at 0, so it's wrong when every number is negative. The tester makes random small arrays (from the seed you give) and compares it with the brute force until they disagree. Try other seeds." />
+
+## <span class="sec-tag">The code</span>Catching a bug that examples missed
+
+The task: return the second-largest **distinct** value in a list (or say there isn't one). The "fast" version below has a bug that every obvious example misses. The program runs it on the examples (all pass), then stress-tests it against a brute force using small random lists, and prints the first failing case. The random numbers come from the same simple generator in every language, so the failing case is the same everywhere.
+
+<Code title="1. Stress testing second-largest">
+
+```c
+#include <limits.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+#define NONE INT_MIN
+
+int fast(const int *a, int n) {                     // one pass, keeping the top two
+    int first = NONE, second = NONE;
+    for (int i = 0; i < n; i++) {
+        if (a[i] > first) { second = first; first = a[i]; }
+        else if (a[i] > second) second = a[i];      // bug: lets a copy of first become second
+    }
+    return second;
+}
+
+static int cmp_desc(const void *x, const void *y) { return *(const int *)y - *(const int *)x; }
+int brute(const int *a, int n) {                    // sort descending, skip copies of the top
+    int b[32];
+    for (int i = 0; i < n; i++) b[i] = a[i];
+    qsort(b, n, sizeof b[0], cmp_desc);
+    for (int i = 1; i < n; i++) if (b[i] != b[0]) return b[i];
+    return NONE;
+}
+
+static unsigned long long state = 2024;
+int rnd(int bound) {
+    state = state * 6364136223846793005ULL + 1442695040888963407ULL;
+    return (int)((state >> 33) % bound);
+}
+
+void show(const char *label, const int *a, int n, int r) {
+    printf("%s [", label);
+    for (int i = 0; i < n; i++) printf(i ? ", %d" : "%d", a[i]);
+    printf("] -> ");
+    if (r == NONE) printf("none\n"); else printf("%d\n", r);
+}
+
+int main(void) {
+    int e1[] = {3, 9, 4}, e2[] = {10, 20}, e3[] = {8, 1, 5, 2};
+    show("example", e1, 3, fast(e1, 3));
+    show("example", e2, 2, fast(e2, 2));
+    show("example", e3, 4, fast(e3, 4));
+    for (int t = 1; t <= 1000; t++) {
+        int n = 1 + rnd(6), a[8];
+        for (int i = 0; i < n; i++) a[i] = rnd(5);
+        if (fast(a, n) != brute(a, n)) {
+            printf("test %d disagrees:\n", t);
+            show("  fast ", a, n, fast(a, n));
+            show("  brute", a, n, brute(a, n));
+            return 0;
+        }
+    }
+    printf("all tests passed\n");
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <climits>
+#include <cstdio>
+#include <functional>
+#include <vector>
+using namespace std;
+
+const int NONE = INT_MIN;
+
+int fast(const vector<int>& a) {                    // one pass, keeping the top two
+    int first = NONE, second = NONE;
+    for (int x : a) {
+        if (x > first) { second = first; first = x; }
+        else if (x > second) second = x;            // bug: lets a copy of first become second
+    }
+    return second;
+}
+
+int brute(vector<int> b) {                          // sort descending, skip copies of the top
+    sort(b.begin(), b.end(), greater<int>());
+    for (size_t i = 1; i < b.size(); i++) if (b[i] != b[0]) return b[i];
+    return NONE;
+}
+
+unsigned long long state = 2024;
+int rnd(int bound) {
+    state = state * 6364136223846793005ULL + 1442695040888963407ULL;
+    return (int)((state >> 33) % bound);
+}
+
+void show(const char* label, const vector<int>& a, int r) {
+    printf("%s [", label);
+    for (size_t i = 0; i < a.size(); i++) printf(i ? ", %d" : "%d", a[i]);
+    printf("] -> ");
+    if (r == NONE) printf("none\n"); else printf("%d\n", r);
+}
+
+int main() {
+    for (const vector<int>& e : vector<vector<int>>{{3, 9, 4}, {10, 20}, {8, 1, 5, 2}})
+        show("example", e, fast(e));
+    for (int t = 1; t <= 1000; t++) {
+        int n = 1 + rnd(6);
+        vector<int> a(n);
+        for (int& x : a) x = rnd(5);
+        if (fast(a) != brute(a)) {
+            printf("test %d disagrees:\n", t);
+            show("  fast ", a, fast(a));
+            show("  brute", a, brute(a));
+            return 0;
+        }
+    }
+    printf("all tests passed\n");
+}
+```
+
+```python
+def fast(a):                       # one pass, keeping the top two
+    first = second = None
+    for x in a:
+        if first is None or x > first:
+            second, first = first, x
+        elif second is None or x > second:
+            second = x             # bug: lets a copy of first become second
+    return second
+
+
+def brute(a):                      # sort descending, skip copies of the top
+    b = sorted(a, reverse=True)
+    for x in b[1:]:
+        if x != b[0]:
+            return x
+    return None
+
+
+state = 2024
+def rnd(bound):
+    global state
+    state = (state * 6364136223846793005 + 1442695040888963407) % 2**64
+    return (state >> 33) % bound
+
+
+def show(label, a, r):
+    print(f"{label} [{', '.join(map(str, a))}] -> {'none' if r is None else r}")
+
+
+for e in ([3, 9, 4], [10, 20], [8, 1, 5, 2]):
+    show("example", e, fast(e))
+for t in range(1, 1001):
+    n = 1 + rnd(6)
+    a = [rnd(5) for _ in range(n)]
+    if fast(a) != brute(a):
+        print(f"test {t} disagrees:")
+        show("  fast ", a, fast(a))
+        show("  brute", a, brute(a))
+        break
+else:
+    print("all tests passed")
+```
+
+```text
+example [3, 9, 4] -> 4
+example [10, 20] -> 10
+example [8, 1, 5, 2] -> 5
+test 5 disagrees:
+  fast  [4, 4, 4, 0, 4, 2] -> 4
+  brute [4, 4, 4, 0, 4, 2] -> 2
+```
+
+</Code>
+
+All three examples pass, because none of them contains the largest value twice. The stress tester finds a list where the largest value repeats, and the bug is obvious once you see it: the `else if` must also require `x != first` (or `x < first`). Fix that line, rerun, and the tester reports all tests passed.
+
+The second program shows the edge-case habit on a different function, the majority element (a value appearing more than half the time) found with the Boyer-Moore voting algorithm. It runs a fixed list of edge cases and checks each answer with a simple count.
+
+<Code title="2. A checklist of edge cases">
+
+```c
+#include <stdio.h>
+
+// Boyer-Moore voting: returns a candidate, then we verify it really is a majority.
+int majority(const int *a, int n, int *found) {
+    int cand = 0, votes = 0;
+    for (int i = 0; i < n; i++) {
+        if (votes == 0) cand = a[i];
+        votes += a[i] == cand ? 1 : -1;
+    }
+    int count = 0;
+    for (int i = 0; i < n; i++) count += a[i] == cand;
+    *found = count * 2 > n;
+    return cand;
+}
+
+int main(void) {
+    struct { const char *name; int n; int a[8]; } cases[] = {
+        {"empty", 0, {0}},
+        {"one item", 1, {7}},
+        {"all equal", 4, {2, 2, 2, 2}},
+        {"no majority", 4, {1, 2, 1, 2}},
+        {"majority last", 5, {1, 2, 3, 3, 3}},
+        {"negatives", 3, {-1, -1, 4}},
+        {"exactly half", 6, {5, 5, 5, 1, 2, 3}},
+    };
+    for (int k = 0; k < 7; k++) {
+        int found, m = majority(cases[k].a, cases[k].n, &found);
+        if (found) printf("%-14s -> %d\n", cases[k].name, m);
+        else printf("%-14s -> none\n", cases[k].name);
+    }
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <optional>
+#include <string>
+#include <vector>
+using namespace std;
+
+// Boyer-Moore voting: returns the majority value if there is one.
+optional<int> majority(const vector<int>& a) {
+    int cand = 0, votes = 0;
+    for (int x : a) {
+        if (votes == 0) cand = x;
+        votes += x == cand ? 1 : -1;
+    }
+    size_t count = 0;
+    for (int x : a) count += x == cand;
+    if (count * 2 > a.size()) return cand;
+    return nullopt;
+}
+
+int main() {
+    vector<pair<string, vector<int>>> cases = {
+        {"empty", {}}, {"one item", {7}}, {"all equal", {2, 2, 2, 2}},
+        {"no majority", {1, 2, 1, 2}}, {"majority last", {1, 2, 3, 3, 3}},
+        {"negatives", {-1, -1, 4}}, {"exactly half", {5, 5, 5, 1, 2, 3}},
+    };
+    for (auto& [name, a] : cases) {
+        auto m = majority(a);
+        if (m) printf("%-14s -> %d\n", name.c_str(), *m);
+        else printf("%-14s -> none\n", name.c_str());
+    }
+}
+```
+
+```python
+def majority(a):
+    """Boyer-Moore voting: the majority value, or None if there isn't one."""
+    cand, votes = None, 0
+    for x in a:
+        if votes == 0:
+            cand = x
+        votes += 1 if x == cand else -1
+    return cand if a.count(cand) * 2 > len(a) else None
+
+
+cases = [("empty", []), ("one item", [7]), ("all equal", [2, 2, 2, 2]),
+         ("no majority", [1, 2, 1, 2]), ("majority last", [1, 2, 3, 3, 3]),
+         ("negatives", [-1, -1, 4]), ("exactly half", [5, 5, 5, 1, 2, 3])]
+for name, a in cases:
+    m = majority(a)
+    print(f"{name:<14} -> {'none' if m is None else m}")
+```
+
+```text
+empty          -> none
+one item       -> 7
+all equal      -> 2
+no majority    -> none
+majority last  -> 3
+negatives      -> -1
+exactly half   -> none
+```
+
+</Code>
+
+"Exactly half" is the case that catches people: 3 out of 6 isn't **more** than half. The verification pass matters too, because the voting phase always produces a candidate even when there's no majority.
+
+## <span class="sec-tag">Costs at a glance</span>What each testing habit catches
+
+| Habit | Catches |
+|---|---|
+| problem's own examples | misreading the question |
+| tiny inputs (0, 1, 2 items) | missing base cases, out-of-range indexing |
+| all equal, duplicates | `<` versus `<=`, ties |
+| sorted and reverse sorted | worst cases, bad pivots |
+| negatives and zero | sign assumptions, "best starts at 0" bugs |
+| maximum size | too slow, integer overflow, recursion depth |
+| random stress against a brute force | everything you didn't think of |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="Second largest, done right">
+
+Write `second_largest(nums)` returning the second-largest **distinct** value, or `None` if there are fewer than two distinct values. Do it in one pass with O(1) extra memory (no sorting, no sets). The tests include the case that fooled the program above.
+
+```python
+def second_largest(nums):
+    first = second = None
+    for x in nums:
+        if first is None or x > first:
+            second, first = first, x
+        elif second is None or x > second:
+            second = x
+    return second
+```
+
+```python
+second_largest([3, 9, 4]) ==> 4
+second_largest([10, 20]) ==> 10
+second_largest([5, 5]) ==> None
+second_largest([]) ==> None
+second_largest([7]) ==> None
+second_largest([4, 4, 1]) ==> 1
+second_largest([1, 4, 4]) ==> 1
+second_largest([-3, -1, -2, -1]) ==> -2
+second_largest(list(range(100000)) * 2) ==> 99998
+```
+
+<details>
+<summary>Solution</summary>
+
+The fix is one condition: only accept `x` as the new second if it's strictly less than `first`. Equal values are simply ignored.
+
+<Code title="Second largest, done right: solution">
+
+```c
+#include <limits.h>
+#include <stdio.h>
+
+#define NONE INT_MIN
+int second_largest(const int *a, int n) {
+    int first = NONE, second = NONE;
+    for (int i = 0; i < n; i++) {
+        if (a[i] > first) { second = first; first = a[i]; }
+        else if (a[i] < first && a[i] > second) second = a[i];   // strictly below first
+    }
+    return second;
+}
+
+int main(void) {
+    int a[] = {4, 4, 1}, b[] = {5, 5};
+    int r1 = second_largest(a, 3), r2 = second_largest(b, 2);
+    printf("%d %s\n", r1, r2 == NONE ? "None" : "?");
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <optional>
+#include <vector>
+using namespace std;
+
+optional<int> second_largest(const vector<int>& a) {
+    optional<int> first, second;
+    for (int x : a) {
+        if (!first || x > *first) { second = first; first = x; }
+        else if (x < *first && (!second || x > *second)) second = x;   // strictly below first
+    }
+    return second;
+}
+
+int main() {
+    auto r1 = second_largest({4, 4, 1}), r2 = second_largest({5, 5});
+    printf("%d %s\n", *r1, r2 ? "?" : "None");
+}
+```
+
+```python
+def second_largest(nums):
+    first = second = None
+    for x in nums:
+        if first is None or x > first:
+            second, first = first, x
+        elif x < first and (second is None or x > second):   # strictly below first
+            second = x
+    return second
+
+
+print(second_largest([4, 4, 1]), second_largest([5, 5]))
+```
+
+```text
+1 None
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="Write a stress tester">
+
+Write `stress(fast, slow, make_input, trials)`. For `t` from 0 to `trials − 1`, call `make_input(t)` to get an input (a tuple of arguments), call `fast(*args)` and `slow(*args)`, and return the first `args` where the results differ. Return `None` if they always agree. Also treat an exception from `fast` as a disagreement.
+
+```python
+def stress(fast, slow, make_input, trials):
+    return None
+```
+
+```python
+stress(lambda a: max(a), lambda a: sorted(a)[-1], lambda t: ([t, t + 1],), 50) ==> None
+stress(lambda a, b: a + b, lambda a, b: b + a, lambda t: (t, 2 * t), 10) ==> None
+stress(lambda x: x // 2, lambda x: x >> 1, lambda t: (t - 5,), 20) ==> None
+stress(lambda x: abs(x) if x != 7 else 0, lambda x: abs(x), lambda t: (t,), 100) ==> (7,)
+stress(lambda a: a[0], lambda a: min(a), lambda t: ([3, t],), 10) ==> ([3, 0],)
+stress(lambda a: a[1], lambda a: a[0], lambda t: ([1] * t,), 5) ==> ([],)
+```
+
+<details>
+<summary>Solution</summary>
+
+The whole tester is a loop and a comparison. Catching exceptions from `fast` turns crashes into reported failing inputs, which is exactly what you want while debugging. In C and C++ you'd pass function pointers (or `std::function`) and generate inputs inside the loop.
+
+<Code title="Write a stress tester: solution">
+
+```c
+#include <stdio.h>
+
+typedef int (*Fn)(int);
+int fast_abs(int x) { return x == 7 ? 0 : (x < 0 ? -x : x); }   // planted bug at 7
+int slow_abs(int x) { return x < 0 ? -x : x; }
+
+// returns the first failing input, or -1000 if none
+int stress(Fn fast, Fn slow, int (*make_input)(int), int trials) {
+    for (int t = 0; t < trials; t++) {
+        int x = make_input(t);
+        if (fast(x) != slow(x)) return x;
+    }
+    return -1000;
+}
+int identity(int t) { return t; }
+
+int main(void) {
+    printf("first failing input: %d\n", stress(fast_abs, slow_abs, identity, 100));
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <functional>
+#include <optional>
+using namespace std;
+
+optional<int> stress(function<int(int)> fast, function<int(int)> slow,
+                     function<int(int)> make_input, int trials) {
+    for (int t = 0; t < trials; t++) {
+        int x = make_input(t);
+        try {
+            if (fast(x) != slow(x)) return x;
+        } catch (...) { return x; }
+    }
+    return nullopt;
+}
+
+int main() {
+    auto r = stress([](int x) { return x == 7 ? 0 : abs(x); }, [](int x) { return abs(x); },
+                    [](int t) { return t; }, 100);
+    printf("first failing input: %d\n", *r);
+}
+```
+
+```python
+def stress(fast, slow, make_input, trials):
+    for t in range(trials):
+        args = make_input(t)
+        try:
+            if fast(*args) != slow(*args):
+                return args
+        except Exception:
+            return args
+    return None
+
+
+r = stress(lambda x: abs(x) if x != 7 else 0, abs, lambda t: (t,), 100)
+print("first failing input:", r[0])
+```
+
+```text
+first failing input: 7
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="The missing number">
+
+`nums` holds every integer from `0` to `n` except one, in any order (so it has `n` items). Write `missing(nums)` in O(*n*) time and O(1) extra memory. Two classic invariant-based answers: the sum of 0..*n* minus the sum of the list, or XOR of all indices and values (equal numbers cancel). Think about the edge cases: the missing number might be 0 or *n*.
+
+```python
+def missing(nums):
+    for k in range(len(nums) + 1):
+        if k not in nums:        # O(n) each time: O(n^2) overall
+            return k
+```
+
+```python
+missing([3, 0, 1]) ==> 2
+missing([0, 1]) ==> 2
+missing([1]) ==> 0
+missing([]) ==> 0
+missing([9, 6, 4, 2, 3, 5, 7, 0, 1]) ==> 8
+big = list(range(200001)); big.remove(123456); big.reverse()
+missing(big) ==> 123456
+```
+
+<details>
+<summary>Solution</summary>
+
+0 + 1 + … + *n* = *n*(*n* + 1)/2, and the list's sum is that minus the missing number. The XOR version avoids any risk of overflow in C and C++: XOR every index 0..*n* and every value; each present number appears twice and cancels, leaving the missing one.
+
+<Code title="The missing number: solution">
+
+```c
+#include <stdio.h>
+
+int missing(const int *a, int n) {
+    int x = n;                           // start with the index n that the loop never visits
+    for (int i = 0; i < n; i++) x ^= i ^ a[i];
+    return x;
+}
+
+int main(void) {
+    int a[] = {3, 0, 1}, b[] = {9, 6, 4, 2, 3, 5, 7, 0, 1};
+    printf("%d %d\n", missing(a, 3), missing(b, 9));
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+int missing(const vector<int>& a) {
+    int x = a.size();
+    for (size_t i = 0; i < a.size(); i++) x ^= (int)i ^ a[i];
+    return x;
+}
+
+int main() { printf("%d %d\n", missing({3, 0, 1}), missing({9, 6, 4, 2, 3, 5, 7, 0, 1})); }
+```
+
+```python
+def missing(nums):
+    n = len(nums)
+    return n * (n + 1) // 2 - sum(nums)
+
+
+print(missing([3, 0, 1]), missing([9, 6, 4, 2, 3, 5, 7, 0, 1]))
+```
+
+```text
+2 8
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'Why write a brute force first even when you know it is too slow?', o:['Interviewers require it','It is a correct reference to test the fast version against, and it clarifies the problem','It is usually fast enough anyway','It uses less memory'], a:1, w:'A simple, obviously correct solution is the best oracle for random testing, and writing it often reveals what the real difficulty is.'},
+{q:'The constraints say n ≤ 2,000. Which complexity is probably intended?', o:['O(n log n) or better is required','O(n²) is fine','O(n³) is fine in Python','O(2ⁿ)'], a:1, w:'4 million steps is quick even in Python; 8 billion (n³) is not.'},
+{q:'A stress tester should mostly use...', o:['huge random inputs','small random inputs','only the problem examples','inputs where both answers are zero'], a:1, w:'Small inputs make the failing case short enough to understand by hand, and the brute force stays fast on them.'},
+{q:'Which input is an edge case for "maximum sum of a non-empty run of consecutive numbers"?', o:['[1, 2, 3]','[5, -1, 5]','[-4, -2, -7]','[0, 1, 0]'], a:2, w:'All negative: a solution that starts its best total at 0 returns 0, which is not the sum of any non-empty run.'},
+{q:'What is a loop invariant?', o:['A variable that never changes','A fact that is true before and after every iteration','The number of iterations','A bug that appears in every iteration'], a:1, w:'If you can state it and show each iteration keeps it, your loop is correct when it ends.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Apply the method.** Problem: given a list of meeting start and end times, can one person attend them all? Go through the six steps briefly: clarify, examples, brute force and its cost, bottleneck, better idea, edge cases.
+
+<details>
+<summary>Answer</summary>
+
+Clarify: does a meeting ending at 10 conflict with one starting at 10? (Usually not.) Examples: [(1,3),(3,5)] → yes; [(1,4),(2,3)] → no. Brute force: check every pair for overlap, O(*n*²). Bottleneck: most pairs are far apart and can't overlap. Better: sort by start time; then only neighbours can overlap, so check each meeting starts at or after the previous ends: O(*n* log *n*). Edge cases: no meetings, one meeting, touching endpoints, identical meetings, unsorted input.
+
+</details>
+
+**2. Find the bottleneck.** For each brute force, name the repeated work and the tool that removes it: (a) for each query (i, j), add up `a[i..j]`; (b) for each number, scan the list for its partner that sums to the target; (c) repeatedly find and remove the smallest of a changing set.
+
+<details>
+<summary>Answer</summary>
+
+(a) Re-adding overlapping ranges: prefix sums give each range sum in O(1). (b) Searching for a value: a hash set makes each search O(1). (c) Finding the minimum again and again: a heap does it in O(log *n*) per operation.
+
+</details>
+
+**3. Design edge cases.** List six test inputs you'd use for a function that merges two sorted lists into one sorted list.
+
+<details>
+<summary>Answer</summary>
+
+Both empty; one empty; one item each; all of one list smaller than the other; interleaved values; equal values across lists (and duplicates inside a list); very different lengths; negative numbers; a large random case checked against `sorted(a + b)`.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+That completes Foundations. From the junction, the Linear structures line is the natural next ride: arrays and dynamic arrays, then the patterns (two pointers, sliding windows, prefix sums, stacks and queues) that solve a huge share of everyday problems.

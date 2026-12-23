@@ -1,0 +1,653 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Analysing loops and recursion"
+module: a3
+meta: about 60 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "Simple loops are easy to count, but loops whose bounds depend on each other and functions that call themselves need tools. This stop covers dependent and logarithmic loops, the harmonic sum, writing a recursive function's cost as a recurrence, solving it with a recursion tree, and the master theorem that handles most divide-and-conquer algorithms in one line."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>A recursion tree
+
+<Fig name="a3-tree" wide caption="<b>Left:</b> the recursion tree of T(<i>n</i>) = 2T(<i>n</i>/2) + <i>n</i>, the shape of merge sort. Every level does <i>n</i> work in total and there are log₂ <i>n</i> levels, so the total is <i>n</i> log <i>n</i>. <b>Right:</b> three ways a tree's work can be spread: mostly at the top (the root's work wins), evenly (multiply by the number of levels), or mostly at the leaves (the number of leaves wins). The master theorem is just this picture." />
+
+Three ideas carry this stop:
+
+1. **A recursive function's cost is a recurrence.** If `f(n)` does *c* work and then calls itself on `n − 1`, its cost satisfies T(*n*) = T(*n* − 1) + *c*. Writing that line down is the first step of every analysis.
+2. **Draw the tree and add it up level by level.** Each call is a node; its children are the calls it makes. Add the work done at each level, then add the levels. Most recurrences fall apart once you see the tree.
+3. **For divide and conquer, compare the top with the leaves.** In T(*n*) = *a*T(*n*/*b*) + *f*(*n*), the root does *f*(*n*) work and there are about *n*^log_b(*a*) leaves. Whichever is bigger wins; if they tie, you pay for every level and gain a log factor.
+
+## <span class="sec-tag">The idea</span>Counting what's hard to count
+
+### Loops whose bounds depend on each other
+
+When an inner loop's range depends on the outer variable, add up the inner counts:
+
+| Loop | Inner count | Total | Big-O |
+|---|---|---|---|
+| `for i in 0..n: for j in 0..i` | *i* | 0 + 1 + … + (*n* − 1) = *n*(*n* − 1)/2 | O(*n*²) |
+| `i = n; while i > 0: i //= 2` | | about log₂ *n* + 1 | O(log *n*) |
+| `for i in 1..n: j = 1; while j < i: j *= 2` | log₂ *i* | log 1 + … + log *n* = log(*n*!) | O(*n* log *n*) |
+| `for i in 1..n: for j in range(0, n, i)` | *n*/*i* | *n*(1 + ½ + ⅓ + … + 1/*n*) | O(*n* log *n*) |
+| `i = 1; while i < n: (loop i times); i *= 2` | *i* | 1 + 2 + 4 + … + *n* ≈ 2*n* | O(*n*) |
+
+Two sums are worth memorising. The **harmonic sum** 1 + ½ + ⅓ + … + 1/*n* is about ln *n*, so "a step of *i* for every *i*" costs O(*n* log *n*); it appears in sieves and in looping over divisors. The **geometric sum** 1 + 2 + 4 + … + *n* is less than 2*n*, so doubling work is dominated by its last term; that's why a dynamic array's resizing is cheap (next stop).
+
+### Writing a recurrence
+
+Look at what one call does apart from its recursive calls, and how many calls it makes on what sizes:
+
+```python
+def binary_search(a, x, lo, hi):        # T(n) = T(n/2) + 1
+    if lo >= hi: return -1
+    mid = (lo + hi) // 2
+    if a[mid] == x: return mid
+    if a[mid] < x: return binary_search(a, x, mid + 1, hi)
+    return binary_search(a, x, lo, mid)
+
+def merge_sort(a):                      # T(n) = 2T(n/2) + n
+    if len(a) <= 1: return a
+    mid = len(a) // 2
+    return merge(merge_sort(a[:mid]), merge_sort(a[mid:]))   # merge is O(n)
+
+def fib(n):                             # T(n) = T(n-1) + T(n-2) + 1
+    return n if n < 2 else fib(n - 1) + fib(n - 2)
+```
+
+### Solving by unrolling
+
+For T(*n*) = T(*n* − 1) + *c*: T(*n*) = T(*n* − 2) + 2*c* = … = T(0) + *nc*, so O(*n*). For T(*n*) = T(*n*/2) + 1: each step halves *n*, and you can halve about log₂ *n* times, so O(log *n*). For T(*n*) = T(*n* − 1) + *n*: *n* + (*n* − 1) + … + 1 = O(*n*²); that's selection sort written recursively.
+
+### Solving with a recursion tree
+
+For T(*n*) = 2T(*n*/2) + *n* (the picture): level 0 has one call doing *n* work. Level 1 has two calls of size *n*/2, total *n*. Level *k* has 2ᵏ calls of size *n*/2ᵏ, total *n*. The sizes reach 1 after log₂ *n* levels, so the total is *n* × log₂ *n* = **O(*n* log *n*)**.
+
+For fib: each call makes two calls, so the tree roughly doubles each level, and its depth is *n*. The number of calls is about φⁿ, where φ ≈ 1.618 is the golden ratio: **exponential**. Computing `fib(50)` this way makes about 40 billion calls. The dynamic programming line fixes it with one line of memory.
+
+### The master theorem
+
+For T(*n*) = *a*T(*n*/*b*) + Θ(*n*ᵏ) with *a* ≥ 1 and *b* > 1, compare *k* with *c* = log_b *a* (the exponent of the number of leaves):
+
+| Case | Condition | Where the work is | Result | Examples |
+|---|---|---|---|---|
+| 1 | *k* < *c* | at the leaves | Θ(*n*^*c*) | T(*n*) = 8T(*n*/2) + *n*² gives *n*³; Karatsuba 3T(*n*/2) + *n* gives *n*^1.585 |
+| 2 | *k* = *c* | evenly on every level | Θ(*n*ᵏ log *n*) | merge sort 2T(*n*/2) + *n*; binary search T(*n*/2) + 1 gives log *n* |
+| 3 | *k* > *c* | at the root | Θ(*n*ᵏ) | T(*n*) = 2T(*n*/2) + *n*² gives *n*² |
+
+It doesn't cover everything: T(*n*) = T(*n* − 1) + … (subtract, not divide) needs unrolling, and uneven splits like T(*n*) = T(*n*/3) + T(2*n*/3) + *n* need a tree (that one is still *n* log *n*, because every level is at most *n* and there are about log₁.₅ *n* levels).
+
+<Callout kind="tip" title="Recursion and space">
+A recursive call stays on the call stack until it returns, so the memory used is the maximum depth of the tree, not its size. Merge sort's tree has <i>n</i> leaves but depth log <i>n</i>; naive <code>fib</code> has about 1.6ⁿ nodes but depth only <i>n</i>. The next stop treats space properly.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Grow a recursion tree
+
+<Viz kind="recursion-tree" args="16 2 2 1" caption="Arguments are n, a, b and k for T(n) = a·T(n/b) + nᵏ. Each step adds a level and shows its total work. Try 16 2 2 1 (merge sort, equal levels), 16 4 2 1 (work piles up at the leaves), 16 2 2 2 (the root dominates) and 27 3 3 1." />
+
+## <span class="sec-tag">The code</span>Counting calls and steps
+
+The first program counts the calls made by four recursive functions with four different recurrences, at several sizes. It returns counts instead of timing, so the outputs match exactly across the three languages.
+
+<Code title="1. Four recurrences, counted">
+
+```c
+#include <stdio.h>
+
+long calls;
+
+void halve(long n)         { calls++; if (n > 1) halve(n / 2); }               // T(n) = T(n/2) + 1
+void chain(long n)         { calls++; if (n > 0) chain(n - 1); }               // T(n) = T(n-1) + 1
+long split(long n) {                                                           // T(n) = 2T(n/2) + n
+    calls++;
+    if (n <= 1) return 1;
+    long work = n;                      // stands for the O(n) merge
+    return work + split(n / 2) + split(n - n / 2);
+}
+long fib(int n) { calls++; return n < 2 ? n : fib(n - 1) + fib(n - 2); }      // T(n) = T(n-1) + T(n-2) + 1
+
+int main(void) {
+    printf("%6s %10s %10s %14s\n", "n", "halve", "chain", "split work");
+    for (long n = 1024; n <= 16384; n *= 2) {
+        long a, b;
+        calls = 0; halve(n); a = calls;
+        calls = 0; chain(n); b = calls;
+        long w = split(n);
+        printf("%6ld %10ld %10ld %14ld\n", n, a, b, w);
+    }
+    printf("\n%4s %12s %12s\n", "n", "fib(n)", "calls");
+    for (int n = 10; n <= 30; n += 5) {
+        calls = 0;
+        long f = fib(n);
+        printf("%4d %12ld %12ld\n", n, f, calls);
+    }
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+
+long calls = 0;
+
+void halve(long n) { calls++; if (n > 1) halve(n / 2); }                       // T(n) = T(n/2) + 1
+void chain(long n) { calls++; if (n > 0) chain(n - 1); }                       // T(n) = T(n-1) + 1
+long split(long n) {                                                           // T(n) = 2T(n/2) + n
+    calls++;
+    if (n <= 1) return 1;
+    long work = n;                      // stands for the O(n) merge
+    return work + split(n / 2) + split(n - n / 2);
+}
+long fib(int n) { calls++; return n < 2 ? n : fib(n - 1) + fib(n - 2); }      // T(n) = T(n-1) + T(n-2) + 1
+
+int main() {
+    printf("%6s %10s %10s %14s\n", "n", "halve", "chain", "split work");
+    for (long n = 1024; n <= 16384; n *= 2) {
+        calls = 0; halve(n); long a = calls;
+        calls = 0; chain(n); long b = calls;
+        long w = split(n);
+        printf("%6ld %10ld %10ld %14ld\n", n, a, b, w);
+    }
+    printf("\n%4s %12s %12s\n", "n", "fib(n)", "calls");
+    for (int n = 10; n <= 30; n += 5) {
+        calls = 0;
+        long f = fib(n);
+        printf("%4d %12ld %12ld\n", n, f, calls);
+    }
+}
+```
+
+```python
+import sys
+sys.setrecursionlimit(100000)
+calls = 0
+
+
+def halve(n):                    # T(n) = T(n/2) + 1
+    global calls
+    calls += 1
+    if n > 1:
+        halve(n // 2)
+
+
+def chain(n):                    # T(n) = T(n-1) + 1
+    global calls
+    calls += 1
+    if n > 0:
+        chain(n - 1)
+
+
+def split(n):                    # T(n) = 2T(n/2) + n
+    if n <= 1:
+        return 1
+    work = n                     # stands for the O(n) merge
+    return work + split(n // 2) + split(n - n // 2)
+
+
+def fib(n):                      # T(n) = T(n-1) + T(n-2) + 1
+    global calls
+    calls += 1
+    return n if n < 2 else fib(n - 1) + fib(n - 2)
+
+
+print(f"{'n':>6} {'halve':>10} {'chain':>10} {'split work':>14}")
+n = 1024
+while n <= 16384:
+    calls = 0; halve(n); a = calls
+    calls = 0; chain(n); b = calls
+    print(f"{n:6d} {a:10d} {b:10d} {split(n):14d}")
+    n *= 2
+print(f"\n{'n':>4} {'fib(n)':>12} {'calls':>12}")
+for n in range(10, 31, 5):
+    calls = 0
+    f = fib(n)
+    print(f"{n:4d} {f:12d} {calls:12d}")
+```
+
+```text
+     n      halve      chain     split work
+  1024         11       1025          11264
+  2048         12       2049          24576
+  4096         13       4097          53248
+  8192         14       8193         114688
+ 16384         15      16385         245760
+
+   n       fib(n)        calls
+  10           55          177
+  15          610         1973
+  20         6765        21891
+  25        75025       242785
+  30       832040      2692537
+```
+
+</Code>
+
+Each doubling of *n* adds one call to `halve` (logarithmic), doubles `chain` (linear), and slightly more than doubles `split`'s work (*n* log *n*: at 16,384 it's 16,384 × 15). Meanwhile `fib` multiplies its calls by about 11 every time *n* grows by 5, because 1.618⁵ ≈ 11: exponential.
+
+The second program checks the loop table above by counting, and compares each count with its formula.
+
+<Code title="2. Dependent, harmonic and doubling loops">
+
+```c
+#include <math.h>
+#include <stdio.h>
+
+int main(void) {
+    for (long n = 1000; n <= 100000; n *= 10) {
+        long tri = 0, harm = 0, dbl = 0, logs = 0;
+        for (long i = 0; i < n; i++)
+            for (long j = 0; j < i; j++) tri++;                   // triangle
+        for (long i = 1; i <= n; i++)
+            for (long j = 0; j < n; j += i) harm++;               // harmonic
+        for (long i = 1; i < n; i *= 2)
+            for (long j = 0; j < i; j++) dbl++;                   // doubling
+        for (long i = 1; i <= n; i++)
+            for (long j = 1; j < i; j *= 2) logs++;               // log i for each i
+        printf("n=%-6ld triangle %10ld (n^2/2 = %10.0f)  harmonic %8ld (n ln n = %8.0f)\n",
+               n, tri, n * (double)n / 2, harm, n * log((double)n));
+        printf("         doubling %10ld (2n = %8ld)          log-sum  %8ld (n log2 n = %8.0f)\n",
+               dbl, 2 * n, logs, n * log2((double)n));
+    }
+    return 0;
+}
+```
+
+```cpp
+#include <cmath>
+#include <cstdio>
+
+int main() {
+    for (long n = 1000; n <= 100000; n *= 10) {
+        long tri = 0, harm = 0, dbl = 0, logs = 0;
+        for (long i = 0; i < n; i++)
+            for (long j = 0; j < i; j++) tri++;                   // triangle
+        for (long i = 1; i <= n; i++)
+            for (long j = 0; j < n; j += i) harm++;               // harmonic
+        for (long i = 1; i < n; i *= 2)
+            for (long j = 0; j < i; j++) dbl++;                   // doubling
+        for (long i = 1; i <= n; i++)
+            for (long j = 1; j < i; j *= 2) logs++;               // log i for each i
+        printf("n=%-6ld triangle %10ld (n^2/2 = %10.0f)  harmonic %8ld (n ln n = %8.0f)\n",
+               n, tri, n * (double)n / 2, harm, n * std::log((double)n));
+        printf("         doubling %10ld (2n = %8ld)          log-sum  %8ld (n log2 n = %8.0f)\n",
+               dbl, 2 * n, logs, n * std::log2((double)n));
+    }
+}
+```
+
+```python
+import math
+
+n = 1000
+while n <= 100000:
+    tri = n * (n - 1) // 2                                    # the triangle loop, summed exactly
+    harm = sum(len(range(0, n, i)) for i in range(1, n + 1))  # harmonic
+    dbl, i = 0, 1
+    while i < n:                                              # doubling
+        dbl += i
+        i *= 2
+    logs = 0
+    for i in range(1, n + 1):                                 # log i for each i
+        j = 1
+        while j < i:
+            logs += 1
+            j *= 2
+    print(f"n={n:<6d} triangle {tri:10d} (n^2/2 = {n * n / 2:10.0f})  harmonic {harm:8d} (n ln n = {n * math.log(n):8.0f})")
+    print(f"         doubling {dbl:10d} (2n = {2 * n:8d})          log-sum  {logs:8d} (n log2 n = {n * math.log2(n):8.0f})")
+    n *= 10
+```
+
+```text
+n=1000   triangle     499500 (n^2/2 =     500000)  harmonic     8053 (n ln n =     6908)
+         doubling       1023 (2n =     2000)          log-sum      8977 (n log2 n =     9966)
+n=10000  triangle   49995000 (n^2/2 =   50000000)  harmonic   103643 (n ln n =    92103)
+         doubling      16383 (2n =    20000)          log-sum    123617 (n log2 n =   132877)
+n=100000 triangle 4999950000 (n^2/2 = 5000000000)  harmonic  1266714 (n ln n =  1151293)
+         doubling     131071 (2n =   200000)          log-sum   1568929 (n log2 n =  1660964)
+```
+
+</Code>
+
+The Python version counts the triangle loop with its formula and the harmonic loop with `len(range(...))`: running five billion empty iterations in Python would take minutes, which is itself a lesson about constant factors. The C and C++ versions really do run every iteration.
+
+## <span class="sec-tag">Costs at a glance</span>Recurrences you'll meet again
+
+| Recurrence | Solution | Algorithm |
+|---|---|---|
+| T(*n*) = T(*n*/2) + O(1) | O(log *n*) | binary search |
+| T(*n*) = T(*n*/2) + O(*n*) | O(*n*) | quickselect (average), halving work |
+| T(*n*) = 2T(*n*/2) + O(1) | O(*n*) | tree traversal, building a heap |
+| T(*n*) = 2T(*n*/2) + O(*n*) | O(*n* log *n*) | merge sort, quicksort (average) |
+| T(*n*) = T(*n* − 1) + O(1) | O(*n*) | linear recursion |
+| T(*n*) = T(*n* − 1) + O(*n*) | O(*n*²) | selection sort, quicksort (worst) |
+| T(*n*) = 2T(*n* − 1) + O(1) | O(2ⁿ) | Tower of Hanoi, all subsets |
+| T(*n*) = 3T(*n*/2) + O(*n*) | O(*n*^1.585) | Karatsuba multiplication |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="How many calls does fib make?">
+
+Write `fib_calls(n)` returning the exact number of calls the naive `fib(n)` above makes, including the first one. The recurrence is C(0) = C(1) = 1 and C(*n*) = C(*n* − 1) + C(*n* − 2) + 1. Don't call `fib`: compute C with a loop so that `fib_calls(90)` is instant.
+
+```python
+def fib_calls(n):
+    def fib(k):
+        nonlocal calls
+        calls += 1
+        return k if k < 2 else fib(k - 1) + fib(k - 2)
+    calls = 0
+    fib(n)
+    return calls        # correct but exponential
+```
+
+```python
+fib_calls(0) ==> 1
+fib_calls(1) ==> 1
+fib_calls(2) ==> 3
+fib_calls(5) ==> 15
+fib_calls(30) ==> 2692537
+fib_calls(90) ==> 9320093220751060617
+```
+
+<details>
+<summary>Solution</summary>
+
+Keep the last two values of C and step forward, like computing Fibonacci numbers. O(*n*) time and O(1) memory. (In fact C(*n*) = 2·F(*n* + 1) − 1.) C and C++ need 64-bit unsigned integers for *n* = 90.
+
+<Code title="How many calls does fib make: solution">
+
+```c
+#include <stdio.h>
+
+unsigned long long fib_calls(int n) {
+    unsigned long long prev = 1, cur = 1;          // C(0), C(1)
+    for (int k = 2; k <= n; k++) {
+        unsigned long long next = cur + prev + 1;
+        prev = cur;
+        cur = next;
+    }
+    return cur;
+}
+
+int main(void) {
+    printf("%llu %llu %llu\n", fib_calls(5), fib_calls(30), fib_calls(90));
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+
+unsigned long long fib_calls(int n) {
+    unsigned long long prev = 1, cur = 1;          // C(0), C(1)
+    for (int k = 2; k <= n; k++) {
+        unsigned long long next = cur + prev + 1;
+        prev = cur;
+        cur = next;
+    }
+    return cur;
+}
+
+int main() { printf("%llu %llu %llu\n", fib_calls(5), fib_calls(30), fib_calls(90)); }
+```
+
+```python
+def fib_calls(n):
+    prev, cur = 1, 1                # C(0), C(1)
+    for _ in range(2, n + 1):
+        prev, cur = cur, cur + prev + 1
+    return cur
+
+
+print(fib_calls(5), fib_calls(30), fib_calls(90))
+```
+
+```text
+15 2692537 9320093220751060617
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="The master theorem as code">
+
+Write `master(a, b, k)` for T(*n*) = *a*T(*n*/*b*) + *n*ᵏ. Compute *c* = log_b *a*. Return the answer as a string: `"n^k"` if *k* > *c*, `"n^k log n"` if *k* = *c*, `"n^c"` if *k* < *c*. Write numbers with up to 2 decimals and no trailing zeros, so `master(2, 2, 1)` is `"n^1 log n"` and `master(3, 2, 1)` is `"n^1.58"`. Treat *k* and *c* as equal if they differ by less than 1e-9. Hint: `math.log(a, b)` and `f"{x:.2f}".rstrip("0").rstrip(".")`.
+
+```python
+import math
+
+def master(a, b, k):
+    return ""
+```
+
+```python
+master(2, 2, 1) ==> "n^1 log n"
+master(1, 2, 0) ==> "n^0 log n"
+master(3, 2, 1) ==> "n^1.58"
+master(8, 2, 2) ==> "n^3"
+master(2, 2, 2) ==> "n^2"
+master(4, 2, 2) ==> "n^2 log n"
+master(7, 2, 2) ==> "n^2.81"
+master(2, 4, 0.5) ==> "n^0.5 log n"
+```
+
+<details>
+<summary>Solution</summary>
+
+The only subtlety is floating point: log₂ 4 might come out as 1.9999999999999998, so compare with a tolerance, and round when printing. In C, log_b *a* is `log(a) / log(b)`.
+
+<Code title="The master theorem as code: solution">
+
+```c
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+// writes x with up to 2 decimals and no trailing zeros
+void num(char *out, double x) {
+    sprintf(out, "%.2f", x);
+    char *p = out + strlen(out) - 1;
+    while (*p == '0') *p-- = '\0';
+    if (*p == '.') *p = '\0';
+}
+
+void master(char *out, double a, double b, double k) {
+    double c = log(a) / log(b);
+    char s[32];
+    if (fabs(k - c) < 1e-9) { num(s, k); sprintf(out, "n^%s log n", s); }
+    else if (k > c)         { num(s, k); sprintf(out, "n^%s", s); }
+    else                    { num(s, c); sprintf(out, "n^%s", s); }
+}
+
+int main(void) {
+    char r[64];
+    master(r, 2, 2, 1); printf("%s | ", r);
+    master(r, 3, 2, 1); printf("%s | ", r);
+    master(r, 2, 2, 2); printf("%s\n", r);
+    return 0;
+}
+```
+
+```cpp
+#include <cmath>
+#include <cstdio>
+#include <string>
+using namespace std;
+
+string num(double x) {
+    char buf[32];
+    snprintf(buf, sizeof buf, "%.2f", x);
+    string s = buf;
+    while (s.back() == '0') s.pop_back();
+    if (s.back() == '.') s.pop_back();
+    return s;
+}
+
+string master(double a, double b, double k) {
+    double c = log(a) / log(b);
+    if (fabs(k - c) < 1e-9) return "n^" + num(k) + " log n";
+    return "n^" + num(k > c ? k : c);
+}
+
+int main() {
+    printf("%s | %s | %s\n", master(2, 2, 1).c_str(), master(3, 2, 1).c_str(), master(2, 2, 2).c_str());
+}
+```
+
+```python
+import math
+
+
+def master(a, b, k):
+    c = math.log(a, b)
+    fmt = lambda x: f"{x:.2f}".rstrip("0").rstrip(".")
+    if abs(k - c) < 1e-9:
+        return f"n^{fmt(k)} log n"
+    return f"n^{fmt(max(k, c))}"
+
+
+print(master(2, 2, 1), master(3, 2, 1), master(2, 2, 2), sep=" | ")
+```
+
+```text
+n^1 log n | n^1.58 | n^2
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Power in logarithmic time">
+
+Write `power_mod(x, n, m)` returning *x*ⁿ mod *m* for *n* up to 10¹⁸. The starter multiplies *n* times: O(*n*), hopeless for big *n*. Use the recurrence *x*ⁿ = (*x*^(*n*/2))² for even *n* and *x* · *x*ⁿ⁻¹ for odd *n*, which gives T(*n*) = T(*n*/2) + O(1) = O(log *n*). Don't use Python's built-in three-argument `pow`.
+
+```python
+def power_mod(x, n, m):
+    result = 1 % m
+    for _ in range(n):
+        result = result * x % m
+    return result
+```
+
+```python
+power_mod(2, 10, 1000) ==> 24
+power_mod(3, 0, 7) ==> 1
+power_mod(7, 1, 5) ==> 2
+power_mod(5, 3, 1) ==> 0
+power_mod(2, 10**18, 10**9 + 7) ==> 719476260
+power_mod(123456789, 987654321987654321, 998244353) ==> pow(123456789, 987654321987654321, 998244353)
+```
+
+<details>
+<summary>Solution</summary>
+
+Halve the exponent each call and square the result; multiply in one extra *x* when the exponent is odd. About 2 log₂ *n* multiplications: 120 for *n* = 10¹⁸. In C and C++ the product of two numbers below 2³¹ fits in 64 bits, so reduce modulo *m* after every multiplication; for larger moduli you'd need 128-bit arithmetic.
+
+<Code title="Power in logarithmic time: solution">
+
+```c
+#include <stdio.h>
+
+long long power_mod(long long x, long long n, long long m) {
+    if (n == 0) return 1 % m;
+    long long half = power_mod(x, n / 2, m);
+    long long r = half * half % m;
+    if (n % 2) r = r * (x % m) % m;
+    return r;
+}
+
+int main(void) {
+    printf("%lld %lld\n", power_mod(2, 10, 1000), power_mod(2, 1000000000000000000LL, 1000000007));
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+
+long long power_mod(long long x, long long n, long long m) {
+    if (n == 0) return 1 % m;
+    long long half = power_mod(x, n / 2, m);
+    long long r = half * half % m;
+    if (n % 2) r = r * (x % m) % m;
+    return r;
+}
+
+int main() { printf("%lld %lld\n", power_mod(2, 10, 1000), power_mod(2, 1000000000000000000LL, 1000000007)); }
+```
+
+```python
+def power_mod(x, n, m):
+    if n == 0:
+        return 1 % m
+    half = power_mod(x, n // 2, m)
+    r = half * half % m
+    if n % 2:
+        r = r * x % m
+    return r
+
+
+print(power_mod(2, 10, 1000), power_mod(2, 10**18, 10**9 + 7))
+```
+
+```text
+24 719476260
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'What does T(n) = T(n − 1) + n solve to?', o:['O(n)','O(n log n)','O(n²)','O(2ⁿ)'], a:2, w:'Unrolling gives n + (n − 1) + … + 1 = n(n + 1)/2.'},
+{q:'In T(n) = 4T(n/2) + n, which master theorem case applies?', o:['Leaves dominate: Θ(n²)','Equal: Θ(n log n)','Root dominates: Θ(n)','The theorem does not apply'], a:0, w:'c = log₂ 4 = 2 and k = 1 < 2, so the n² leaves win.'},
+{q:'How much work does the loop "for i in 1..n: for j in range(0, n, i)" do?', o:['O(n)','O(n log n)','O(n√n)','O(n²)'], a:1, w:'The inner loop runs n/i times, and n(1 + 1/2 + … + 1/n) is about n ln n.'},
+{q:'Merge sort\'s recursion tree has about how many levels for n items?', o:['n','n/2','log₂ n','√n'], a:2, w:'Each level halves the size, and you can halve n about log₂ n times before reaching 1.'},
+{q:'Why does naive recursive Fibonacci take exponential time?', o:['Additions of big numbers are slow','It solves the same smaller problems over and over','Recursion is slower than loops','The call stack grows exponentially'], a:1, w:'fib(n − 2) is computed by fib(n) and again inside fib(n − 1), and the duplication compounds at every level. Its stack depth is only n.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Solve these.** Give the Big-O: (a) T(*n*) = T(*n*/2) + *n*; (b) T(*n*) = 2T(*n* − 1) + 1; (c) T(*n*) = 9T(*n*/3) + *n*²; (d) T(*n*) = T(√*n*) + 1.
+
+<details>
+<summary>Answer</summary>
+
+(a) O(*n*): *n* + *n*/2 + *n*/4 + … < 2*n* (master case 3). (b) O(2ⁿ): the number of calls doubles each level for *n* levels. (c) *c* = log₃ 9 = 2 = *k*, so Θ(*n*² log *n*). (d) Taking square roots repeatedly reaches 2 after about log log *n* steps, so O(log log *n*).
+
+</details>
+
+**2. Analyse the code.** What does this cost? `for i in range(n): j = i; while j > 0: j //= 2`
+
+<details>
+<summary>Answer</summary>
+
+The inner loop runs about log₂ *i* times, so the total is log 1 + log 2 + … + log *n* = log(*n*!), which is Θ(*n* log *n*) by Stirling's formula (or simply: at least half the terms are at least log(*n*/2)).
+
+</details>
+
+**3. Uneven split.** A divide-and-conquer algorithm splits an array into pieces of size *n*/10 and 9*n*/10 and does *n* work to split. Show that it's still O(*n* log *n*).
+
+<details>
+<summary>Answer</summary>
+
+Draw the tree. Every level's pieces add up to at most *n*, so each level costs at most *n*. The longest path keeps the 9/10 piece and reaches size 1 after log₁₀/₉ *n* ≈ 21.85 log₁₀ *n* levels, which is O(log *n*). So the total is O(*n* log *n*). This is why quicksort is fine even when its pivots split 10 to 90: only splits that leave a constant number of items aside, again and again, make it quadratic.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+Time is one cost; memory is the other. The next stop measures space, explains why the call stack counts, and introduces amortised analysis, the reason appending to a dynamic array is O(1) even though it sometimes copies everything.

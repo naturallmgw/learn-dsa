@@ -55,15 +55,15 @@ def run_lang(lang, code, stdin):
     cf.write_text(json.dumps(res))
     return res
 
-def run_challenge(src, tests):
+def run_challenge(src, tests, limit=60):
     prog = HARNESS + '\nimport json, sys, io\n_s = sys.stdout\nsys.stdout = io.StringIO()\n_r = _j_check(' + repr(src) + ', ' + repr(tests) + ')\nsys.stdout = _s\nprint(json.dumps(_r))\n'
     key = hashlib.sha1(prog.encode()).hexdigest(); cf = CACHE / ('ch' + key)
     if cf.exists(): return json.loads(cf.read_text())
     try:
-        p = subprocess.run([sys.executable, '-I', '-c', prog], capture_output=True, text=True, timeout=60)
+        p = subprocess.run([sys.executable, '-I', '-c', prog], capture_output=True, text=True, timeout=limit)
         res = json.loads(p.stdout.strip().split('\n')[-1]) if p.stdout.strip() else [['err', 'harness', p.stderr[-1500:]]]
     except subprocess.TimeoutExpired:
-        res = [['err', 'timeout', 'challenge took over 60 s']]
+        return [['err', 'timeout', f'took over {limit} s']]
     cf.write_text(json.dumps(res))
     return res
 
@@ -81,8 +81,8 @@ def check_file(path, pool):
         ncode += 1
         stdin = props.get('stdin', '').replace('\\n', '\n')
         for lang in ('c', 'cpp', 'python'):
-            jobs.append((title, lang, langs['text'], m.group(0), pool.submit(run_lang, lang, langs[lang], stdin)))
-    for title, lang, want, block, fut in jobs:
+            jobs.append((title, lang, langs['text'], m.group(0), pool.submit(run_lang, lang, langs[lang], stdin), props.get('mask')))
+    for title, lang, want, block, fut, mask in jobs:
         r = fut.result()
         if not r['ok']: errs.append(f'{title} [{lang}]: {r["msg"]}'); continue
         if r['code'] != 0: errs.append(f'{title} [{lang}]: exit code {r["code"]}\n{r["out"][-800:]}')
@@ -90,7 +90,9 @@ def check_file(path, pool):
             if lang == 'python':
                 fills.append((block, block.replace('```text\nFILL\n```', '```text\n' + r['out'] + '\n```', 1)))
                 print(f'--- {title}\n{r["out"]}')
-        elif r['out'] != want.rstrip():
+        elif mask and re.sub(mask, '#', r['out']) != re.sub(mask, '#', want.rstrip()):
+            errs.append(f'{title} [{lang}]: output differs (after masking {mask})\n--- shown\n{want.rstrip()[:1500]}\n--- got\n{r["out"][:1500]}')
+        elif not mask and r['out'] != want.rstrip():
             errs.append(f'{title} [{lang}]: output differs\n--- shown\n{want.rstrip()[:1500]}\n--- got\n{r["out"][:1500]}')
     nch = 0
     for m in CHAL.finditer(src):
@@ -109,7 +111,7 @@ def check_file(path, pool):
         r = run_challenge(spy, tests)
         bad = [x for x in r if x[0] != 'ok']
         if bad: errs.append(f'challenge {title}: solution fails {bad[:3]}')
-        r2 = run_challenge(starter, tests)
+        r2 = run_challenge(starter, tests, limit=8)   # a slow starter that times out counts as failing
         if all(x[0] == 'ok' for x in r2): errs.append(f'challenge {title}: the starter already passes')
     for name in re.findall(r'<Fig name="([^"]+)"', src):
         if not (FIGS / f'{name}.svg').exists(): errs.append(f'missing figure {name}')

@@ -30,7 +30,7 @@
     var tot = $('#tot'); if (tot) tot.textContent = d.length + ' / ' + tot.dataset.total + ' done';
     $$('.mod').forEach(function (el) { el.classList.toggle('done', d.indexOf(el.id.slice(2)) >= 0); });
     $$('.metro .stn, .strip li').forEach(function (el) { el.classList.toggle('done', d.indexOf(el.dataset.m) >= 0); });
-    $$('.line').forEach(function (w) {
+    $$('.tline').forEach(function (w) {
       var mods = $$('.mod', w), n = mods.filter(function (m) { return m.classList.contains('done'); }).length;
       var bar = $('.prog .bar i', w), cnt = $('.prog .cnt', w);
       if (bar) bar.style.width = (mods.length ? 100 * n / mods.length : 0) + '%';
@@ -221,7 +221,7 @@
     act.innerHTML = '<button type="button" class="run">Run ▶</button><button type="button" class="edit">Edit</button><button type="button" class="copy">Copy</button>';
     head.insertBefore(tabs, head.children[1] || null); head.appendChild(act);
     var o = document.createElement('div'); o.className = 'c3-out';
-    o.innerHTML = '<div class="oh"><span>Output</span><span class="st">What all three versions print</span></div><pre></pre>';
+    o.innerHTML = '<div class="oh"><span>Output</span><span class="st">' + (box.dataset.sample ? 'A sample run; the times change on every run' : 'What all three versions print') + '</span></div><pre></pre>';
     body.after(o);
     var oPre = $('pre', o), st = $('.st', o), expected = outPre ? outPre.textContent.replace(/\n$/, '') : '';
     oPre.textContent = expected || '(prints nothing)';
@@ -279,6 +279,7 @@
     var ps = $$(':scope > pre', body);
     if (ps.length < 2) return;
     var starter = ps[0].textContent.replace(/\n$/, ''), tests = ps[1].textContent;
+    ps[1].classList.add('tests');
     var key = 'dsa-ch:' + location.pathname + ':' + $('h3', box).textContent;
     var ed = document.createElement('div'); ed.className = 'ed';
     ed.innerHTML = '<pre aria-hidden="true"><code></code></pre><textarea spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Your Python code"></textarea>';
@@ -315,6 +316,8 @@
           else li.innerHTML = '<span class="bad-mark">✗</span> ' + esc(x[1].length > 160 ? x[1].slice(0, 160) + '…' : x[1]) + '\n  expected ' + esc(x[2]) + '\n  got      ' + esc(x[3]);
           res.appendChild(li);
         });
+        var hidden = rows.length - res.children.length;
+        if (hidden > 0) { var more = document.createElement('li'); more.className = 'ok'; more.innerHTML = '<span class="ok-mark">✓</span> and ' + hidden + ' more tests'; res.appendChild(more); }
         if (r.out) { var li = document.createElement('li'); li.textContent = 'Your code printed:\n' + r.out.slice(0, 1500); res.appendChild(li); }
         msg.textContent = allOk ? 'All ' + n + ' tests pass. Well done.' : ok + ' of ' + n + ' tests pass.';
         if (allOk) { stat.textContent = 'Solved ✓'; stat.classList.add('ok'); store.set(key + ':ok', '1'); }

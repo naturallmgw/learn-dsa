@@ -21,7 +21,8 @@ a{color:var(--acc);text-underline-offset:3px;text-decoration-thickness:1px}
 a:hover{text-decoration-thickness:2px}
 .wrap{max-width:1180px;margin:0 auto;padding:0 22px}
 h1,h2,h3,h4{font-family:var(--head);line-height:1.2;letter-spacing:-.01em}
-code{font-family:var(--mono);font-size:.86em}
+code,pre{font-family:var(--mono);font-variant-ligatures:none;font-feature-settings:'liga' 0,'calt' 0}
+code{font-size:.86em}
 :not(pre)>code{background:var(--bg2);border:1px solid var(--line2);padding:.06em .35em;border-radius:5px}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 .btn{display:inline-flex;align-items:center;gap:.45em;padding:.55em 1em;border-radius:999px;border:2px solid var(--ink);background:transparent;color:var(--ink);font:700 .95rem var(--head);text-decoration:none;cursor:pointer;line-height:1.2}
@@ -90,7 +91,7 @@ code{font-family:var(--mono);font-size:.86em}
 #findResults li:first-child a{border-top:0}
 #findResults li a span{display:block;font-weight:400;color:var(--mut);font-size:.88rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #findResults li a:hover{background:var(--bg2)}
-.line{margin-top:34px;background:var(--card);border:2px solid var(--line);border-radius:16px;padding:22px 22px 10px;box-shadow:var(--shadow)}
+.tline{margin-top:34px;background:var(--card);border:2px solid var(--line);border-radius:16px;padding:22px 22px 10px;box-shadow:var(--shadow)}
 .line-h{display:grid;grid-template-columns:auto 1fr auto;gap:16px;align-items:start}
 .lroundel{width:52px;height:52px;border-radius:50%;background:var(--lc);color:#fff;display:grid;place-items:center;font:900 1.5rem var(--head);box-shadow:inset 0 0 0 4px rgba(255,255,255,.35)}
 .ltag{margin:0;font:800 .72rem var(--head);text-transform:uppercase;letter-spacing:.12em;color:var(--lc)}
@@ -132,6 +133,7 @@ code{font-family:var(--mono);font-size:.86em}
 .strip a,.strip .na{display:block;text-decoration:none;color:var(--mut);font:700 .7rem/1.25 var(--head);padding:0 3px}
 .strip i{display:block;width:20px;height:20px;border-radius:50%;background:var(--card);border:4px solid var(--ink);margin:2px auto 6px;position:relative}
 .strip .na i{border-color:var(--mut);border-style:dashed}
+.strip li.cur .na i{border-style:solid;border-color:var(--ink)}
 .strip li.cur i{width:26px;height:26px;margin-top:-1px;background:var(--lc);border-color:var(--ink);box-shadow:0 0 0 4px var(--card)}
 .strip li.cur span span{color:var(--ink)}
 .strip li.done i{background:var(--lc)}
@@ -214,7 +216,7 @@ pre.astro-code{margin:0;padding:14px 16px;overflow-x:auto;font:14px/1.55 var(--m
 .ch-body{padding:4px 16px 14px}
 .ch-body>p{margin:.6em 0}
 .ch-body>pre.astro-code{border:2px solid var(--codeb);border-radius:10px}
-.ch-body>pre.astro-code~pre.astro-code{display:none}
+.ch-body>pre.astro-code~pre.astro-code,.ch-body>pre.tests{display:none}
 .ed{position:relative;border:2px solid var(--codeb);border-radius:10px;background:var(--code);margin:10px 0}
 .ed pre,.ed textarea{margin:0;padding:12px 14px;font:14px/1.55 var(--mono);tab-size:4;white-space:pre;border:0;overflow:hidden}
 .ed pre{pointer-events:none;color:var(--ink)}
@@ -265,7 +267,7 @@ pre.astro-code{margin:0;padding:14px 16px;overflow-x:auto;font:14px/1.55 var(--m
 .viz figcaption{padding:0 14px 12px;margin:0}
 .v-cell{fill:var(--card);stroke:var(--ink);stroke-width:2}
 .v-cell.mut{fill:var(--bg2);stroke:var(--line)}
-.v-cell.hi{fill:color-mix(in srgb,var(--lc,var(--acc)) 28%,var(--card))}
+.v-cell.hi{fill:color-mix(in srgb,var(--acc) 22%,var(--card))}
 .v-cell.hot{fill:color-mix(in srgb,#f59f00 45%,var(--card))}
 .v-cell.ok{fill:color-mix(in srgb,var(--ok) 30%,var(--card))}
 .v-cell.bad{fill:color-mix(in srgb,var(--bad) 28%,var(--card))}

@@ -1,0 +1,695 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Space and amortised cost"
+module: a4
+meta: about 55 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "Memory is a cost too, and some operations are expensive only once in a while. This stop measures space (including the call stack), then explains amortised analysis: why appending to a dynamic array costs O(1) even though it sometimes copies everything, proved three ways, and why growing by a constant amount instead of doubling makes the same code quadratic."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>Spikes that average out
+
+<Fig name="a4-amortised" wide caption="<b>Top:</b> a dynamic array that doubles when full. Appending item 9 finds the 8 slots used, so it moves everything into 16 new slots. <b>Bottom:</b> the cost of each of 32 appends. Most cost 1; the ones that trigger a resize cost 1 plus the copies, so the spikes double in height but get twice as rare. The running average (the line) never goes above 3." />
+
+Three ideas carry this stop:
+
+1. **Space is measured like time.** Count the memory an algorithm needs as a function of *n*, usually only the **extra** (auxiliary) space beyond the input. An algorithm that uses O(1) extra space is called **in-place**.
+2. **The call stack is memory.** Each active function call holds a stack frame. Recursion that goes *n* deep uses O(*n*) space even if it allocates nothing, and too much depth crashes the program.
+3. **Amortised cost is the average cost per operation over a whole sequence, guaranteed in the worst case.** A dynamic array's append sometimes costs O(*n*), but any *n* appends cost O(*n*) in total, so each costs O(1) amortised. No luck or randomness is involved: that's the difference from an average case.
+
+## <span class="sec-tag">The idea</span>Counting memory, then averaging honestly
+
+### Measuring space
+
+| Algorithm | Extra space | Why |
+|---|---|---|
+| Sum an array with a loop | O(1) | one running total |
+| Reverse an array in place | O(1) | swap from both ends |
+| Copy and sort | O(*n*) | the copy |
+| Duplicate check with a set | O(*n*) | the set may hold every item |
+| Recursive sum of an array | O(*n*) | *n* stack frames alive at the deepest point |
+| Merge sort | O(*n*) | the merge buffer (its stack is only O(log *n*)) |
+| Binary search, recursive | O(log *n*) | log *n* frames |
+
+Two practical limits matter. The default call stack is small, often 1 to 8 MB, so a recursion 100,000 deep can crash a C or C++ program, and Python stops at about 1,000 levels unless you raise `sys.setrecursionlimit`. And memory traffic costs time: allocating and touching *n* bytes is O(*n*) work, so an algorithm can't use more space than time.
+
+### The dynamic array
+
+A dynamic array (C++ `std::vector`, Python `list`, Java `ArrayList`) keeps its items in one block of memory with some spare room at the end. It tracks a **size** (items in use) and a **capacity** (slots allocated). Appending into spare room costs O(1). When the block is full it allocates a bigger block, copies every item across, frees the old one and then appends: that one append costs O(*n*).
+
+So is append O(1) or O(*n*)? Both statements are true about single operations. What we want to know is the cost of a long run of appends, and that's what amortised analysis answers.
+
+### Method 1: aggregate (add it all up)
+
+Start with capacity 1 and double when full. Appending *n* items triggers resizes when the size reaches 1, 2, 4, 8, …, up to below *n*. The copies made are 1 + 2 + 4 + … + 2ᵏ with 2ᵏ < *n*, which is less than 2*n* (the geometric sum from the last stop). Add the *n* writes themselves: fewer than 3*n* steps for *n* appends, so **O(1) amortised per append**.
+
+### Method 2: accounting (prepay)
+
+Charge every append 3 coins. One pays for writing the item now. Two are saved on the item. When the array doubles from capacity *c* to 2*c*, the *c*/2 items added since the last resize each carry 2 coins, which is *c* coins: exactly enough to pay for copying all *c* items. The bank never goes negative, so 3 coins per append always covers the real cost.
+
+### Method 3: potential (stored energy)
+
+Define a potential Φ = 2 × size − capacity, which is about 0 right after a resize and grows as the array fills. The amortised cost of an operation is its real cost plus the change in Φ. A normal append costs 1 and raises Φ by 2: 3. A resizing append from capacity *c* costs *c* + 1, but Φ drops from 2*c* − *c* = *c* to 2(*c* + 1) − 2*c* = 2: also 3. Every append has amortised cost 3. The potential method is the most general of the three; the other two are special cases of it.
+
+### Why the growth factor matters
+
+Doubling isn't required, but **multiplying** the capacity is. Any factor above 1 works: with factor 1.5 the copies add up to about 3*n* instead of 2*n*, and less memory is wasted. CPython grows lists by about 1.125 and C++ libraries use 1.5 or 2.
+
+**Adding** a constant amount instead (say 10 more slots each time) is a disaster. Resizes happen every 10 appends and each copies the whole array: 10 + 20 + 30 + … + *n* ≈ *n*²/20 copies. The code looks almost the same but appending becomes O(*n*) amortised and filling the array O(*n*²).
+
+### Shrinking without thrashing
+
+If you also remove items and want to give memory back, don't halve the capacity the moment the array is half full: an append right after would double it again, and alternating append and pop at that boundary would cost O(*n*) every time. Instead **halve when it's a quarter full**. After any resize the array is exactly half full, so at least *capacity*/4 cheap operations must happen before the next resize, which pays for it.
+
+<Callout kind="warn" title="Amortised is not average">
+"O(1) average" (like a hash table look-up) depends on the input or on luck; an unlucky input can be slow every time. "O(1) amortised" is a worst-case guarantee for the whole sequence: no input can make <i>n</i> appends cost more than about 3<i>n</i>. But a single operation can still be slow, which matters for real-time systems like games or audio, where one 50 ms pause is a visible glitch.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Fill a dynamic array
+
+<Viz kind="dynamic-array" args="17 2" caption="Arguments: how many items to append, and the growth factor (or +k to add k slots each time). Each step appends one item; when the array is full you see the move to a bigger block. Watch the total cost and its average per append. Compare 17 2 with 17 +2." />
+
+## <span class="sec-tag">The code</span>A dynamic array that counts its own copies
+
+The first program builds the same small dynamic array in each language (C has no built-in one; the C++ and Python versions are written by hand on purpose so we can count) and appends up to a million items with three growth rules. It prints the number of resizes, the copies made, and copies per append.
+
+<Code title="1. Doubling, ×1.5 and +1000 compared">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+typedef struct {
+    int *data;
+    long size, cap, resizes, copies;
+    int rule;                  // 0: ×2, 1: ×1.5, 2: +1000
+} DynArray;
+
+void grow(DynArray *a) {
+    long cap = a->rule == 0 ? a->cap * 2 : a->rule == 1 ? a->cap + a->cap / 2 + 1 : a->cap + 1000;
+    int *bigger = malloc(cap * sizeof *bigger);
+    for (long i = 0; i < a->size; i++) bigger[i] = a->data[i];   // the expensive part
+    a->copies += a->size;
+    a->resizes++;
+    free(a->data);
+    a->data = bigger;
+    a->cap = cap;
+}
+
+void append(DynArray *a, int x) {
+    if (a->size == a->cap) grow(a);
+    a->data[a->size++] = x;
+}
+
+int main(void) {
+    const char *names[] = {"double", "x1.5", "+1000"};
+    long ns[] = {1000, 100000, 1000000};
+    for (int r = 0; r < 3; r++)
+        for (int k = 0; k < 3; k++) {
+            DynArray a = {malloc(sizeof(int)), 0, 1, 0, 0, r};
+            for (long i = 0; i < ns[k]; i++) append(&a, (int)i);
+            printf("%-7s n=%-8ld resizes %4ld  copies %12ld  per append %9.2f\n",
+                   names[r], ns[k], a.resizes, a.copies, (double)a.copies / ns[k]);
+            free(a.data);
+        }
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <memory>
+
+class DynArray {
+    std::unique_ptr<int[]> data_ = std::make_unique<int[]>(1);
+    long size_ = 0, cap_ = 1;
+    int rule_;                 // 0: ×2, 1: ×1.5, 2: +1000
+public:
+    long resizes = 0, copies = 0;
+    explicit DynArray(int rule) : rule_(rule) {}
+    void append(int x) {
+        if (size_ == cap_) {
+            long cap = rule_ == 0 ? cap_ * 2 : rule_ == 1 ? cap_ + cap_ / 2 + 1 : cap_ + 1000;
+            auto bigger = std::make_unique<int[]>(cap);
+            for (long i = 0; i < size_; i++) bigger[i] = data_[i];   // the expensive part
+            copies += size_;
+            resizes++;
+            data_ = std::move(bigger);
+            cap_ = cap;
+        }
+        data_[size_++] = x;
+    }
+};
+
+int main() {
+    const char* names[] = {"double", "x1.5", "+1000"};
+    for (int r = 0; r < 3; r++)
+        for (long n : {1000L, 100000L, 1000000L}) {
+            DynArray a(r);
+            for (long i = 0; i < n; i++) a.append((int)i);
+            printf("%-7s n=%-8ld resizes %4ld  copies %12ld  per append %9.2f\n",
+                   names[r], n, a.resizes, a.copies, (double)a.copies / n);
+        }
+}
+```
+
+```python
+class DynArray:
+    def __init__(self, rule):
+        self.data = [None]           # a fixed block of 1 slot; we manage the growth ourselves
+        self.size = 0
+        self.rule = rule             # "double", "x1.5" or "+1000"
+        self.resizes = self.copies = 0
+
+    def append(self, x):
+        cap = len(self.data)
+        if self.size == cap:
+            new_cap = cap * 2 if self.rule == "double" else cap + cap // 2 + 1 if self.rule == "x1.5" else cap + 1000
+            bigger = [None] * new_cap
+            bigger[:self.size] = self.data[:self.size]   # the expensive part (a copy of size items)
+            self.copies += self.size
+            self.resizes += 1
+            self.data = bigger
+        self.data[self.size] = x
+        self.size += 1
+
+
+for rule in ("double", "x1.5", "+1000"):
+    for n in (1000, 100000, 1000000):
+        a = DynArray(rule)
+        for i in range(n):
+            a.append(i)
+        print(f"{rule:<7} n={n:<8d} resizes {a.resizes:4d}  copies {a.copies:12d}  per append {a.copies / n:9.2f}")
+```
+
+```text
+double  n=1000     resizes   10  copies         1023  per append      1.02
+double  n=100000   resizes   17  copies       131071  per append      1.31
+double  n=1000000  resizes   20  copies      1048575  per append      1.05
+x1.5    n=1000     resizes   15  copies         2104  per append      2.10
+x1.5    n=100000   resizes   27  copies       276464  per append      2.76
+x1.5    n=1000000  resizes   32  copies      2099686  per append      2.10
++1000   n=1000     resizes    1  copies            1  per append      0.00
++1000   n=100000   resizes  100  copies      4950100  per append     49.50
++1000   n=1000000  resizes 1000  copies    499501000  per append    499.50
+```
+
+</Code>
+
+Doubling stays between 1 and 2 copies per append whatever *n* is (where in that range depends on how close *n* is to the last resize): O(1) amortised. ×1.5 stays between 2 and 3. The +1000 rule's copies per append grow in step with *n*: about *n*/2000, so 500 per append at a million items, and it gets worse forever.
+
+The second program is the textbook's other amortised example: a binary counter. Incrementing flips the trailing 1s to 0 and one 0 to 1, so a single increment can flip many bits, but bit *k* flips only every 2ᵏ increments. Counting to *n* flips fewer than 2*n* bits in total.
+
+<Code title="2. A binary counter: expensive sometimes, cheap overall">
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    enum { BITS = 32 };
+    int bit[BITS] = {0};
+    long total = 0;
+    int worst = 0;
+    long checkpoints[] = {10, 1000, 100000, 1000000};
+    int c = 0;
+    for (long i = 1; i <= 1000000; i++) {
+        int flips = 0, k = 0;
+        while (bit[k] == 1) { bit[k++] = 0; flips++; }   // trailing 1s become 0
+        bit[k] = 1; flips++;                              // the first 0 becomes 1
+        total += flips;
+        if (flips > worst) worst = flips;
+        if (i == checkpoints[c]) {
+            printf("after %8ld increments: %8ld flips, %.4f per increment, worst single %d\n",
+                   i, total, (double)total / i, worst);
+            c++;
+        }
+    }
+    return 0;
+}
+```
+
+```cpp
+#include <bitset>
+#include <cstdio>
+
+int main() {
+    std::bitset<32> bits;
+    long total = 0;
+    int worst = 0;
+    for (long i = 1; i <= 1000000; i++) {
+        int flips = 0, k = 0;
+        while (bits[k]) { bits[k++] = false; flips++; }  // trailing 1s become 0
+        bits[k] = true; flips++;                         // the first 0 becomes 1
+        total += flips;
+        if (flips > worst) worst = flips;
+        if (i == 10 || i == 1000 || i == 100000 || i == 1000000)
+            printf("after %8ld increments: %8ld flips, %.4f per increment, worst single %d\n",
+                   i, total, (double)total / i, worst);
+    }
+}
+```
+
+```python
+bits = [0] * 32
+total = worst = 0
+for i in range(1, 1000001):
+    flips = k = 0
+    while bits[k] == 1:          # trailing 1s become 0
+        bits[k] = 0
+        k += 1
+        flips += 1
+    bits[k] = 1                  # the first 0 becomes 1
+    flips += 1
+    total += flips
+    worst = max(worst, flips)
+    if i in (10, 1000, 100000, 1000000):
+        print(f"after {i:8d} increments: {total:8d} flips, {total / i:.4f} per increment, worst single {worst}")
+```
+
+```text
+after       10 increments:       18 flips, 1.8000 per increment, worst single 4
+after     1000 increments:     1994 flips, 1.9940 per increment, worst single 10
+after   100000 increments:   199994 flips, 1.9999 per increment, worst single 17
+after  1000000 increments:  1999993 flips, 2.0000 per increment, worst single 20
+```
+
+</Code>
+
+The worst single increment flips 20 bits, but the average stays just below 2 (1,999,993 flips for a million increments). Bit 0 flips every time, bit 1 every second time, bit 2 every fourth: *n* + *n*/2 + *n*/4 + … < 2*n*.
+
+<Callout kind="lang">
+In C++, <code>v.reserve(n)</code> allocates capacity once when you know the final size, so no resizes happen at all; <code>v.capacity()</code> shows the current capacity. Python has no reserve, but <code>[0] * n</code> builds a list of the right size in one step, and <code>sys.getsizeof(lst)</code> shows the over-allocation. Pushing into a vector may move every element, so pointers or iterators into it become invalid after a resize: a classic C++ bug.
+</Callout>
+
+## <span class="sec-tag">Costs at a glance</span>Amortised costs you'll rely on
+
+| Operation | Worst single | Amortised |
+|---|---|---|
+| Dynamic array append (multiplying growth) | O(*n*) | O(1) |
+| Dynamic array append (constant growth) | O(*n*) | O(*n*) |
+| Dynamic array pop from the end, shrinking at ¼ | O(*n*) | O(1) |
+| Binary counter increment | O(log *n*) | O(1) |
+| Queue made from two stacks | O(*n*) | O(1) |
+| Hash table insert with resizing | O(*n*) | O(1) expected |
+| Union-find with path compression and union by rank | O(log *n*) | almost O(1) |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="Copies without simulating every append">
+
+An array starts with capacity 1. When it's full, the new capacity is `max(cap + 1, int(cap * factor))` and every current item is copied. Write `copies(n, factor)` returning how many copies happen while appending `n` items. The starter simulates each append, which can't handle `n = 10**15`. Jump from one resize to the next instead: the number of resizes is only logarithmic.
+
+```python
+def copies(n, factor):
+    size, cap, total = 0, 1, 0
+    for _ in range(n):
+        if size == cap:
+            total += size
+            cap = max(cap + 1, int(cap * factor))
+        size += 1
+    return total
+```
+
+```python
+copies(1, 2) ==> 0
+copies(2, 2) ==> 1
+copies(9, 2) ==> 15
+copies(1000, 2) ==> 1023
+copies(1000, 1.5) ==> 2137
+copies(10**15, 2) ==> 1125899906842623
+copies(10**12, 1.1) ==> 10215659284049
+```
+
+<details>
+<summary>Solution</summary>
+
+A resize happens exactly when the size reaches the current capacity and there's still an item to add, that is while `cap < n`. Each resize copies `cap` items. So loop over capacities, not appends: O(log *n*) steps for any factor above 1.
+
+<Code title="Copies without simulating every append: solution">
+
+```c
+#include <stdio.h>
+
+long long copies(long long n, double factor) {
+    long long cap = 1, total = 0;
+    while (cap < n) {                       // the array fills up before the last item
+        total += cap;
+        long long next = (long long)(cap * factor);
+        cap = next > cap + 1 ? next : cap + 1;
+    }
+    return total;
+}
+
+int main(void) {
+    printf("%lld %lld %lld\n", copies(9, 2), copies(1000, 1.5), copies(1000000000000000LL, 2));
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+
+long long copies(long long n, double factor) {
+    long long cap = 1, total = 0;
+    while (cap < n) {                       // the array fills up before the last item
+        total += cap;
+        cap = std::max(cap + 1, (long long)(cap * factor));
+    }
+    return total;
+}
+
+int main() { printf("%lld %lld %lld\n", copies(9, 2), copies(1000, 1.5), copies(1000000000000000LL, 2)); }
+```
+
+```python
+def copies(n, factor):
+    cap, total = 1, 0
+    while cap < n:                     # the array fills up before the last item
+        total += cap
+        cap = max(cap + 1, int(cap * factor))
+    return total
+
+
+print(copies(9, 2), copies(1000, 1.5), copies(10**15, 2))
+```
+
+```text
+15 2137 1125899906842623
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="Total bit flips">
+
+Write `total_flips(n)` returning the total number of bit flips made by a binary counter that starts at 0 and is incremented `n` times (as in program 2). Make it work for `n` up to 10¹⁸. Hint: bit *k* flips once every 2ᵏ increments.
+
+```python
+def total_flips(n):
+    total = 0
+    value = 0
+    for _ in range(n):
+        total += bin(value ^ (value + 1)).count("1")
+        value += 1
+    return total
+```
+
+```python
+total_flips(0) ==> 0
+total_flips(1) ==> 1
+total_flips(4) ==> 7
+total_flips(10) ==> 18
+total_flips(1000000) ==> 1999993
+total_flips(10**18) ==> 1999999999999999976
+```
+
+<details>
+<summary>Solution</summary>
+
+Bit *k* flips at increments 2ᵏ, 2·2ᵏ, 3·2ᵏ, …, so ⌊*n*/2ᵏ⌋ times. Sum over *k* until 2ᵏ exceeds *n*: about 60 terms for 10¹⁸. (The total is also exactly 2*n* minus the number of 1 bits in *n*.)
+
+<Code title="Total bit flips: solution">
+
+```c
+#include <stdio.h>
+
+long long total_flips(long long n) {
+    long long total = 0;
+    for (long long p = 1; p <= n; p *= 2) {
+        total += n / p;
+        if (p > n / 2) break;              // p * 2 would pass n (and could overflow)
+    }
+    return total;
+}
+
+int main(void) {
+    printf("%lld %lld %lld\n", total_flips(10), total_flips(1000000), total_flips(1000000000000000000LL));
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+
+long long total_flips(long long n) {
+    long long total = 0;
+    for (long long p = 1; p <= n; p *= 2) {
+        total += n / p;
+        if (p > n / 2) break;              // p * 2 would pass n (and could overflow)
+    }
+    return total;
+}
+
+int main() { printf("%lld %lld %lld\n", total_flips(10), total_flips(1000000), total_flips(1000000000000000000LL)); }
+```
+
+```python
+def total_flips(n):
+    total, p = 0, 1
+    while p <= n:
+        total += n // p
+        p *= 2
+    return total
+
+
+print(total_flips(10), total_flips(1000000), total_flips(10**18))
+```
+
+```text
+18 1999993 1999999999999999976
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="A dynamic array that shrinks">
+
+Complete the class `DynArray` with `append(x)`, `pop()` (remove and return the last item) and `get(i)`, keeping `self.cap` exact by these rules: start at capacity 1; when appending into a full array, double the capacity; after a pop, if the array has at least one item and the size equals `cap // 4`, halve the capacity. Store the items however you like, but `self.cap` and `len(a)` must follow the rules.
+
+```python
+class DynArray:
+    def __init__(self):
+        self.items = []
+        self.cap = 1
+
+    def __len__(self):
+        return len(self.items)
+
+    def append(self, x):
+        self.items.append(x)
+
+    def pop(self):
+        return self.items.pop()
+
+    def get(self, i):
+        return self.items[i]
+```
+
+```python
+a = DynArray()
+a.cap ==> 1
+for i in range(10): a.append(i)
+(len(a), a.cap) ==> (10, 16)
+a.get(9) ==> 9
+[a.pop() for _ in range(6)] ==> [9, 8, 7, 6, 5, 4]
+(len(a), a.cap) ==> (4, 8)
+a.pop() ==> 3
+(len(a), a.cap) ==> (3, 8)
+a.pop(); a.pop()
+(len(a), a.cap) ==> (1, 2)
+a.append(42)
+(len(a), a.cap, a.get(1)) ==> (2, 2, 42)
+for i in range(3): a.append(i)
+(len(a), a.cap) ==> (5, 8)
+```
+
+<details>
+<summary>Solution</summary>
+
+Only the two capacity rules need care. The shrink happens when size drops to exactly a quarter, after which the array is half full, so neither an append nor a pop can trigger another resize immediately. A real implementation would copy into a new block in both cases; the C version does exactly that with `realloc`-free copying so you can see it.
+
+<Code title="A dynamic array that shrinks: solution">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+typedef struct { int *data; int size, cap; } DynArray;
+
+static void resize(DynArray *a, int cap) {
+    int *block = malloc(cap * sizeof *block);
+    for (int i = 0; i < a->size; i++) block[i] = a->data[i];
+    free(a->data);
+    a->data = block;
+    a->cap = cap;
+}
+void append(DynArray *a, int x) {
+    if (a->size == a->cap) resize(a, a->cap * 2);
+    a->data[a->size++] = x;
+}
+int pop(DynArray *a) {
+    int x = a->data[--a->size];
+    if (a->size > 0 && a->size == a->cap / 4) resize(a, a->cap / 2);
+    return x;
+}
+
+int main(void) {
+    DynArray a = {malloc(sizeof(int)), 0, 1};
+    for (int i = 0; i < 10; i++) append(&a, i);
+    printf("%d %d |", a.size, a.cap);
+    for (int i = 0; i < 6; i++) pop(&a);
+    printf(" %d %d |", a.size, a.cap);
+    pop(&a); pop(&a); pop(&a);
+    printf(" %d %d\n", a.size, a.cap);
+    free(a.data);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <memory>
+
+class DynArray {
+    std::unique_ptr<int[]> data_ = std::make_unique<int[]>(1);
+    int size_ = 0, cap_ = 1;
+    void resize(int cap) {
+        auto block = std::make_unique<int[]>(cap);
+        for (int i = 0; i < size_; i++) block[i] = data_[i];
+        data_ = std::move(block);
+        cap_ = cap;
+    }
+public:
+    int size() const { return size_; }
+    int cap() const { return cap_; }
+    int get(int i) const { return data_[i]; }
+    void append(int x) {
+        if (size_ == cap_) resize(cap_ * 2);
+        data_[size_++] = x;
+    }
+    int pop() {
+        int x = data_[--size_];
+        if (size_ > 0 && size_ == cap_ / 4) resize(cap_ / 2);
+        return x;
+    }
+};
+
+int main() {
+    DynArray a;
+    for (int i = 0; i < 10; i++) a.append(i);
+    printf("%d %d |", a.size(), a.cap());
+    for (int i = 0; i < 6; i++) a.pop();
+    printf(" %d %d |", a.size(), a.cap());
+    a.pop(); a.pop(); a.pop();
+    printf(" %d %d\n", a.size(), a.cap());
+}
+```
+
+```python
+class DynArray:
+    def __init__(self):
+        self.data = [None]
+        self.size = 0
+        self.cap = 1
+
+    def __len__(self):
+        return self.size
+
+    def _resize(self, cap):
+        block = [None] * cap
+        block[:self.size] = self.data[:self.size]
+        self.data, self.cap = block, cap
+
+    def append(self, x):
+        if self.size == self.cap:
+            self._resize(self.cap * 2)
+        self.data[self.size] = x
+        self.size += 1
+
+    def pop(self):
+        self.size -= 1
+        x = self.data[self.size]
+        if self.size > 0 and self.size == self.cap // 4:
+            self._resize(self.cap // 2)
+        return x
+
+    def get(self, i):
+        return self.data[i]
+
+
+a = DynArray()
+for i in range(10):
+    a.append(i)
+print(len(a), a.cap, "|", end="")
+for _ in range(6):
+    a.pop()
+print(f" {len(a)} {a.cap} |", end="")
+for _ in range(3):
+    a.pop()
+print(f" {len(a)} {a.cap}")
+```
+
+```text
+10 16 | 4 8 | 1 2
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'A function reverses an array by swapping a[i] and a[n−1−i] for i < n/2. Its extra space is...', o:['O(1)','O(log n)','O(n)','O(n²)'], a:0, w:'It only needs an index and a temporary variable for the swap: it works in place.'},
+{q:'A recursive function calls itself once on n − 1 and does O(1) other work. Its space is...', o:['O(1)','O(log n)','O(n)','O(2ⁿ)'], a:2, w:'n calls are on the stack at the deepest point, one frame each.'},
+{q:'Appending n items to a dynamic array that doubles when full makes about how many element copies in total?', o:['n/2','fewer than 2n','n log n','n²/2'], a:1, w:'Copies happen at sizes 1, 2, 4, …, a geometric sum below 2n.'},
+{q:'A dynamic array grows by adding 100 slots when full. What does appending n items cost?', o:['O(n)','O(n log n)','O(n²)','O(n/100)'], a:2, w:'A resize every 100 appends, each copying the whole array: 100 + 200 + … + n ≈ n²/200 copies.'},
+{q:'Why shrink a dynamic array at a quarter full rather than at half full?', o:['It saves more memory','To stop alternating appends and pops from resizing every time','Halving at half full is not allowed','It makes pop O(1) in the worst case'], a:1, w:'After a resize the array is half full, so it needs many cheap operations before the next resize. Shrinking at half full would let one pop and one append each trigger a full copy.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Tripling.** A dynamic array triples its capacity when full. Using the aggregate method, how many copies does appending *n* items make? Is append still O(1) amortised?
+
+<details>
+<summary>Answer</summary>
+
+Copies happen at sizes 1, 3, 9, …, 3ᵏ < *n*: a geometric sum below 3ᵏ × 3/2 < 1.5*n*. So fewer copies than doubling (2*n*), at the price of up to two-thirds of the capacity standing empty. Still O(1) amortised.
+
+</details>
+
+**2. Accounting for the counter.** Use the accounting method to show a binary counter increment costs O(1) amortised. How many coins per increment, and what do they pay for?
+
+<details>
+<summary>Answer</summary>
+
+Charge 2 coins per increment. Each increment sets exactly one bit from 0 to 1: pay 1 coin for that flip and leave 1 coin on the bit. Every 1 bit therefore holds a coin, which pays for flipping it back to 0 later. The trailing 1s an increment clears are all prepaid, so 2 coins always suffice.
+
+</details>
+
+**3. A space trap.** This Python function returns the sum of a list: `def s(a): return 0 if not a else a[0] + s(a[1:])`. What are its time and space? Rewrite it to use O(1) extra space.
+
+<details>
+<summary>Answer</summary>
+
+Each call slices `a[1:]`, copying the rest of the list, so time is (*n* − 1) + (*n* − 2) + … = O(*n*²), and the slices alive on the stack add up to O(*n*²) space too (plus *n* frames, which crashes past about 1,000 items). A loop with a running total (or `sum(a)`) is O(*n*) time and O(1) extra space. If you must recurse, pass an index instead of slicing.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+You've already met recursion as something to analyse. The next stop teaches it as a way of thinking: base cases, trusting the recursive call, and turning recursion into loops when the stack gets too deep.

@@ -1,0 +1,754 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Memory, caches and real speed"
+module: a6
+meta: about 55 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "Two algorithms with the same Big-O can differ tenfold in real speed because of how they touch memory. This stop explains the memory hierarchy and cache lines, why arrays beat linked structures, how C arrays and Python lists are laid out, and how to time code honestly so your measurements mean something."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>Near memory is fast, far memory is slow
+
+<Fig name="a6-memory" wide caption="<b>Top:</b> rough time to fetch data from each level of memory, as a fraction of a nanosecond up to about 100 ns for main memory. <b>Bottom:</b> memory moves in 64-byte cache lines. Reading an array in order uses every byte of each line it fetches (8 longs per fetch); following scattered pointers fetches a whole line to use 8 bytes of it, and the next item is somewhere else again." />
+
+Three ideas carry this stop:
+
+1. **Memory is a hierarchy.** Registers and the L1 cache answer in about a nanosecond; main memory takes about 100. A program that keeps its data close (in cache) can run many times faster than one doing the same number of steps on scattered data.
+2. **Memory moves in cache lines.** The processor never fetches one byte: it fetches 64 bytes at a time and guesses which line you'll want next (prefetching). Walking through memory in order is what both of those reward. This is called **locality**.
+3. **Big-O hides constants, and constants are real.** O(*n*) on an array and O(*n*) on a linked list are the same class, but one can be ten times slower. Big-O tells you how things scale; measurement tells you how fast they are. You need both.
+
+## <span class="sec-tag">The idea</span>Where your data actually lives
+
+### The memory hierarchy
+
+| Level | Size (typical) | Time to read | Relative |
+|---|---|---|---|
+| Register | a few hundred bytes | under 0.5 ns | 1 |
+| L1 cache | 32 to 64 KB per core | about 1 ns | 2 to 4 |
+| L2 cache | 256 KB to 2 MB per core | about 4 ns | 10 |
+| L3 cache | 8 to 64 MB shared | about 15 ns | 40 |
+| Main memory (RAM) | 8 to 128 GB | about 80 to 100 ns | 200 |
+| SSD | terabytes | about 100,000 ns | 250,000 |
+
+The exact numbers vary by machine; the ratios don't change much. A miss all the way to RAM costs as much time as a couple of hundred additions.
+
+### Locality
+
+- **Spatial locality**: after reading address *x* you'll soon read *x* + 8. Arrays have it; linked lists, trees made of separately allocated nodes and hash tables with chaining mostly don't.
+- **Temporal locality**: data you used recently will be used again soon. Working on a small block of data many times before moving on (like blocked matrix multiplication) exploits it.
+
+### How each language lays out data
+
+- **C arrays** are one contiguous block of the values themselves. A 2D array `int m[R][C]` is stored **row by row** (row-major): `m[i][j]` and `m[i][j+1]` are neighbours, `m[i][j]` and `m[i+1][j]` are `C` ints apart.
+- **C++ `std::vector<int>`** is the same: a contiguous block. `std::vector<std::vector<int>>` is a block of row headers, each pointing to its own separately allocated row; rows are contiguous inside, but different rows may be far apart. `std::list` and `std::map` allocate a node per item.
+- **Python lists** hold **pointers** to objects. A list of ints is a contiguous array of 8-byte pointers, each pointing to an int object (small ints from −5 to 256 are shared; others live wherever they were allocated). So even walking a list in order chases pointers. That, plus interpreting each bytecode, is why plain Python loops are about 50 to 100 times slower than C. NumPy arrays store raw numbers contiguously, like C, which is why NumPy is fast.
+
+### Practical rules
+
+1. **Prefer arrays** (vectors, lists) to linked structures unless you truly need cheap insertion in the middle through a held position.
+2. **Loop in storage order**: in C, C++ and NumPy (default) that's row by row, so make the last index vary fastest in the inner loop.
+3. **Keep hot data small and together**: a struct of arrays (`xs[]`, `ys[]`) beats an array of big structs when a loop only needs `x`.
+4. **Reuse what's in cache**: process data in blocks that fit in cache before moving on.
+5. **Allocate once**: in a hot loop, reuse buffers instead of allocating new ones.
+
+### Timing honestly
+
+- **Measure the real thing at a realistic size.** Tiny inputs fit in cache and lie.
+- **Repeat and take the median** (or minimum) of several runs: other programs, frequency scaling and the first-run warm-up all add noise.
+- **Make sure the work is used.** An optimising C or C++ compiler deletes a loop whose result is never printed. Print or return the result.
+- **Use the right clock**: `clock_gettime(CLOCK_MONOTONIC)` in C, `std::chrono::steady_clock` in C++, `time.perf_counter()` or the `timeit` module in Python.
+- **Compare like with like**: same machine, same compiler flags (`-O2`), same data.
+
+<Callout kind="core">
+A cache has a fixed number of lines. When it's full and a new line is needed, an old one is thrown out, usually the least recently used (LRU). Modern caches also group lines into sets by address, so data whose addresses differ by a large power of two can compete for the same few slots even when the cache isn't full: a reason stride-4096 loops can be surprisingly slow.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>A tiny cache
+
+<Viz kind="cache-walk" args="seq 32" caption="Memory is 64 numbers in lines of 4; the cache holds 4 lines and evicts the least recently used. Each step reads one number. Hits are green, misses orange. Try seq 32 (one miss per line), stride 4 32 (a miss every read), and random 32." />
+
+## <span class="sec-tag">The code</span>Same work, different order
+
+The first program does the same arithmetic two ways each: summing a 1,500 × 1,500 matrix row by row and column by column, and following a chain of 2.25 million links in memory order and in scattered order. The sums must match; the times show the cost of jumping around. Your times will differ from the sample, and Python's gaps are smaller because its own overhead hides some of the cache effect.
+
+<Code title="1. Row order versus column order, in-order versus scattered links" mask="[0-9.]+ ms|[0-9.]+x">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include <time.h>
+
+static double now_ms(void) {
+    struct timespec t;
+    timespec_get(&t, TIME_UTC);                // standard C11; clock_gettime is POSIX
+    return t.tv_sec * 1e3 + t.tv_nsec / 1e6;
+}
+
+static unsigned long long state = 42;          // the same random numbers in all three languages
+static unsigned long long rnd(unsigned long long bound) {
+    state = state * 6364136223846793005ULL + 1442695040888963407ULL;
+    return (state >> 33) % bound;
+}
+
+int main(void) {
+    enum { N = 1500 };
+    static int m[N][N];
+    for (int i = 0; i < N; i++)
+        for (int j = 0; j < N; j++) m[i][j] = i * N + j;
+
+    double t0 = now_ms();
+    long long rows = 0;
+    for (int i = 0; i < N; i++)
+        for (int j = 0; j < N; j++) rows += m[i][j];      // neighbours in memory
+    double t1 = now_ms();
+    long long cols = 0;
+    for (int j = 0; j < N; j++)
+        for (int i = 0; i < N; i++) cols += m[i][j];      // jumps N ints each time
+    double t2 = now_ms();
+    printf("matrix %d x %d, sums %lld and %lld\n", N, N, rows, cols);
+    printf("  row by row:       %.1f ms\n", t1 - t0);
+    printf("  column by column: %.1f ms (%.1fx)\n", t2 - t1, (t2 - t1) / (t1 - t0));
+
+    int L = N * N;
+    int *order = malloc(L * sizeof *order), *next = malloc(L * sizeof *next);
+    for (int i = 0; i < L; i++) order[i] = i;
+    for (int i = L - 1; i > 0; i--) {                     // shuffle the visiting order
+        int k = (int)rnd(i + 1), tmp = order[i];
+        order[i] = order[k]; order[k] = tmp;
+    }
+    long long seq_sum = 0, rnd_sum = 0;
+    for (int i = 0; i < L; i++) next[i] = i + 1;          // links in memory order
+    t0 = now_ms();
+    for (int p = 0; p < L; p = next[p]) seq_sum += p;
+    t1 = now_ms();
+    for (int i = 0; i + 1 < L; i++) next[order[i]] = order[i + 1];   // the same links, scattered
+    next[order[L - 1]] = L;
+    double t1b = now_ms();
+    for (int p = order[0]; p < L; p = next[p]) rnd_sum += p;
+    t2 = now_ms();
+    printf("chain of %d links, sums %lld and %lld\n", L, seq_sum, rnd_sum);
+    printf("  in memory order:  %.1f ms\n", t1 - t0);
+    printf("  scattered:        %.1f ms (%.1fx)\n", t2 - t1b, (t2 - t1b) / (t1 - t0));
+    free(order); free(next);
+    return 0;
+}
+```
+
+```cpp
+#include <chrono>
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+static double now_ms() {
+    return chrono::duration<double, milli>(chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+static unsigned long long state = 42;          // the same random numbers in all three languages
+static unsigned long long rnd(unsigned long long bound) {
+    state = state * 6364136223846793005ULL + 1442695040888963407ULL;
+    return (state >> 33) % bound;
+}
+
+int main() {
+    const int N = 1500;
+    vector<int> m(N * N);                      // one block, row-major: m[i * N + j]
+    for (int i = 0; i < N * N; i++) m[i] = i;
+
+    double t0 = now_ms();
+    long long rows = 0;
+    for (int i = 0; i < N; i++)
+        for (int j = 0; j < N; j++) rows += m[i * N + j];
+    double t1 = now_ms();
+    long long cols = 0;
+    for (int j = 0; j < N; j++)
+        for (int i = 0; i < N; i++) cols += m[i * N + j];
+    double t2 = now_ms();
+    printf("matrix %d x %d, sums %lld and %lld\n", N, N, rows, cols);
+    printf("  row by row:       %.1f ms\n", t1 - t0);
+    printf("  column by column: %.1f ms (%.1fx)\n", t2 - t1, (t2 - t1) / (t1 - t0));
+
+    int L = N * N;
+    vector<int> order(L), next(L);
+    for (int i = 0; i < L; i++) order[i] = i;
+    for (int i = L - 1; i > 0; i--) swap(order[i], order[rnd(i + 1)]);
+    long long seq_sum = 0, rnd_sum = 0;
+    for (int i = 0; i < L; i++) next[i] = i + 1;
+    t0 = now_ms();
+    for (int p = 0; p < L; p = next[p]) seq_sum += p;
+    t1 = now_ms();
+    for (int i = 0; i + 1 < L; i++) next[order[i]] = order[i + 1];
+    next[order[L - 1]] = L;
+    double t1b = now_ms();
+    for (int p = order[0]; p < L; p = next[p]) rnd_sum += p;
+    t2 = now_ms();
+    printf("chain of %d links, sums %lld and %lld\n", L, seq_sum, rnd_sum);
+    printf("  in memory order:  %.1f ms\n", t1 - t0);
+    printf("  scattered:        %.1f ms (%.1fx)\n", t2 - t1b, (t2 - t1b) / (t1 - t0));
+}
+```
+
+```python
+from time import perf_counter
+
+state = 42                       # the same random numbers in all three languages
+def rnd(bound):
+    global state
+    state = (state * 6364136223846793005 + 1442695040888963407) % 2**64
+    return (state >> 33) % bound
+
+
+N = 1500
+m = list(range(N * N))           # one flat list, row-major: m[i * N + j]
+
+t0 = perf_counter()
+rows = 0
+for i in range(N):
+    base = i * N
+    for j in range(N):
+        rows += m[base + j]
+t1 = perf_counter()
+cols = 0
+for j in range(N):
+    for i in range(N):
+        cols += m[i * N + j]
+t2 = perf_counter()
+print(f"matrix {N} x {N}, sums {rows} and {cols}")
+print(f"  row by row:       {(t1 - t0) * 1000:.1f} ms")
+print(f"  column by column: {(t2 - t1) * 1000:.1f} ms ({(t2 - t1) / (t1 - t0):.1f}x)")
+
+L = N * N
+order = list(range(L))
+for i in range(L - 1, 0, -1):
+    k = rnd(i + 1)
+    order[i], order[k] = order[k], order[i]
+nxt = list(range(1, L + 1))      # links in memory order
+t0 = perf_counter()
+p, seq_sum = 0, 0
+while p < L:
+    seq_sum += p
+    p = nxt[p]
+t1 = perf_counter()
+for i in range(L - 1):           # the same links, scattered
+    nxt[order[i]] = order[i + 1]
+nxt[order[-1]] = L
+t1b = perf_counter()
+p, rnd_sum = order[0], 0
+while p < L:
+    rnd_sum += p
+    p = nxt[p]
+t2 = perf_counter()
+print(f"chain of {L} links, sums {seq_sum} and {rnd_sum}")
+print(f"  in memory order:  {(t1 - t0) * 1000:.1f} ms")
+print(f"  scattered:        {(t2 - t1b) * 1000:.1f} ms ({(t2 - t1b) / (t1 - t0):.1f}x)")
+```
+
+```text
+matrix 1500 x 1500, sums 2531248875000 and 2531248875000
+  row by row:       1.7 ms
+  column by column: 5.8 ms (3.4x)
+chain of 2250000 links, sums 2531248875000 and 2531248875000
+  in memory order:  3.9 ms
+  scattered:        248.6 ms (63.7x)
+```
+
+</Code>
+
+(The sample times are from the C version on one machine. On the same machine Python took about 590 ms and 880 ms for the matrix and 580 ms and 1,300 ms for the chain: much slower overall, and the gaps are smaller because the interpreter's own work dominates.)
+
+The second program makes the cache visible instead of timing it. It simulates a small LRU cache of 64-byte lines and counts misses for three access patterns over the same 1 MB of data. Being a simulation, it gives the same answer everywhere.
+
+<Code title="2. Counting cache misses with a simulated cache">
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+#define LINES 512                      // a 32 KB cache of 64-byte lines
+long long tag[LINES], last_used[LINES];
+long long clock_ticks;
+
+int access_line(long long line) {      // returns 1 on a miss
+    clock_ticks++;
+    int victim = 0;
+    for (int i = 0; i < LINES; i++) {
+        if (tag[i] == line) { last_used[i] = clock_ticks; return 0; }
+        if (last_used[i] < last_used[victim]) victim = i;
+    }
+    tag[victim] = line; last_used[victim] = clock_ticks;   // evict the least recently used
+    return 1;
+}
+
+void reset(void) { for (int i = 0; i < LINES; i++) { tag[i] = -1; last_used[i] = 0; } clock_ticks = 0; }
+
+int main(void) {
+    const long long BYTES = 1 << 20, N = BYTES / 8;   // 131072 eight-byte numbers
+    long long misses;
+    reset(); misses = 0;
+    for (long long i = 0; i < N; i++) misses += access_line(i * 8 / 64);
+    printf("in order:      %6lld reads, %6lld misses\n", N, misses);
+    reset(); misses = 0;
+    for (long long s = 0; s < 8; s++)                 // every 8th number, 8 passes
+        for (long long i = s; i < N; i += 8) misses += access_line(i * 8 / 64);
+    printf("stride 8:      %6lld reads, %6lld misses\n", N, misses);
+    reset(); misses = 0;
+    unsigned long long st = 7;
+    for (long long k = 0; k < N; k++) {
+        st = st * 6364136223846793005ULL + 1442695040888963407ULL;
+        long long i = (long long)((st >> 33) % N);
+        misses += access_line(i * 8 / 64);
+    }
+    printf("random:        %6lld reads, %6lld misses\n", N, misses);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <list>
+#include <unordered_map>
+
+// An LRU cache of line numbers: a list in recency order plus a map into it.
+class Cache {
+    size_t lines_;
+    std::list<long long> order_;                          // most recent at the front
+    std::unordered_map<long long, std::list<long long>::iterator> where_;
+public:
+    explicit Cache(size_t lines) : lines_(lines) {}
+    bool miss(long long line) {
+        auto it = where_.find(line);
+        if (it != where_.end()) { order_.splice(order_.begin(), order_, it->second); return false; }
+        if (order_.size() == lines_) { where_.erase(order_.back()); order_.pop_back(); }
+        order_.push_front(line);
+        where_[line] = order_.begin();
+        return true;
+    }
+};
+
+int main() {
+    const long long N = (1 << 20) / 8;                    // 131072 eight-byte numbers
+    {
+        Cache c(512); long long misses = 0;
+        for (long long i = 0; i < N; i++) misses += c.miss(i * 8 / 64);
+        printf("in order:      %6lld reads, %6lld misses\n", N, misses);
+    }
+    {
+        Cache c(512); long long misses = 0;
+        for (long long s = 0; s < 8; s++)
+            for (long long i = s; i < N; i += 8) misses += c.miss(i * 8 / 64);
+        printf("stride 8:      %6lld reads, %6lld misses\n", N, misses);
+    }
+    {
+        Cache c(512); long long misses = 0;
+        unsigned long long st = 7;
+        for (long long k = 0; k < N; k++) {
+            st = st * 6364136223846793005ULL + 1442695040888963407ULL;
+            misses += c.miss((long long)((st >> 33) % N) * 8 / 64);
+        }
+        printf("random:        %6lld reads, %6lld misses\n", N, misses);
+    }
+}
+```
+
+```python
+from collections import OrderedDict
+
+
+class Cache:
+    """An LRU cache of line numbers. OrderedDict keeps them in recency order."""
+    def __init__(self, lines):
+        self.lines = lines
+        self.order = OrderedDict()
+
+    def miss(self, line):
+        if line in self.order:
+            self.order.move_to_end(line)
+            return 0
+        if len(self.order) == self.lines:
+            self.order.popitem(last=False)          # evict the least recently used
+        self.order[line] = True
+        return 1
+
+
+N = (1 << 20) // 8                                  # 131072 eight-byte numbers
+c = Cache(512)
+print(f"in order:      {N:6d} reads, {sum(c.miss(i * 8 // 64) for i in range(N)):6d} misses")
+c = Cache(512)
+misses = sum(c.miss(i * 8 // 64) for s in range(8) for i in range(s, N, 8))
+print(f"stride 8:      {N:6d} reads, {misses:6d} misses")
+c, st, misses = Cache(512), 7, 0
+for _ in range(N):
+    st = (st * 6364136223846793005 + 1442695040888963407) % 2**64
+    misses += c.miss((st >> 33) % N * 8 // 64)
+print(f"random:        {N:6d} reads, {misses:6d} misses")
+```
+
+```text
+in order:      131072 reads,  16384 misses
+stride 8:      131072 reads, 131072 misses
+random:        131072 reads, 127000 misses
+```
+
+</Code>
+
+Reading in order misses once per line: one miss in 8 reads. Stride 8 touches each line once per pass and the 1 MB of data doesn't fit in the 32 KB cache, so by the next pass every line has been evicted: every read misses, 8 times worse with exactly the same number of reads. Random access almost always misses too. The C version uses a slow but simple LRU (a scan of all lines); C++ and Python use the classic O(1) LRU design you'll build on the Hashing line.
+
+## <span class="sec-tag">Costs at a glance</span>Same Big-O, different speed
+
+| Pattern | Locality | Typical cost per item |
+|---|---|---|
+| Walk an array in order | excellent | under 1 ns |
+| Walk a 2D array against its layout | poor for big arrays | several ns |
+| Follow a linked list built in order | fair (nodes often adjacent) | a few ns |
+| Follow a linked list after shuffling | none | about 100 ns (a RAM trip each) |
+| Hash table look-ups on a big table | none | tens of ns |
+| Python list in order | pointers in order, objects maybe not | 10 to 50 ns (interpreter overhead) |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="Simulate an LRU cache">
+
+Write `misses(addresses, line_size, lines)` returning how many of the byte `addresses` miss in an LRU cache holding `lines` lines of `line_size` bytes. An address belongs to line `address // line_size`. On a miss with a full cache, evict the least recently used line. Use an `OrderedDict` (or a dict, which also keeps insertion order).
+
+```python
+def misses(addresses, line_size, lines):
+    count = 0
+    return count
+```
+
+```python
+misses([0, 8, 16, 64, 0], 64, 2) ==> 2
+misses([0, 64, 128, 0], 64, 2) ==> 4
+misses([0, 64, 0, 128, 0], 64, 2) ==> 3
+misses([], 64, 4) ==> 0
+misses(list(range(0, 4096, 8)), 64, 1) ==> 64
+misses([i * 64 for i in range(10)] * 3, 64, 9) ==> 30
+misses([i * 64 for i in range(10)] * 3, 64, 10) ==> 10
+```
+
+<details>
+<summary>Solution</summary>
+
+Keep lines in recency order. A hit moves its line to the most recent end; a miss adds the line and, if over capacity, drops the oldest. Note the second-to-last test: cycling through 10 lines with room for 9 misses every time, the worst case for LRU.
+
+<Code title="Simulate an LRU cache: solution">
+
+```c
+#include <stdio.h>
+
+int misses(const long *addr, int n, int line_size, int lines) {
+    long tag[64]; long used[64]; int filled = 0, count = 0;
+    for (int k = 0; k < n; k++) {
+        long line = addr[k] / line_size;
+        int hit = -1, victim = 0;
+        for (int i = 0; i < filled; i++) {
+            if (tag[i] == line) hit = i;
+            if (used[i] < used[victim]) victim = i;
+        }
+        if (hit >= 0) { used[hit] = k; continue; }
+        count++;
+        if (filled < lines) victim = filled++;
+        tag[victim] = line; used[victim] = k;
+    }
+    return count;
+}
+
+int main(void) {
+    long a[] = {0, 64, 0, 128, 0};
+    printf("%d\n", misses(a, 5, 64, 2));
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <list>
+#include <unordered_map>
+#include <vector>
+using namespace std;
+
+int misses(const vector<long>& addresses, int line_size, size_t lines) {
+    list<long> order;                                         // most recent first
+    unordered_map<long, list<long>::iterator> where;
+    int count = 0;
+    for (long a : addresses) {
+        long line = a / line_size;
+        auto it = where.find(line);
+        if (it != where.end()) { order.splice(order.begin(), order, it->second); continue; }
+        count++;
+        if (order.size() == lines) { where.erase(order.back()); order.pop_back(); }
+        order.push_front(line);
+        where[line] = order.begin();
+    }
+    return count;
+}
+
+int main() { printf("%d\n", misses({0, 64, 0, 128, 0}, 64, 2)); }
+```
+
+```python
+from collections import OrderedDict
+
+
+def misses(addresses, line_size, lines):
+    cache, count = OrderedDict(), 0
+    for a in addresses:
+        line = a // line_size
+        if line in cache:
+            cache.move_to_end(line)
+            continue
+        count += 1
+        if len(cache) == lines:
+            cache.popitem(last=False)
+        cache[line] = True
+    return count
+
+
+print(misses([0, 64, 0, 128, 0], 64, 2))
+```
+
+```text
+3
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="Records into columns">
+
+Cache-friendly code often stores a **struct of arrays** instead of an **array of structs**. Write `to_columns(records)` that turns a list of dicts with the same keys into a dict of lists, one list per key, in the original order. For an empty list, return `{}`.
+
+```python
+def to_columns(records):
+    return records
+```
+
+```python
+to_columns([{"x": 1, "y": 2}, {"x": 3, "y": 4}]) ==> {"x": [1, 3], "y": [2, 4]}
+to_columns([]) ==> {}
+to_columns([{"name": "a"}]) ==> {"name": ["a"]}
+pts = [{"id": i, "v": i * i} for i in range(1000)]
+cols = to_columns(pts)
+(len(cols["id"]), cols["v"][999], sorted(cols)) ==> (1000, 998001, ["id", "v"])
+```
+
+<details>
+<summary>Solution</summary>
+
+Take the keys from the first record and build one list per key. A loop that then sums only `v` reads one contiguous list instead of hopping between dict objects: the same reason a game engine stores all x positions together.
+
+<Code title="Records into columns: solution">
+
+```c
+#include <stdio.h>
+
+typedef struct { int x, y; char name[32]; } Point;     // array of structs: one record each
+typedef struct { int n; int x[100], y[100]; } Columns; // struct of arrays: one array per field
+
+void to_columns(const Point *p, int n, Columns *out) {
+    out->n = n;
+    for (int i = 0; i < n; i++) { out->x[i] = p[i].x; out->y[i] = p[i].y; }
+}
+
+int main(void) {
+    Point ps[2] = {{1, 2, "first"}, {3, 4, "second"}};
+    Columns c;
+    to_columns(ps, 2, &c);
+    printf("x: %d %d\ny: %d %d\n", c.x[0], c.x[1], c.y[0], c.y[1]);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <map>
+#include <string>
+#include <vector>
+using namespace std;
+
+using Record = map<string, int>;
+
+map<string, vector<int>> to_columns(const vector<Record>& records) {
+    map<string, vector<int>> cols;
+    for (const Record& r : records)
+        for (auto& [k, v] : r) cols[k].push_back(v);
+    return cols;
+}
+
+int main() {
+    auto cols = to_columns({{{"x", 1}, {"y", 2}}, {{"x", 3}, {"y", 4}}});
+    for (auto& [k, v] : cols) printf("%s: %d %d\n", k.c_str(), v[0], v[1]);
+}
+```
+
+```python
+def to_columns(records):
+    if not records:
+        return {}
+    return {k: [r[k] for r in records] for k in records[0]}
+
+
+for k, v in to_columns([{"x": 1, "y": 2}, {"x": 3, "y": 4}]).items():
+    print(f"{k}: {v[0]} {v[1]}")
+```
+
+```text
+x: 1 3
+y: 2 4
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Matrix multiply in a friendly order">
+
+Write `matmul(A, B)` returning the product of an *n* × *m* matrix `A` and an *m* × *p* matrix `B` (lists of rows). Use the i, k, j loop order: for each row `i` of `A` and each `k`, add `A[i][k] * B[k][j]` into `C[i][j]` for every `j`. The innermost loop then walks along a row of `B` and a row of `C`, both in storage order, and `A[i][k]` stays the same for the whole inner loop.
+
+```python
+def matmul(A, B):
+    return []
+```
+
+```python
+matmul([[1, 2], [3, 4]], [[5, 6], [7, 8]]) ==> [[19, 22], [43, 50]]
+matmul([[1, 2, 3]], [[1], [2], [3]]) ==> [[14]]
+matmul([[2]], [[3]]) ==> [[6]]
+matmul([[1, 0], [0, 1]], [[9, 8, 7], [6, 5, 4]]) ==> [[9, 8, 7], [6, 5, 4]]
+A = [[(i * 7 + j * 3) % 10 for j in range(60)] for i in range(50)]
+B = [[(i * 5 + j) % 9 for j in range(40)] for i in range(60)]
+C = matmul(A, B)
+(len(C), len(C[0]), C[0][0], C[49][39], sum(map(sum, C))) ==> (50, 40, 1098, 1062, 2159325)
+```
+
+<details>
+<summary>Solution</summary>
+
+Three nested loops, O(*n* · *m* · *p*), with `j` innermost. Hoisting `a = A[i][k]` and the row references out of the inner loop also saves Python a lot of indexing. In C on large matrices, i-k-j is commonly 3 to 10 times faster than the textbook i-j-k order, whose inner loop walks down a column of `B`.
+
+<Code title="Matrix multiply in a friendly order: solution">
+
+```c
+#include <stdio.h>
+
+#define N 2
+void matmul(int n, int m, int p, const int A[][N], const int B[][N], int C[][N]) {
+    for (int i = 0; i < n; i++)
+        for (int j = 0; j < p; j++) C[i][j] = 0;
+    for (int i = 0; i < n; i++)
+        for (int k = 0; k < m; k++) {
+            int a = A[i][k];
+            for (int j = 0; j < p; j++) C[i][j] += a * B[k][j];   // walks rows of B and C
+        }
+}
+
+int main(void) {
+    int A[N][N] = {{1, 2}, {3, 4}}, B[N][N] = {{5, 6}, {7, 8}}, C[N][N];
+    matmul(2, 2, 2, A, B, C);
+    printf("%d %d / %d %d\n", C[0][0], C[0][1], C[1][0], C[1][1]);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <vector>
+using namespace std;
+using Matrix = vector<vector<long>>;
+
+Matrix matmul(const Matrix& A, const Matrix& B) {
+    size_t n = A.size(), m = B.size(), p = B[0].size();
+    Matrix C(n, vector<long>(p, 0));
+    for (size_t i = 0; i < n; i++)
+        for (size_t k = 0; k < m; k++) {
+            long a = A[i][k];
+            for (size_t j = 0; j < p; j++) C[i][j] += a * B[k][j];
+        }
+    return C;
+}
+
+int main() {
+    Matrix C = matmul({{1, 2}, {3, 4}}, {{5, 6}, {7, 8}});
+    printf("%ld %ld / %ld %ld\n", C[0][0], C[0][1], C[1][0], C[1][1]);
+}
+```
+
+```python
+def matmul(A, B):
+    n, p = len(A), len(B[0])
+    C = [[0] * p for _ in range(n)]
+    for i in range(n):
+        Ci = C[i]
+        for k, a in enumerate(A[i]):
+            Bk = B[k]
+            for j in range(p):
+                Ci[j] += a * Bk[j]
+    return C
+
+
+C = matmul([[1, 2], [3, 4]], [[5, 6], [7, 8]])
+print(f"{C[0][0]} {C[0][1]} / {C[1][0]} {C[1][1]}")
+```
+
+```text
+19 22 / 43 50
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'Roughly how much slower is a read from main memory than from the L1 cache?', o:['About the same','2 times','About 100 times','About a million times'], a:2, w:'Around 1 ns against around 100 ns.'},
+{q:'In C, which loop over int m[1000][1000] is faster?', o:['i outside, j inside, reading m[i][j]','j outside, i inside, reading m[i][j]','They are always identical','It depends only on the compiler'], a:0, w:'C stores rows contiguously, so letting j vary fastest reads memory in order.'},
+{q:'Why can walking a linked list be much slower than an array of the same length?', o:['Lists use more comparisons','Each node may be anywhere in memory, so each step can be a cache miss','Linked lists are O(n²)','Pointers are slower to add'], a:1, w:'Same number of steps, but little spatial locality and no useful prefetching.'},
+{q:'A Python list of a million ints stores...', o:['a million raw ints side by side','a million pointers to int objects','a linked list of ints','a hash table of ints'], a:1, w:'Lists hold references. NumPy arrays hold raw numbers contiguously.'},
+{q:'You time a C loop whose result is never used and get 0 ms. The most likely reason?', o:['The machine is very fast','The compiler deleted the loop as dead code','The timer is broken','Caches made it free'], a:1, w:'At -O2 the compiler may remove work with no visible effect. Print or return the result.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Pick the layout.** A particle simulation updates the positions of a million particles every frame; each particle also has a name, colour and creation time that the update never reads. How should the data be stored, and why?
+
+<details>
+<summary>Answer</summary>
+
+As a struct of arrays: separate contiguous arrays for x, y, z and the velocities, with the rarely used fields elsewhere. The update loop then streams through exactly the bytes it needs, every fetched cache line is fully used, and the compiler can vectorise it. An array of big structs would drag names and colours through the cache for nothing.
+
+</details>
+
+**2. Explain the gap.** Two programs each do 10⁸ additions. One finishes in 0.05 s, the other in 1.5 s. Both are O(*n*). Give three different reasons such a gap can happen.
+
+<details>
+<summary>Answer</summary>
+
+Any three of: different memory access patterns (sequential versus scattered: cache misses); language and interpretation overhead (C versus a Python loop); hidden extra work per step (allocations, bounds checks, function calls, boxing numbers into objects); the compiler vectorising one loop (adding 4 or 8 numbers per instruction) but not the other; one dataset fitting in cache and the other not.
+
+</details>
+
+**3. Design a fair benchmark.** You want to know whether `std::sort` or your merge sort is faster for a million ints. List the steps of a fair comparison.
+
+<details>
+<summary>Answer</summary>
+
+Build both with the same compiler and `-O2`. Generate the same input (fixed seed) for both, and test several kinds: random, sorted, reversed, many duplicates. Copy the input fresh before each run so neither sorts already-sorted data. Run each several times, discard the first (warm-up), report the median. Check the outputs are equal and sorted, and use the result so it isn't optimised away. Use a steady clock.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+You now know how to measure an algorithm. The last Foundations stop is about finding one: a repeatable method for unfamiliar problems, and testing that catches the bugs your examples miss.

@@ -10,9 +10,9 @@ const map = layout();
 const first = ALL.find((m) => has(m.lesson));
 // where each line's name board sits: just past its last stop
 const board = (l) => {
-  const [x, y] = l.end, [dx, dy] = l.dir;
-  const right = dx >= 0;
-  return { x: (x + (dx || 0) * 0.35) * U + (right ? 10 : -10), y: (y + (dy || 0) * 0.35) * U + 5, anchor: right ? 'start' : 'end' };
+  const [x, y] = l.end, [dx] = l.dir;
+  // the name sits just above the last stop, reading back along the line, so it stays on the map
+  return { x: x * U + (dx >= 0 ? 8 : -8), y: y * U - 18, anchor: dx >= 0 ? 'end' : 'start' };
 };
 ---
 <Base title="Junction · Data structures and algorithms in C, C++ and Python">
@@ -54,7 +54,7 @@ const board = (l) => {
       <ul id="findResults" hidden></ul>
     </div>
     {T.map((t) => (
-      <div class="line" id={`line-${t.id}`} style={`--lc:${t.color}`}>
+      <div class="tline" id={`line-${t.id}`} style={`--lc:${t.color}`}>
         <div class="line-h">
           <span class="lroundel" aria-hidden="true">{t.id.toUpperCase()}</span>
           <div><p class="ltag">{t.tag}</p><h3>{t.name} line</h3><p class="lblurb">{t.blurb}</p></div>
