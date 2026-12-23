@@ -1,0 +1,14 @@
+---
+// A pre-drawn figure. The SVG is made by a script in tools/figs/ and saved in src/figs/.
+// Its text and axes use currentColor, so the figure follows the light and dark themes.
+//   <Fig name="m1-grid" caption="A matrix bends the grid." wide />
+const svgs = import.meta.glob('../figs/*.svg', { query: '?raw', import: 'default', eager: true });
+const { name, caption, wide = false, alt } = Astro.props;
+const svg = svgs[`../figs/${name}.svg`];
+if (!svg) throw new Error(`No figure called ${name} in src/figs/`);
+const body = svg.replace(/^[\s\S]*?(<svg)/, '$1').replace('<svg', `<svg role="img" aria-label="${(alt ?? caption ?? name).replace(/<[^>]+>/g, '').replace(/"/g, '&quot;')}"`);
+---
+<figure class={`fig${wide ? ' wide' : ''}`}>
+  <div class="svg" set:html={body} />
+  {caption && <figcaption set:html={caption} />}
+</figure>

@@ -1,0 +1,50 @@
+---
+// Layout for every lesson. Frontmatter: title, module (e.g. d1), meta, lede.
+// The previous and next stops come from the curriculum, so no links need setting by hand.
+import Base from './Base.astro';
+import { T, ALL, LEVELS } from '../data/curriculum.js';
+const { frontmatter: f } = Astro.props;
+const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
+const lessons = import.meta.glob('../pages/lessons/*.mdx');
+const has = (m) => m && m.lesson && lessons[`../pages/lessons/${m.lesson}.mdx`];
+const idx = ALL.findIndex((m) => m.id === f.module);
+if (idx < 0) throw new Error(`Unknown module ${f.module}`);
+const me = ALL[idx], line = me.line;
+const stopNo = line.mods.findIndex((m) => m[0] === f.module) + 1;
+const prev = ALL.slice(0, idx).reverse().find(has);
+const next = ALL.slice(idx + 1).find(has);
+const href = (m) => `${base}lessons/${m.lesson}/`;
+---
+<Base title={`${f.title} · Junction`} description={f.lede}>
+  <article class="lesson" style={`--lc:${line.color}`}>
+    <div class="lhead"><div class="wrap">
+      <a class="back" href={`${base}#line-${line.id}`}>← {line.name} line</a>
+      <div class="sign">
+        <span class="lroundel" aria-hidden="true">{line.id.toUpperCase()}</span>
+        <div>
+          <p class="meta"><span class="lname">{line.name} line · stop {stopNo} of {line.mods.length}</span><span>{LEVELS[me.level]}</span>{f.meta && f.meta.split(' · ').map((m) => <span>{m}</span>)}</p>
+          <h1>{f.title}</h1>
+        </div>
+      </div>
+      <p class="lede">{f.lede}</p>
+      <ol class="strip" aria-label={`Stops on the ${line.name} line`}>
+        {line.mods.map((m) => {
+          const L = ALL.find((x) => x.id === m[0]);
+          const cur = m[0] === f.module;
+          return <li class={cur ? 'cur' : ''} data-m={m[0]}>{has(L) && !cur ? <a href={href(L)} title={m[1]}><i></i><span>{m[1]}</span></a> : <span class="na" title={m[1]}><i></i><span>{m[1]}</span></span>}</li>;
+        })}
+      </ol>
+    </div></div>
+    <div class="wrap lbody">
+      <div class="panel build"><p class="kicker">At this stop you'll solve</p><p>{me.build}</p></div>
+      <slot />
+      <div class="lfoot">
+        <button class="done" type="button" data-m={f.module} aria-pressed="false">Mark stop complete</button>
+        <div class="pn">
+          {prev && <a class="btn" href={href(prev)}><span aria-hidden="true">←</span> {prev.title}</a>}
+          {next && <a class="btn pri" href={href(next)}>Next: {next.title} <span aria-hidden="true">→</span></a>}
+        </div>
+      </div>
+    </div>
+  </article>
+</Base>

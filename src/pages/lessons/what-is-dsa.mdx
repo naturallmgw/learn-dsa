@@ -1,0 +1,745 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "What data structures and algorithms are"
+module: a1
+meta: about 40 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "An algorithm is a precise recipe for solving a problem; a data structure is a way of arranging data so the recipe can be fast. This first stop shows why the choice matters with one small problem solved three ways, explains how the course works, and gets you reading C, C++ and Python side by side."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>One question, three answers
+
+<Fig name="a1-three-ways" wide caption="<b>Does this list contain a repeat?</b> Left: compare every pair, 10 checks for 5 items and about half a billion for 30,000. Middle: sort first, then only neighbours can be equal. Right: keep a set of values seen so far and ask it, one quick question per item." />
+
+Three ideas carry this whole course:
+
+1. **An algorithm is a recipe you could hand to someone who doesn't think.** Every step is exact, it always finishes, and it gives the right answer for every allowed input, not only the examples you tried.
+2. **A data structure is an arrangement of data that makes some questions cheap.** A sorted list makes "is x here?" fast; a hash set makes it faster still; a heap makes "what's the smallest?" cheap. Choosing the arrangement is half of choosing the algorithm.
+3. **What matters is how the work grows.** Every method above is instant for 5 items. For a million items, comparing every pair takes about 500 billion checks, sorting takes about 20 million steps, and the set takes about a million. That difference, not the speed of your computer, decides whether a program finishes.
+
+## <span class="sec-tag">The idea</span>Algorithms, data structures, and why they go together
+
+### What counts as an algorithm
+
+A cooking recipe is almost an algorithm, but "season to taste" isn't precise. An algorithm is a finite list of unambiguous steps that takes an **input** and produces an **output**, and it must be **correct** (right output for every valid input) and must **terminate** (finish). "Find the largest number in a list" has a simple algorithm: remember the first number, walk through the rest, and replace what you remember whenever you see something bigger.
+
+Algorithms are older than computers. Euclid's method for the greatest common divisor is about 2,300 years old, and you'll write it on the bits and maths line. What computers changed is the size of the inputs: a phone sorts thousands of photos, a map app searches millions of road segments, and a search engine scans billions of pages. At those sizes a clumsy algorithm isn't slow, it's useless.
+
+### What counts as a data structure
+
+A data structure is a way of storing data together with the operations it supports and what each one costs. A plain array stores items next to each other in memory: reaching item number 500 is instant, but inserting at the front means shifting everything. A linked list makes inserting at the front instant but reaching item 500 takes 500 hops. Neither is better; they're good at different things. Most of this course is a tour of those trade-offs:
+
+| Structure | Good at | Costly at | Line |
+|---|---|---|---|
+| Array, dynamic array | reaching item *i*, adding at the end | inserting in the middle | Linear structures |
+| Linked list | inserting and removing where you already are | finding item *i* | Linear structures |
+| Hash table | "is x here?", counting | anything to do with order | Hashing |
+| Balanced search tree | sorted order, "next bigger than x" | uses more memory | Trees |
+| Heap | "give me the smallest" again and again | searching for an arbitrary item | Trees |
+| Graph | modelling roads, networks, dependencies | needs its own algorithms | Graphs |
+
+### The duplicate problem, three ways
+
+Look at the figure again. All three methods are correct, so what separates them is cost:
+
+- **Compare every pair.** With *n* items there are *n*(*n* − 1)/2 pairs. Doubling the list quadruples the work. This is written **O(*n*²)**, "order n squared"; the Big-O stop explains the notation properly.
+- **Sort, then check neighbours.** Good sorting algorithms take about *n* log₂ *n* steps, and after sorting any repeat sits next to its twin, so one pass of *n* − 1 checks finishes the job: **O(*n* log *n*)**.
+- **Remember what you've seen.** A hash set answers "have I seen this?" in about one step on average, so one pass over the list is enough: **O(*n*)** time, paid for with **O(*n*)** extra memory for the set.
+
+That last point is typical. Faster algorithms often spend memory to save time, and part of the skill is knowing when that trade is worth it.
+
+### How this course works
+
+The course is a network of **lines** (topics) made of **stops** (lessons). Foundations runs into the central junction; every other line leaves from it, and the map on the home page shows where you are. Inside a line, stops build on each other, so take them in order. Across lines you have freedom: after Foundations, Linear structures, Hashing and Searching and sorting are the natural next three, and Trees and Graphs come after those.
+
+Every stop has the same parts:
+
+- **The picture**: one drawing that holds the main idea.
+- **The idea**: the explanation, with the reasoning behind each step and the cost of each operation.
+- **Watch it run**: an animation you can step through, forwards and backwards, with your own input.
+- **The code**: complete programs in **C**, **C++** and **Python**. The tabs switch all three at once and remember your choice. Each set of three prints exactly the same output; that's checked automatically. **Run** sends C and C++ to Compiler Explorer and runs Python right here in your browser; **Edit** lets you change the code first.
+- **Challenges**: you write a Python function and press **Check my answer**; hidden tests run in your browser. Every challenge has a full solution in all three languages, but try first.
+- **Quiz and exercises**: five questions with explanations, then three longer exercises with answers you can open.
+
+<Callout kind="lang" title="Why three languages">
+<b>C</b> shows you everything: memory, pointers, how a structure is really laid out. It has almost no ready-made structures, so you build them, which is the best way to understand them. <b>C++</b> keeps that control and adds the Standard Library (<code>std::vector</code>, <code>std::unordered_set</code>, <code>std::sort</code> and many more), which is what most competitive programmers and many interviewers use. <b>Python</b> is the shortest way to say an idea, with lists, dicts, sets and <code>heapq</code> built in; it's slower, so you'll also see when that matters. Pick one to focus on, read the other two, and you'll understand each algorithm from three angles.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Counting the checks
+
+<Viz kind="dup-three-ways" args="7 3 9 4 1 8 3 5" caption="Step through the pair method, then the set method, on the same list. Watch the counter: the pair method checks pairs until it reaches the repeat; the set method asks one question per item. Try a list with no repeat to see the worst case." />
+
+## <span class="sec-tag">The code</span>The three methods in three languages
+
+The first program finds a repeat all three ways and counts the checks each one makes, on a small list and then on 2,000 numbers with no repeat (the worst case). C has no built-in set, so the C version includes a tiny hash set; the Hashing line explains how one works. The sort method counts only the neighbour checks after sorting; the sort itself costs about *n* log₂ *n* more, roughly 22,000 steps for 2,000 numbers.
+
+<Code title="1. Find a repeat three ways and count the work">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include <stdbool.h>
+
+// Method 1: compare every pair (i, j) with i < j.
+bool pairs(const int *a, int n, long *checks) {
+    *checks = 0;
+    for (int i = 0; i < n; i++)
+        for (int j = i + 1; j < n; j++) {
+            (*checks)++;
+            if (a[i] == a[j]) return true;
+        }
+    return false;
+}
+
+static int cmp(const void *x, const void *y) {
+    int a = *(const int *)x, b = *(const int *)y;
+    return (a > b) - (a < b);
+}
+
+// Method 2: sort a copy, then a repeat must sit next to its twin.
+bool sorted_neighbours(const int *a, int n, long *checks) {
+    int *b = malloc(n * sizeof *b);
+    for (int i = 0; i < n; i++) b[i] = a[i];
+    qsort(b, n, sizeof *b, cmp);
+    *checks = 0;
+    bool found = false;
+    for (int i = 1; i < n && !found; i++) {
+        (*checks)++;
+        if (b[i] == b[i - 1]) found = true;
+    }
+    free(b);
+    return found;
+}
+
+// Method 3: a tiny hash set (open addressing) of values seen so far.
+bool seen_set(const int *a, int n, long *checks) {
+    int cap = 1;
+    while (cap < 2 * n) cap *= 2;                 // keep the table at most half full
+    int *slot = malloc(cap * sizeof *slot);
+    bool *used = calloc(cap, sizeof *used);
+    *checks = 0;
+    bool found = false;
+    for (int i = 0; i < n && !found; i++) {
+        (*checks)++;                               // one "have I seen it?" question
+        unsigned h = ((unsigned)a[i] * 2654435761u) & (cap - 1);
+        while (used[h] && slot[h] != a[i]) h = (h + 1) & (cap - 1);
+        if (used[h]) found = true;
+        else { used[h] = true; slot[h] = a[i]; }
+    }
+    free(slot); free(used);
+    return found;
+}
+
+void report(const char *name, const int *a, int n) {
+    long c1, c2, c3;
+    bool r1 = pairs(a, n, &c1), r2 = sorted_neighbours(a, n, &c2), r3 = seen_set(a, n, &c3);
+    printf("%s (n = %d)\n", name, n);
+    printf("  every pair:        %-5s %9ld checks\n", r1 ? "yes" : "no", c1);
+    printf("  sort + neighbours: %-5s %9ld checks (plus the sort)\n", r2 ? "yes" : "no", c2);
+    printf("  set of seen:       %-5s %9ld checks\n", r3 ? "yes" : "no", c3);
+}
+
+int main(void) {
+    int small[] = {7, 3, 9, 4, 1, 8, 3, 5};
+    report("small list", small, 8);
+    int n = 2000;
+    int *big = malloc(n * sizeof *big);
+    for (int i = 0; i < n; i++) big[i] = (i * 7919) % 2003;   // all different
+    report("2000 different numbers", big, n);
+    free(big);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <unordered_set>
+#include <vector>
+using namespace std;
+
+// Method 1: compare every pair (i, j) with i < j.
+bool pairs(const vector<int>& a, long& checks) {
+    checks = 0;
+    for (size_t i = 0; i < a.size(); i++)
+        for (size_t j = i + 1; j < a.size(); j++) {
+            checks++;
+            if (a[i] == a[j]) return true;
+        }
+    return false;
+}
+
+// Method 2: sort a copy, then a repeat must sit next to its twin.
+bool sorted_neighbours(vector<int> b, long& checks) {   // b is a copy
+    sort(b.begin(), b.end());
+    checks = 0;
+    for (size_t i = 1; i < b.size(); i++) {
+        checks++;
+        if (b[i] == b[i - 1]) return true;
+    }
+    return false;
+}
+
+// Method 3: a hash set of values seen so far.
+bool seen_set(const vector<int>& a, long& checks) {
+    unordered_set<int> seen;
+    checks = 0;
+    for (int x : a) {
+        checks++;
+        if (!seen.insert(x).second) return true;   // insert fails if x is already there
+    }
+    return false;
+}
+
+void report(const char* name, const vector<int>& a) {
+    long c1, c2, c3;
+    bool r1 = pairs(a, c1), r2 = sorted_neighbours(a, c2), r3 = seen_set(a, c3);
+    printf("%s (n = %zu)\n", name, a.size());
+    printf("  every pair:        %-5s %9ld checks\n", r1 ? "yes" : "no", c1);
+    printf("  sort + neighbours: %-5s %9ld checks (plus the sort)\n", r2 ? "yes" : "no", c2);
+    printf("  set of seen:       %-5s %9ld checks\n", r3 ? "yes" : "no", c3);
+}
+
+int main() {
+    report("small list", {7, 3, 9, 4, 1, 8, 3, 5});
+    vector<int> big;
+    for (int i = 0; i < 2000; i++) big.push_back((i * 7919) % 2003);   // all different
+    report("2000 different numbers", big);
+}
+```
+
+```python
+def pairs(a):
+    """Method 1: compare every pair (i, j) with i < j."""
+    checks = 0
+    for i in range(len(a)):
+        for j in range(i + 1, len(a)):
+            checks += 1
+            if a[i] == a[j]:
+                return True, checks
+    return False, checks
+
+
+def sorted_neighbours(a):
+    """Method 2: sort a copy, then a repeat must sit next to its twin."""
+    b = sorted(a)
+    checks = 0
+    for i in range(1, len(b)):
+        checks += 1
+        if b[i] == b[i - 1]:
+            return True, checks
+    return False, checks
+
+
+def seen_set(a):
+    """Method 3: a set of values seen so far."""
+    seen = set()
+    checks = 0
+    for x in a:
+        checks += 1
+        if x in seen:
+            return True, checks
+        seen.add(x)
+    return False, checks
+
+
+def report(name, a):
+    print(f"{name} (n = {len(a)})")
+    for label, method, extra in [("every pair:       ", pairs, ""),
+                                 ("sort + neighbours:", sorted_neighbours, " (plus the sort)"),
+                                 ("set of seen:      ", seen_set, "")]:
+        found, checks = method(a)
+        print(f"  {label} {'yes' if found else 'no':<5} {checks:9d} checks{extra}")
+
+
+report("small list", [7, 3, 9, 4, 1, 8, 3, 5])
+report("2000 different numbers", [(i * 7919) % 2003 for i in range(2000)])
+```
+
+```text
+small list (n = 8)
+  every pair:        yes          12 checks
+  sort + neighbours: yes           2 checks (plus the sort)
+  set of seen:       yes           7 checks
+2000 different numbers (n = 2000)
+  every pair:        no      1999000 checks
+  sort + neighbours: no         1999 checks (plus the sort)
+  set of seen:       no         2000 checks
+```
+
+</Code>
+
+Notice how each language says the same thing. C passes the count back through a pointer (`long *checks`) because a C function returns one value; C++ uses a reference (`long& checks`); Python simply returns a pair. C++'s `seen.insert(x).second` is `false` when `x` was already present, which saves a separate look-up. The worst case shows the point of the course: about two million checks against two thousand.
+
+The second program is a phrasebook. It does a handful of everyday things (an array, a loop, a function, a record type, a growing list, a lookup table) so you can see how each language spells them. Keep it in mind when you meet an unfamiliar line later.
+
+<Code title="2. A phrasebook: the same small program in each language">
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+typedef struct {            // a record type
+    char name[16];
+    int score;
+} Player;
+
+int total(const int *a, int n) {   // arrays are passed with their length
+    int s = 0;
+    for (int i = 0; i < n; i++) s += a[i];
+    return s;
+}
+
+int main(void) {
+    int scores[] = {12, 7, 30, 5};
+    printf("total = %d\n", total(scores, 4));
+
+    Player p[3] = {{"Ana", 12}, {"Bo", 30}, {"Cy", 7}};
+    int best = 0;
+    for (int i = 1; i < 3; i++)
+        if (p[i].score > p[best].score) best = i;
+    printf("best = %s with %d\n", p[best].name, p[best].score);
+
+    // a growing list: C makes you manage the size yourself
+    int squares[10], len = 0;
+    for (int i = 1; i <= 5; i++) squares[len++] = i * i;
+    printf("squares:");
+    for (int i = 0; i < len; i++) printf(" %d", squares[i]);
+    printf("\n");
+
+    // a lookup table from letter to count, using the letter's code as the index
+    int count[26] = {0};
+    const char *word = "banana";
+    for (size_t i = 0; i < strlen(word); i++) count[word[i] - 'a']++;
+    printf("a=%d b=%d n=%d\n", count['a' - 'a'], count['b' - 'a'], count['n' - 'a']);
+    return 0;
+}
+```
+
+```cpp
+#include <iostream>
+#include <map>
+#include <numeric>
+#include <string>
+#include <vector>
+using namespace std;
+
+struct Player {             // a record type
+    string name;
+    int score;
+};
+
+int total(const vector<int>& a) {  // a vector knows its own length
+    return accumulate(a.begin(), a.end(), 0);
+}
+
+int main() {
+    vector<int> scores = {12, 7, 30, 5};
+    cout << "total = " << total(scores) << "\n";
+
+    vector<Player> p = {{"Ana", 12}, {"Bo", 30}, {"Cy", 7}};
+    Player best = p[0];
+    for (const Player& q : p)
+        if (q.score > best.score) best = q;
+    cout << "best = " << best.name << " with " << best.score << "\n";
+
+    vector<int> squares;                       // grows by itself
+    for (int i = 1; i <= 5; i++) squares.push_back(i * i);
+    cout << "squares:";
+    for (int s : squares) cout << " " << s;
+    cout << "\n";
+
+    map<char, int> count;                      // a lookup table
+    for (char c : string("banana")) count[c]++;
+    cout << "a=" << count['a'] << " b=" << count['b'] << " n=" << count['n'] << "\n";
+}
+```
+
+```python
+from collections import Counter
+from dataclasses import dataclass
+
+
+@dataclass
+class Player:                  # a record type
+    name: str
+    score: int
+
+
+def total(a):                  # a list knows its own length
+    return sum(a)
+
+
+scores = [12, 7, 30, 5]
+print("total =", total(scores))
+
+p = [Player("Ana", 12), Player("Bo", 30), Player("Cy", 7)]
+best = max(p, key=lambda q: q.score)
+print(f"best = {best.name} with {best.score}")
+
+squares = []                   # grows by itself
+for i in range(1, 6):
+    squares.append(i * i)
+print("squares:", *squares)
+
+count = Counter("banana")      # a lookup table
+print(f"a={count['a']} b={count['b']} n={count['n']}")
+```
+
+```text
+total = 54
+best = Bo with 30
+squares: 1 4 9 16 25
+a=3 b=1 n=2
+```
+
+</Code>
+
+## <span class="sec-tag">Costs at a glance</span>The three methods side by side
+
+| Method | Time | Extra memory | Changes the input? | Good when |
+|---|---|---|---|---|
+| Every pair | O(*n*²) | O(1) | no | the list is tiny, or memory is extremely tight |
+| Sort + neighbours | O(*n* log *n*) | O(1) if you may sort in place | yes, unless you copy | you need the data sorted anyway |
+| Set of seen | O(*n*) on average | O(*n*) | no | almost always: it's the default answer |
+
+<Callout kind="interview">
+"Does this contain a duplicate?" is a classic warm-up because it has three good answers. Start by stating the brute-force method and its cost, then improve it out loud: "sorting gets me to n log n; a hash set gets me to linear time if I can spend linear memory." Interviewers are listening for the trade-off, not only the final code.
+</Callout>
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+Each challenge runs hidden tests in your browser when you press **Check my answer**. Your code is kept in this browser, so you can leave and come back.
+
+<Challenge n="1" title="Any repeats?">
+
+Write `has_duplicate(nums)` that returns `True` if any value appears more than once and `False` otherwise. One test has 200,000 numbers, so comparing every pair will be too slow: use a set.
+
+```python
+def has_duplicate(nums):
+    # Return True if some value appears twice, else False.
+    pass
+```
+
+```python
+has_duplicate([1, 2, 3, 1]) ==> True
+has_duplicate([1, 2, 3, 4]) ==> False
+has_duplicate([]) ==> False
+has_duplicate([5]) ==> False
+has_duplicate([-1, -1]) ==> True
+big = list(range(200000))
+has_duplicate(big) ==> False
+has_duplicate(big + [123456]) ==> True
+```
+
+<details>
+<summary>Solution</summary>
+
+Keep a set of values seen so far. The moment a value is already in the set, there's a repeat. Each look-up and insert is O(1) on average, so the whole thing is O(*n*).
+
+<Code title="Any repeats: solution">
+
+```c
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+// C has no set type, so this uses a small open-addressing hash set.
+bool has_duplicate(const int *nums, int n) {
+    int cap = 1;
+    while (cap < 2 * n) cap *= 2;
+    int *slot = malloc(cap * sizeof *slot);
+    bool *used = calloc(cap, sizeof *used), found = false;
+    for (int i = 0; i < n && !found; i++) {
+        unsigned h = ((unsigned)nums[i] * 2654435761u) & (cap - 1);
+        while (used[h] && slot[h] != nums[i]) h = (h + 1) & (cap - 1);
+        if (used[h]) found = true;
+        else { used[h] = true; slot[h] = nums[i]; }
+    }
+    free(slot); free(used);
+    return found;
+}
+
+int main(void) {
+    int a[] = {1, 2, 3, 1}, b[] = {1, 2, 3, 4};
+    printf("%s %s\n", has_duplicate(a, 4) ? "True" : "False", has_duplicate(b, 4) ? "True" : "False");
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <unordered_set>
+#include <vector>
+using namespace std;
+
+bool has_duplicate(const vector<int>& nums) {
+    unordered_set<int> seen;
+    for (int x : nums)
+        if (!seen.insert(x).second) return true;
+    return false;
+}
+
+int main() {
+    printf("%s %s\n", has_duplicate({1, 2, 3, 1}) ? "True" : "False",
+                      has_duplicate({1, 2, 3, 4}) ? "True" : "False");
+}
+```
+
+```python
+def has_duplicate(nums):
+    seen = set()
+    for x in nums:
+        if x in seen:
+            return True
+        seen.add(x)
+    return False
+    # one line, slightly more memory: return len(set(nums)) < len(nums)
+
+
+print(has_duplicate([1, 2, 3, 1]), has_duplicate([1, 2, 3, 4]))
+```
+
+```text
+True False
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="The first repeat">
+
+Write `first_repeat(nums)` that returns the first value whose **second** appearance comes earliest as you read left to right, or `-1` if nothing repeats. In `[2, 5, 1, 5, 2]` the answer is `5`: its second copy is at index 3, before the second `2` at index 4.
+
+```python
+def first_repeat(nums):
+    # Read left to right; return the first value you have already seen.
+    return -1
+```
+
+```python
+first_repeat([2, 5, 1, 5, 2]) ==> 5
+first_repeat([1, 2, 3]) ==> -1
+first_repeat([7, 7]) ==> 7
+first_repeat([3, 1, 4, 1, 5, 9, 2, 6, 5, 3]) ==> 1
+first_repeat([]) ==> -1
+first_repeat(list(range(100000)) + [99999, 5]) ==> 99999
+```
+
+<details>
+<summary>Solution</summary>
+
+The set method answers this directly: the first time a value is already in the set is exactly the earliest second appearance. The pair method would be both slow and awkward, because it finds pairs in the wrong order.
+
+<Code title="The first repeat: solution">
+
+```c
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+int first_repeat(const int *nums, int n) {
+    int cap = 1;
+    while (cap < 2 * n) cap *= 2;
+    int *slot = malloc(cap * sizeof *slot), answer = -1;
+    bool *used = calloc(cap, sizeof *used);
+    for (int i = 0; i < n; i++) {
+        unsigned h = ((unsigned)nums[i] * 2654435761u) & (cap - 1);
+        while (used[h] && slot[h] != nums[i]) h = (h + 1) & (cap - 1);
+        if (used[h]) { answer = nums[i]; break; }
+        used[h] = true; slot[h] = nums[i];
+    }
+    free(slot); free(used);
+    return answer;
+}
+
+int main(void) {
+    int a[] = {2, 5, 1, 5, 2}, b[] = {1, 2, 3};
+    printf("%d %d\n", first_repeat(a, 5), first_repeat(b, 3));
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <unordered_set>
+#include <vector>
+using namespace std;
+
+int first_repeat(const vector<int>& nums) {
+    unordered_set<int> seen;
+    for (int x : nums)
+        if (!seen.insert(x).second) return x;
+    return -1;
+}
+
+int main() {
+    printf("%d %d\n", first_repeat({2, 5, 1, 5, 2}), first_repeat({1, 2, 3}));
+}
+```
+
+```python
+def first_repeat(nums):
+    seen = set()
+    for x in nums:
+        if x in seen:
+            return x
+        seen.add(x)
+    return -1
+
+
+print(first_repeat([2, 5, 1, 5, 2]), first_repeat([1, 2, 3]))
+```
+
+```text
+5 -1
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Count the equal pairs">
+
+Write `equal_pairs(nums)` that returns how many index pairs `i < j` have `nums[i] == nums[j]`. For `[1, 2, 1, 1]` the answer is 3. Checking every pair works but is far too slow for 300,000 numbers. Hint: if a value appears *c* times, how many pairs does it make?
+
+```python
+def equal_pairs(nums):
+    count = 0
+    for i in range(len(nums)):
+        for j in range(i + 1, len(nums)):
+            if nums[i] == nums[j]:
+                count += 1
+    return count   # correct, but O(n^2): make it O(n)
+```
+
+```python
+equal_pairs([1, 2, 1, 1]) ==> 3
+equal_pairs([1, 2, 3]) ==> 0
+equal_pairs([]) ==> 0
+equal_pairs([4, 4, 4, 4, 4]) ==> 10
+equal_pairs([1, 1, 2, 2, 2]) ==> 4
+big = [i % 1000 for i in range(300000)]
+equal_pairs(big) ==> 44850000
+```
+
+<details>
+<summary>Solution</summary>
+
+A value that appears *c* times forms *c*(*c* − 1)/2 pairs. Count each value in one pass, then add up. Even simpler: as you read each item, it pairs with every earlier copy of itself, so add the count seen so far before increasing it. Use a 64-bit integer in C and C++, because the answer can exceed two billion.
+
+<Code title="Count the equal pairs: solution">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+// Values here are small and non-negative, so a plain counting array works as the table.
+long long equal_pairs(const int *nums, int n, int max_value) {
+    long long *seen = calloc(max_value + 1, sizeof *seen), pairs = 0;
+    for (int i = 0; i < n; i++) {
+        pairs += seen[nums[i]];      // pairs with every earlier copy
+        seen[nums[i]]++;
+    }
+    free(seen);
+    return pairs;
+}
+
+int main(void) {
+    int a[] = {1, 2, 1, 1}, b[] = {4, 4, 4, 4, 4};
+    printf("%lld %lld\n", equal_pairs(a, 4, 9), equal_pairs(b, 5, 9));
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <unordered_map>
+#include <vector>
+using namespace std;
+
+long long equal_pairs(const vector<int>& nums) {
+    unordered_map<int, long long> seen;
+    long long pairs = 0;
+    for (int x : nums) pairs += seen[x]++;   // add earlier copies, then count this one
+    return pairs;
+}
+
+int main() {
+    printf("%lld %lld\n", equal_pairs({1, 2, 1, 1}), equal_pairs({4, 4, 4, 4, 4}));
+}
+```
+
+```python
+from collections import Counter
+
+
+def equal_pairs(nums):
+    return sum(c * (c - 1) // 2 for c in Counter(nums).values())
+
+
+print(equal_pairs([1, 2, 1, 1]), equal_pairs([4, 4, 4, 4, 4]))
+```
+
+```text
+3 10
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'Which of these is NOT required of an algorithm?', o:['It must finish for every valid input','It must give the right output for every valid input','It must be written in a programming language','Each step must be unambiguous'], a:2, w:'An algorithm is the method itself. You can write it in plain English, pseudocode or any language; code is just one way to express it.'},
+{q:'Comparing every pair in a list of 1,000 items takes about how many checks?', o:['1,000','about 10,000','about 500,000','1,000,000,000'], a:2, w:'There are n(n − 1)/2 pairs: 1000 × 999 / 2 = 499,500.'},
+{q:'What does the hash-set method pay for its speed?', o:['It only works on sorted data','Extra memory to hold the set','It sometimes gives wrong answers','It changes the order of the list'], a:1, w:'The set can grow to hold every value, so it uses O(n) extra memory. Trading memory for time is one of the most common moves in algorithm design.'},
+{q:'Why does sorting help find a repeat?', o:['Sorted lists have no repeats','After sorting, equal values sit next to each other','Sorting removes the repeats','Binary search needs sorted data'], a:1, w:'Equal values end up adjacent, so one pass comparing neighbours finds any repeat.'},
+{q:'A list doubles from 1,000 to 2,000 items. Roughly how does the pair method\'s worst-case work change?', o:['It stays the same','It doubles','It roughly quadruples','It grows tenfold'], a:2, w:'The work grows with n squared: (2n)² = 4n². That growth rate, not the exact count, is what Big-O describes.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Largest value.** Describe, in numbered steps, an algorithm that finds the largest number in a non-empty list. How many comparisons does it make for *n* numbers? Can any correct algorithm use fewer?
+
+<details>
+<summary>Answer</summary>
+
+1. Let `best` be the first number. 2. For each remaining number `x`, if `x > best`, set `best = x`. 3. Return `best`. It makes exactly *n* − 1 comparisons. No correct method can use fewer: every number except the winner must lose at least one comparison, otherwise you can't rule it out, and each comparison has only one loser. So *n* − 1 is optimal.
+
+</details>
+
+**2. Pick a structure.** For each task, say which structure from the table you'd reach for and why: (a) a phone book where you look people up by name; (b) a printer queue where jobs come out in the order they arrived; (c) a game that needs the nearest enemy, over and over, as distances change; (d) a word list where you need every word that starts with "pre".
+
+<details>
+<summary>Answer</summary>
+
+(a) A hash table (dictionary): look-up by key in O(1) on average. (b) A queue: first in, first out, covered on the Linear structures line. (c) A heap (priority queue): repeatedly taking the smallest is what heaps are for. (d) A sorted structure, or better a trie: all words with a given prefix sit together. Both appear on the Trees line.
+
+</details>
+
+**3. When the slow method wins.** The pair method uses no extra memory and doesn't change the list. Describe a situation where it's the right choice despite being O(*n*²).
+
+<details>
+<summary>Answer</summary>
+
+When *n* is tiny and fixed: for, say, the 6 settings in a configuration file, 15 comparisons is nothing, and the code is the simplest possible. Also on very small embedded devices with a few hundred bytes of memory, where a hash set doesn't fit and the data must not be reordered. Big-O describes growth; for small fixed sizes, simplicity can win.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+You've seen three methods with different growth rates and named them O(*n*²), O(*n* log *n*) and O(*n*). The next stop makes that notation precise: what Big-O means, how to work it out from code, and why constant factors are dropped.

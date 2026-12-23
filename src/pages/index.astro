@@ -1,0 +1,82 @@
+---
+import Base from '../layouts/Base.astro';
+import { T, ALL, LEVELS } from '../data/curriculum.js';
+import { layout, U, W, H, HUB } from '../data/map.js';
+const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
+const lessons = import.meta.glob('./lessons/*.mdx');
+const has = (slug) => slug && lessons[`./lessons/${slug}.mdx`];
+const ready = ALL.filter((m) => has(m.lesson)).length;
+const map = layout();
+const first = ALL.find((m) => has(m.lesson));
+// where each line's name board sits: just past its last stop
+const board = (l) => {
+  const [x, y] = l.end, [dx, dy] = l.dir;
+  const right = dx >= 0;
+  return { x: (x + (dx || 0) * 0.35) * U + (right ? 10 : -10), y: (y + (dy || 0) * 0.35) * U + 5, anchor: right ? 'start' : 'end' };
+};
+---
+<Base title="Junction · Data structures and algorithms in C, C++ and Python">
+  <section class="hero"><div class="wrap">
+    <div class="hero-t">
+      <p class="kicker">A free course · {ALL.length} stops on {T.length} lines</p>
+      <h1>Data structures and algorithms, <span>every example in C, C++ and Python.</span></h1>
+      <p class="sub">Start at Foundations and ride out along any line: arrays and lists, hashing, sorting, trees, graphs, dynamic programming, string algorithms and interview practice. Each stop has animations you can step through, code that runs in your browser, challenges that check your answer, a quiz and exercises.</p>
+      <div class="hero-b">
+        {first && <a class="btn pri" href={`${base}lessons/${first.lesson}/`}>Start at stop 1 <span aria-hidden="true">→</span></a>}
+        <a class="btn" href="#lines">See every line</a>
+      </div>
+      <p class="langs" aria-label="Languages"><span class="lg c">C</span><span class="lg cpp">C++</span><span class="lg py">Python</span> side by side, tested to print the same output.</p>
+    </div>
+  </div></section>
+
+  <section class="mapsec" id="map"><div class="wrap">
+    <div class="maph"><h2>The network</h2><p>Every dot is a lesson. Filled dots are stops you've marked complete. Tap a stop to go there.</p></div>
+    <div class="mapbox">
+      <svg class="metro" viewBox={`0 0 ${W * U} ${H * U}`} role="img" aria-label="Course map: twelve lines leave a central junction, one per topic, with a stop for each lesson">
+        {map.map((l) => <path class="track" d={l.d} style={`stroke:${l.line.color}`} />)}
+        {map.map((l) => { const b = board(l); return <a href={`#line-${l.line.id}`} class="board"><text x={b.x} y={b.y} text-anchor={b.anchor} style={`fill:${l.line.color}`}>{l.line.name}</text></a>; })}
+        {map.map((l) => l.stops.map((s) => (
+          has(s.slug)
+            ? <a href={`${base}lessons/${s.slug}/`} class="stn" data-m={s.id}><title>{s.title}</title><circle cx={s.xy[0] * U} cy={s.xy[1] * U} r="8" style={`--c:${l.line.color}`} /></a>
+            : <g class="stn soon" data-m={s.id}><title>{s.title} (coming soon)</title><circle cx={s.xy[0] * U} cy={s.xy[1] * U} r="8" style={`--c:${l.line.color}`} /></g>
+        )))}
+        <g class="hub"><circle cx={HUB[0] * U} cy={HUB[1] * U} r="30" /><text x={HUB[0] * U} y={HUB[1] * U + 6} text-anchor="middle">J</text></g>
+      </svg>
+      <p class="maptip" id="maptip" aria-hidden="true"></p>
+    </div>
+  </div></section>
+
+  <section class="lines" id="lines"><div class="wrap">
+    <div class="lines-h">
+      <h2>All {T.length} lines</h2>
+      <p>{ready === ALL.length ? `All ${ALL.length} lessons are written.` : `${ready} of ${ALL.length} lessons are written; the others show what they'll cover.`}</p>
+      <label class="find"><span class="sr">Search the lessons</span><input id="find" type="search" placeholder="Search: heap, Dijkstra, sliding window…" autocomplete="off"><span id="findCount"></span></label>
+      <ul id="findResults" hidden></ul>
+    </div>
+    {T.map((t) => (
+      <div class="line" id={`line-${t.id}`} style={`--lc:${t.color}`}>
+        <div class="line-h">
+          <span class="lroundel" aria-hidden="true">{t.id.toUpperCase()}</span>
+          <div><p class="ltag">{t.tag}</p><h3>{t.name} line</h3><p class="lblurb">{t.blurb}</p></div>
+          <div class="prog"><span class="cnt"></span><span class="bar"><i></i></span></div>
+        </div>
+        <ol class="stops">
+          {t.mods.map((m, i) => {
+            const ok = has(m[5]);
+            const href = ok ? `${base}lessons/${m[5]}/` : null;
+            return (
+              <li class={`mod${ok ? '' : ' soon'}`} id={`m-${m[0]}`} data-find={`${m[1]} ${m[3]} ${m[4]} ${t.name}`.toLowerCase()} data-title={m[1]} data-href={href || ''}>
+                <span class="sdot" aria-hidden="true"></span>
+                <div class="sbody">
+                  <p class="sh">{ok ? <a href={href}>{m[1]}</a> : <span>{m[1]}</span>}<span class="lvl">{LEVELS[m[2]]}</span>{!ok && <span class="lvl cs">Coming soon</span>}</p>
+                  <p class="topics">{m[3]}</p>
+                  <p class="solve"><b>Solve:</b> {m[4]}</p>
+                </div>
+              </li>
+            );
+          })}
+        </ol>
+      </div>
+    ))}
+  </div></section>
+</Base>

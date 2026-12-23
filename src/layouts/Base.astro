@@ -1,0 +1,51 @@
+---
+import { T, ALL, SH_URL, DE_URL } from '../data/curriculum.js';
+const { title, description = 'Data structures and algorithms from Big-O to suffix arrays, with every example in C, C++ and Python, step-through animations and challenges checked in your browser.' } = Astro.props;
+const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
+const ver = Date.now().toString(36);
+const lessons = import.meta.glob('../pages/lessons/*.mdx');
+const ready = ALL.filter((m) => m.lesson && lessons[`../pages/lessons/${m.lesson}.mdx`]).length;
+---
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#f7f4ec">
+<script is:inline>(function(){var t;try{t=localStorage.getItem('dsa-theme')}catch(e){}if(t!=='light'&&t!=='dark')t=window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';document.documentElement.dataset.theme=t;var m=document.querySelector('meta[name=theme-color]');if(m)m.content=t==='dark'?'#0c1220':'#f7f4ec';var l;try{l=localStorage.getItem('dsa-lang')}catch(e){}document.documentElement.dataset.lang=(l==='c'||l==='cpp'||l==='python')?l:'cpp'})()</script>
+<title>{title}</title>
+<meta name="description" content={description}>
+<link rel="icon" href={`data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><circle cx='32' cy='32' r='26' fill='none' stroke='%23e2231a' stroke-width='10'/><rect x='2' y='25' width='60' height='14' rx='2' fill='%23233a8a'/></svg>`}>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Overpass:wght@500;700;800;900&family=Source+Sans+3:ital,wght@0,400;0,600;0,700;1,400&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href={`${base}styles.css?v=${ver}`}>
+</head>
+<body>
+<header class="top"><div class="wrap">
+  <a class="brand" href={base}><span class="roundel" aria-hidden="true"><i></i><b>J</b></span><span class="bt">Junction</span></a>
+  <nav aria-label="Lines">
+    <a href={`${base}#map`}>Map</a>
+    <a href={`${base}#lines`}>All {T.length} lines</a>
+    <a class="ext" href={SH_URL} title="The companion C and C++ course">C and C++ ↗</a>
+  </nav>
+  <span id="tot" data-total={ALL.length}></span>
+  <button class="tgl" id="theme" type="button" aria-label="Switch to dark mode" title="Switch between day and night">
+    <svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+    <svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v2.5M12 19.5V22M4.2 4.2l1.8 1.8M18 18l1.8 1.8M2 12h2.5M19.5 12H22M4.2 19.8 6 18M18 6l1.8-1.8"/></svg>
+  </button>
+</div></header>
+
+<main><slot /></main>
+
+<footer class="site"><div class="wrap">
+  <p class="fbrand"><span class="roundel sm" aria-hidden="true"><i></i><b>J</b></span> Junction <span class="wt">(working title)</span></p>
+  <p>{ready < ALL.length ? `${ready} of the ${ALL.length} lessons are written so far. The map shows what every other stop will cover.` : `All ${ALL.length} lessons are written, each with C, C++ and Python code, an animation or figure, challenges, a quiz and exercises.`}</p>
+  <p>Python runs in your browser with <a href="https://pyodide.org/">Pyodide</a>. C and C++ programs run on <a href="https://godbolt.org/">Compiler Explorer</a> when you press Run. New to C or C++? <a href={SH_URL}>Stack &amp; Heap</a> teaches them from the start, and <a href={DE_URL}>Descent</a> teaches Python.</p>
+  <p>Your progress is saved in this browser. <a href="/">Make a free NLM Learn account</a> to keep it on any device and see all your courses in one place.</p>
+</div></footer>
+<script is:inline src={`${base}widgets.js?v=${ver}`}></script>
+<script is:inline src={`${base}viz.js?v=${ver}`}></script>
+<script type="module" src="/sync.js"></script>
+</body>
+</html>

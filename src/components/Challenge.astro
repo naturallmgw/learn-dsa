@@ -1,0 +1,14 @@
+---
+// A challenge checked in the browser with Python. Inside, in this order:
+//   a few lines of prose saying what to write,
+//   ```python  starter code  ```
+//   ```python  test lines    ```   (hidden on the page)
+//   <details><summary>Solution</summary> ... a <Code> block with the answer in C, C++ and Python ... </details>
+// Test lines: `expr ==> expected` (equal), `expr ~~> expected` (equal in any order),
+// `expr ~=> expected` (numbers within 1e-6). Any other line runs as setup code.
+const { n, title } = Astro.props;
+---
+<section class="chal">
+  <div class="ch-h"><span class="ch-n">Challenge {n}</span><h3>{title}</h3></div>
+  <div class="ch-body"><slot /></div>
+</section>

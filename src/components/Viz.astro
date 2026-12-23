@@ -1,0 +1,10 @@
+---
+// A step-through animation drawn by public/viz.js.
+//   <Viz kind="binary-search" args="1 3 4 7 9 11 15 | 9" caption="..." />
+// args: the data the animation starts with; learners can change it in the box under the picture.
+const { kind, args = '', caption, input = true } = Astro.props;
+---
+<figure class="viz" data-kind={kind} data-args={args} data-input={input ? '1' : '0'}>
+  <div class="vz-stage" aria-live="polite"></div>
+  {caption && <figcaption set:html={caption} />}
+</figure>

@@ -1,0 +1,5 @@
+---
+// <Quiz q={[{q:'Question', o:['a','b','c','d'], a:1, w:'Why b is right.'}, ...]} />
+const { q } = Astro.props;
+---
+<div class="quiz" data-json={JSON.stringify(q)}></div>

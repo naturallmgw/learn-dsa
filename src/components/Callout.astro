@@ -1,0 +1,6 @@
+---
+// <Callout kind="note|tip|warn|core|lang" title="optional">...</Callout>
+const { kind = 'note', title } = Astro.props;
+const names = { note: 'Note', tip: 'Tip', warn: 'Watch out', core: 'Under the hood', lang: 'Language notes', interview: 'In an interview' };
+---
+<aside class={`callout ${kind}`}><p class="ct">{title ?? names[kind]}</p><slot /></aside>

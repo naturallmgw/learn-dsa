@@ -1,0 +1,1 @@
+{"name":"learn-dsa","type":"module","private":true,"scripts":{"dev":"astro dev","build":"astro build","preview":"astro preview"},"dependencies":{"@astrojs/mdx":"^8.2.0","astro":"^7.5.1"}}
