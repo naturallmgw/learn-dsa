@@ -1,0 +1,836 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Bipartite graphs and matching"
+module: f13
+meta: about 50 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "A graph is bipartite when its vertices split into two sides with every edge crossing between them: workers and jobs, students and projects, the black and white squares of a chessboard. Checking this is a two-colouring with BFS. The big question on such graphs is matching: pair up as many left vertices with right vertices as possible, each used at most once. The answer comes from augmenting paths again, the same idea as maximum flow, specialised and made very simple."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>Two sides, and pairs across them
+
+<Fig name="f13-matching" wide caption="<b>Left:</b> five workers and the jobs each can do. The orange edges are a maximum matching of 4 pairs; Eli and fix stay unmatched. <b>Right:</b> a graph is bipartite exactly when it has no odd cycle. Colouring around a 5-cycle alternates orange, blue, orange, blue, orange, and the last edge (red) joins two orange vertices." />
+
+Three ideas carry this stop:
+
+1. **Bipartite means two-colourable, which means no odd cycle.** Colour any vertex orange, its neighbours blue, theirs orange, and so on, with BFS. If an edge ever joins two vertices of the same colour, there's an odd cycle and the graph isn't bipartite.
+2. **A matching grows along augmenting paths.** An augmenting path starts at an unmatched left vertex, alternates between unused and used edges, and ends at an unmatched right vertex. Flipping every edge on it (used ↔ unused) adds one pair. A matching is maximum exactly when no augmenting path exists.
+3. **It's max flow with capacity 1.** Source → every left vertex, left → right along the allowed pairs, every right vertex → sink, all capacity 1. Kuhn's algorithm is Ford-Fulkerson written for this shape; Hopcroft-Karp is Dinic.
+
+## <span class="sec-tag">The idea</span>Kuhn's algorithm, and a faster cousin
+
+```text
+match_right[v] = none for every right vertex
+for each left vertex u:
+    seen = {}                                # fresh for each u
+    try(u)
+
+try(u):
+    for each right v allowed for u, not yet seen:
+        mark v seen
+        if v is free, or try(match_right[v]) succeeds:   # can v's partner move elsewhere?
+            match_right[v] = u
+            return true
+    return false
+```
+
+Each `try` is one DFS, O(*E*), and there are *V* of them: O(*V E*) total. That's fast enough for a few thousand vertices.
+
+### Hopcroft-Karp
+
+Instead of one augmenting path at a time, BFS from all free left vertices at once to find the length of the shortest augmenting paths, then DFS to take as many vertex-disjoint paths of that length as possible. Only about √*V* such phases are ever needed, giving O(*E* √*V*).
+
+### König's theorem
+
+In a bipartite graph, the largest matching has the same size as the smallest *vertex cover* (a set of vertices touching every edge). So a matching also tells you the fewest guards, cameras or checkpoints you need, problems that are hard on general graphs.
+
+<Callout kind="core" title="Grids are bipartite">
+Colour a grid like a chessboard: every step to a neighbouring cell changes colour. So any problem about pairing neighbouring cells (dominoes, partners sitting side by side) is bipartite matching between black and white cells.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Workers taking jobs
+
+<Viz kind="matching" args="Ana-cook Ana-drive Ben-cook Cai-drive Cai-paint Dee-paint Dee-teach Eli-teach" caption="Blue lines are current pairs; orange shows the augmenting path just used. When Ben arrives, cook is taken, so Ana moves to drive. Eli can't be placed: teach is taken and the chain of moves dead-ends. Try your own pairs, like a-x a-y b-x c-y c-z." />
+
+## <span class="sec-tag">The code</span>Two-colouring and matching
+
+<Code title="1. Is the graph bipartite? Two-colouring with BFS">
+
+```c
+#include <stdio.h>
+
+void check(int n, int E[][2], int m, const char *label) {
+    int col[16], q[16];
+    for (int i = 0; i < n; i++) col[i] = -1;
+    printf("%s: ", label);
+    for (int s = 0; s < n; s++) {
+        if (col[s] >= 0) continue;
+        int h = 0, t = 0;
+        col[s] = 0;
+        q[t++] = s;
+        while (h < t) {
+            int u = q[h++];
+            for (int i = 0; i < m; i++) {
+                if (E[i][0] != u && E[i][1] != u) continue;
+                int v = E[i][0] == u ? E[i][1] : E[i][0];
+                if (col[v] < 0) { col[v] = 1 - col[u]; q[t++] = v; }
+                else if (col[v] == col[u]) { printf("not bipartite, edge %d-%d joins two of the same colour\n", u, v); return; }
+            }
+        }
+    }
+    printf("bipartite, sides");
+    for (int side = 0; side < 2; side++) {
+        printf(" [");
+        for (int v = 0, first = 1; v < n; v++) if (col[v] == side) { printf(first ? "%d" : " %d", v); first = 0; }
+        printf("]");
+    }
+    printf("\n");
+}
+
+int main(void) {
+    int a[][2] = {{0, 1}, {1, 2}, {2, 3}, {3, 4}, {4, 5}, {5, 0}};
+    check(6, a, 6, "six-cycle");
+    int b[][2] = {{0, 1}, {1, 2}, {2, 3}, {3, 4}, {4, 0}};
+    check(5, b, 5, "five-cycle");
+    int c[][2] = {{0, 1}, {0, 2}, {0, 3}, {4, 5}};
+    check(6, c, 4, "a star and a stick");
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <queue>
+#include <utility>
+#include <vector>
+using namespace std;
+
+void check(int n, const vector<pair<int, int>>& E, const char* label) {
+    vector<vector<int>> adj(n);
+    for (auto [u, v] : E) { adj[u].push_back(v); adj[v].push_back(u); }
+    vector<int> col(n, -1);
+    printf("%s: ", label);
+    for (int s = 0; s < n; s++) {
+        if (col[s] >= 0) continue;
+        col[s] = 0;
+        queue<int> q;
+        q.push(s);
+        while (!q.empty()) {
+            int u = q.front(); q.pop();
+            for (int v : adj[u]) {
+                if (col[v] < 0) { col[v] = 1 - col[u]; q.push(v); }
+                else if (col[v] == col[u]) { printf("not bipartite, edge %d-%d joins two of the same colour\n", u, v); return; }
+            }
+        }
+    }
+    printf("bipartite, sides");
+    for (int side = 0; side < 2; side++) {
+        printf(" [");
+        bool first = true;
+        for (int v = 0; v < n; v++) if (col[v] == side) { printf(first ? "%d" : " %d", v); first = false; }
+        printf("]");
+    }
+    printf("\n");
+}
+
+int main() {
+    check(6, {{0, 1}, {1, 2}, {2, 3}, {3, 4}, {4, 5}, {5, 0}}, "six-cycle");
+    check(5, {{0, 1}, {1, 2}, {2, 3}, {3, 4}, {4, 0}}, "five-cycle");
+    check(6, {{0, 1}, {0, 2}, {0, 3}, {4, 5}}, "a star and a stick");
+}
+```
+
+```python
+from collections import deque
+
+
+def check(n, edges, label):
+    adj = [[] for _ in range(n)]
+    for u, v in edges:
+        adj[u].append(v)
+        adj[v].append(u)
+    col = [-1] * n
+    for s in range(n):
+        if col[s] >= 0:
+            continue
+        col[s] = 0
+        q = deque([s])
+        while q:
+            u = q.popleft()
+            for v in adj[u]:
+                if col[v] < 0:
+                    col[v] = 1 - col[u]
+                    q.append(v)
+                elif col[v] == col[u]:
+                    print(f"{label}: not bipartite, edge {u}-{v} joins two of the same colour")
+                    return
+    sides = ["[" + " ".join(str(v) for v in range(n) if col[v] == side) + "]" for side in (0, 1)]
+    print(f"{label}: bipartite, sides", *sides)
+
+
+check(6, [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5), (5, 0)], "six-cycle")
+check(5, [(0, 1), (1, 2), (2, 3), (3, 4), (4, 0)], "five-cycle")
+check(6, [(0, 1), (0, 2), (0, 3), (4, 5)], "a star and a stick")
+```
+
+```text
+six-cycle: bipartite, sides [0 2 4] [1 3 5]
+five-cycle: not bipartite, edge 2-3 joins two of the same colour
+a star and a stick: bipartite, sides [0 4] [1 2 3 5]
+```
+
+</Code>
+
+The outer loop matters: a graph in several pieces is bipartite only if every piece is, and each piece starts its own colouring.
+
+<Code title="2. Kuhn's algorithm for workers and jobs, and Hopcroft-Karp">
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+const char *W[] = {"Ana", "Ben", "Cai", "Dee", "Eli"}, *J[] = {"cook", "drive", "paint", "teach", "fix"};
+int nl, nr, can[16][16], matchR[16], seen[16];
+
+int try_(int u) {
+    for (int v = 0; v < nr; v++) {
+        if (!can[u][v] || seen[v]) continue;
+        seen[v] = 1;
+        if (matchR[v] < 0 || try_(matchR[v])) { matchR[v] = u; return 1; }   // v is free, or its holder can move
+    }
+    return 0;
+}
+
+int adjL[16][16], deg[16], mL[16], mR[16], dist[16];
+#define INF 1000000
+int bfs(void) {
+    int q[16], h = 0, t = 0, found = 0;
+    for (int u = 0; u < nl; u++) { if (mL[u] < 0) { dist[u] = 0; q[t++] = u; } else dist[u] = INF; }
+    while (h < t) {
+        int u = q[h++];
+        for (int i = 0; i < deg[u]; i++) {
+            int w = mR[adjL[u][i]];
+            if (w < 0) found = 1;
+            else if (dist[w] == INF) { dist[w] = dist[u] + 1; q[t++] = w; }
+        }
+    }
+    return found;
+}
+int dfs(int u) {
+    for (int i = 0; i < deg[u]; i++) {
+        int v = adjL[u][i], w = mR[v];
+        if (w < 0 || (dist[w] == dist[u] + 1 && dfs(w))) { mL[u] = v; mR[v] = u; return 1; }
+    }
+    dist[u] = INF;                                          // dead end: don't try u again this phase
+    return 0;
+}
+
+int main(void) {
+    int P[][2] = {{0, 0}, {0, 1}, {1, 0}, {2, 1}, {2, 2}, {3, 2}, {3, 3}, {4, 3}};
+    nl = nr = 5;
+    for (int i = 0; i < 8; i++) can[P[i][0]][P[i][1]] = 1;
+    memset(matchR, -1, sizeof matchR);
+    for (int u = 0; u < nl; u++) {
+        memset(seen, 0, sizeof seen);
+        int ok = try_(u);
+        printf("%-4s%s  now:", W[u], ok ? "placed" : "stuck ");
+        for (int x = 0; x < nl; x++)
+            for (int v = 0; v < nr; v++) if (matchR[v] == x) printf(" %s-%s", W[x], J[v]);
+        printf("\n");
+    }
+
+    nl = nr = 8;                                            // Hopcroft-Karp on 8 workers, 8 jobs
+    for (int i = 0; i < 8; i++) { deg[i] = 0; for (int j = 0; j < 8; j++) if ((i + 2 * j) % 5 <= 1) adjL[i][deg[i]++] = j; }
+    memset(mL, -1, sizeof mL);
+    memset(mR, -1, sizeof mR);
+    int size = 0, phases = 0;
+    while (bfs()) {
+        phases++;
+        for (int u = 0; u < nl; u++) if (mL[u] < 0 && dfs(u)) size++;
+    }
+    printf("Hopcroft-Karp on 8 workers, 8 jobs: %d pairs in %d phases\n", size, phases);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <functional>
+#include <queue>
+#include <string>
+#include <utility>
+#include <vector>
+using namespace std;
+
+int main() {
+    vector<string> W{"Ana", "Ben", "Cai", "Dee", "Eli"}, J{"cook", "drive", "paint", "teach", "fix"};
+    vector<vector<int>> adj(5);
+    for (auto [a, b] : vector<pair<int, int>>{{0, 0}, {0, 1}, {1, 0}, {2, 1}, {2, 2}, {3, 2}, {3, 3}, {4, 3}}) adj[a].push_back(b);
+    vector<int> matchR(5, -1);
+    vector<bool> seen;
+    function<bool(int)> try_ = [&](int u) {
+        for (int v : adj[u]) {
+            if (seen[v]) continue;
+            seen[v] = true;
+            if (matchR[v] < 0 || try_(matchR[v])) { matchR[v] = u; return true; }
+        }
+        return false;
+    };
+    for (int u = 0; u < 5; u++) {
+        seen.assign(5, false);
+        bool ok = try_(u);
+        printf("%-4s%s  now:", W[u].c_str(), ok ? "placed" : "stuck ");
+        for (int x = 0; x < 5; x++)
+            for (int v = 0; v < 5; v++) if (matchR[v] == x) printf(" %s-%s", W[x].c_str(), J[v].c_str());
+        printf("\n");
+    }
+
+    // Hopcroft-Karp
+    int n = 8;
+    const int INF = 1000000;
+    vector<vector<int>> g(n);
+    for (int i = 0; i < n; i++) for (int j = 0; j < n; j++) if ((i + 2 * j) % 5 <= 1) g[i].push_back(j);
+    vector<int> mL(n, -1), mR(n, -1), dist(n);
+    auto bfs = [&]() {
+        queue<int> q;
+        bool found = false;
+        for (int u = 0; u < n; u++) { if (mL[u] < 0) { dist[u] = 0; q.push(u); } else dist[u] = INF; }
+        while (!q.empty()) {
+            int u = q.front(); q.pop();
+            for (int v : g[u]) {
+                int w = mR[v];
+                if (w < 0) found = true;
+                else if (dist[w] == INF) { dist[w] = dist[u] + 1; q.push(w); }
+            }
+        }
+        return found;
+    };
+    function<bool(int)> dfs = [&](int u) {
+        for (int v : g[u]) {
+            int w = mR[v];
+            if (w < 0 || (dist[w] == dist[u] + 1 && dfs(w))) { mL[u] = v; mR[v] = u; return true; }
+        }
+        dist[u] = INF;
+        return false;
+    };
+    int size = 0, phases = 0;
+    while (bfs()) {
+        phases++;
+        for (int u = 0; u < n; u++) if (mL[u] < 0 && dfs(u)) size++;
+    }
+    printf("Hopcroft-Karp on 8 workers, 8 jobs: %d pairs in %d phases\n", size, phases);
+}
+```
+
+```python
+from collections import deque
+
+W = ["Ana", "Ben", "Cai", "Dee", "Eli"]
+J = ["cook", "drive", "paint", "teach", "fix"]
+adj = [[] for _ in range(5)]
+for a, b in [(0, 0), (0, 1), (1, 0), (2, 1), (2, 2), (3, 2), (3, 3), (4, 3)]:
+    adj[a].append(b)
+match_r = [-1] * 5
+
+
+def try_(u, seen):
+    for v in adj[u]:
+        if not seen[v]:
+            seen[v] = True
+            if match_r[v] < 0 or try_(match_r[v], seen):   # v is free, or its holder can move
+                match_r[v] = u
+                return True
+    return False
+
+
+for u in range(5):
+    ok = try_(u, [False] * 5)
+    pairs = [f"{W[x]}-{J[v]}" for x in range(5) for v in range(5) if match_r[v] == x]
+    print(f"{W[u]:<4}{'placed' if ok else 'stuck '}  now:", *pairs)
+
+# Hopcroft-Karp
+n, INF = 8, 10**6
+g = [[j for j in range(n) if (i + 2 * j) % 5 <= 1] for i in range(n)]
+mL, mR, dist = [-1] * n, [-1] * n, [0] * n
+
+
+def bfs():
+    q, found = deque(), False
+    for u in range(n):
+        if mL[u] < 0:
+            dist[u] = 0
+            q.append(u)
+        else:
+            dist[u] = INF
+    while q:
+        u = q.popleft()
+        for v in g[u]:
+            w = mR[v]
+            if w < 0:
+                found = True
+            elif dist[w] == INF:
+                dist[w] = dist[u] + 1
+                q.append(w)
+    return found
+
+
+def dfs(u):
+    for v in g[u]:
+        w = mR[v]
+        if w < 0 or (dist[w] == dist[u] + 1 and dfs(w)):
+            mL[u], mR[v] = v, u
+            return True
+    dist[u] = INF                         # dead end: don't try u again this phase
+    return False
+
+
+size = phases = 0
+while bfs():
+    phases += 1
+    for u in range(n):
+        if mL[u] < 0 and dfs(u):
+            size += 1
+print(f"Hopcroft-Karp on 8 workers, 8 jobs: {size} pairs in {phases} phases")
+```
+
+```text
+Ana placed  now: Ana-cook
+Ben placed  now: Ana-drive Ben-cook
+Cai placed  now: Ana-drive Ben-cook Cai-paint
+Dee placed  now: Ana-drive Ben-cook Cai-paint Dee-teach
+Eli stuck   now: Ana-drive Ben-cook Cai-paint Dee-teach
+Hopcroft-Karp on 8 workers, 8 jobs: 8 pairs in 2 phases
+```
+
+</Code>
+
+Each new worker either finds a free job directly, or a chain of others shifts along to make room. When Cai arrives, drive is taken by Ana, and Ana's other job (cook) is taken by Ben, who has nowhere else; but paint is free, so Cai simply takes paint.
+
+## <span class="sec-tag">Costs at a glance</span>Matching methods
+
+| Task | Method | Time |
+|---|---|---|
+| Bipartite test | BFS two-colouring | O(*V* + *E*) |
+| Maximum matching | Kuhn (augmenting DFS) | O(*V E*) |
+| Maximum matching | Hopcroft-Karp | O(*E* √*V*) |
+| Weighted matching (costs) | Hungarian algorithm | O(*V*³) |
+| Matching in general graphs | Edmonds' blossom algorithm | O(*V*³), beyond this course |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="Is it bipartite?">
+
+Write `is_bipartite(n, edges)` for a two-way graph on `0..n−1`. An edge from a vertex to itself makes it not bipartite.
+
+```python
+def is_bipartite(n, edges):
+    nb = [set() for _ in range(n)]
+    for u, v in edges:
+        if u == v:
+            return False
+        nb[u].add(v)
+        nb[v].add(u)
+    return not any(nb[u] & nb[v] for u, v in edges)
+```
+
+```python
+is_bipartite(6, [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5), (5, 0)]) ==> True
+is_bipartite(5, [(0, 1), (1, 2), (2, 3), (3, 4), (4, 0)]) ==> False
+is_bipartite(3, [(0, 1), (1, 2), (2, 0)]) ==> False
+is_bipartite(4, []) ==> True
+is_bipartite(7, [(0, 1), (2, 3), (3, 4), (4, 5), (5, 6), (6, 2)]) ==> False
+is_bipartite(1, [(0, 0)]) ==> False
+```
+
+<details>
+<summary>Solution</summary>
+
+BFS two-colouring from every uncoloured vertex. The starter only looks for triangles, so it misses longer odd cycles such as the 5-cycle.
+
+<Code title="Is it bipartite: solution">
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    int n = 5, m = 5, E[][2] = {{0, 1}, {1, 2}, {2, 3}, {3, 4}, {4, 0}}, col[8], q[8], ok = 1;
+    for (int i = 0; i < n; i++) col[i] = -1;
+    for (int s = 0; s < n && ok; s++) {
+        if (col[s] >= 0) continue;
+        int h = 0, t = 0;
+        col[s] = 0; q[t++] = s;
+        while (h < t && ok) {
+            int u = q[h++];
+            for (int i = 0; i < m; i++) {
+                if (E[i][0] != u && E[i][1] != u) continue;
+                int v = E[i][0] == u ? E[i][1] : E[i][0];
+                if (col[v] < 0) { col[v] = 1 - col[u]; q[t++] = v; }
+                else if (col[v] == col[u]) ok = 0;
+            }
+        }
+    }
+    printf("%s\n", ok ? "True" : "False");
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <queue>
+#include <utility>
+#include <vector>
+using namespace std;
+
+bool is_bipartite(int n, const vector<pair<int, int>>& E) {
+    vector<vector<int>> adj(n);
+    for (auto [u, v] : E) { adj[u].push_back(v); adj[v].push_back(u); }
+    vector<int> col(n, -1);
+    for (int s = 0; s < n; s++) {
+        if (col[s] >= 0) continue;
+        col[s] = 0;
+        queue<int> q;
+        q.push(s);
+        while (!q.empty()) {
+            int u = q.front(); q.pop();
+            for (int v : adj[u]) {
+                if (col[v] < 0) { col[v] = 1 - col[u]; q.push(v); }
+                else if (col[v] == col[u]) return false;
+            }
+        }
+    }
+    return true;
+}
+
+int main() { printf("%s\n", is_bipartite(5, {{0, 1}, {1, 2}, {2, 3}, {3, 4}, {4, 0}}) ? "True" : "False"); }
+```
+
+```python
+from collections import deque
+
+
+def is_bipartite(n, edges):
+    adj = [[] for _ in range(n)]
+    for u, v in edges:
+        adj[u].append(v)
+        adj[v].append(u)
+    col = [-1] * n
+    for s in range(n):
+        if col[s] >= 0:
+            continue
+        col[s] = 0
+        q = deque([s])
+        while q:
+            u = q.popleft()
+            for v in adj[u]:
+                if col[v] < 0:
+                    col[v] = 1 - col[u]
+                    q.append(v)
+                elif col[v] == col[u]:
+                    return False
+    return True
+
+
+print(is_bipartite(5, [(0, 1), (1, 2), (2, 3), (3, 4), (4, 0)]))
+```
+
+```text
+False
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="Most pairs">
+
+There are `left` people (0 to left − 1) and `right` tasks (0 to right − 1). `pairs` lists which person can do which task. Write `max_pairs(left, right, pairs)`: the largest number of person-task pairs with nobody and no task used twice.
+
+```python
+def max_pairs(left, right, pairs):
+    taken, count = set(), 0
+    options = [[] for _ in range(left)]
+    for a, b in pairs:
+        options[a].append(b)
+    for a in range(left):
+        for b in options[a]:
+            if b not in taken:
+                taken.add(b)
+                count += 1
+                break
+    return count
+```
+
+```python
+max_pairs(3, 3, [(0, 0), (0, 1), (1, 0)]) ==> 2
+max_pairs(3, 3, [(0, 0), (1, 0), (2, 0)]) ==> 1
+max_pairs(4, 4, [(0, 0), (0, 1), (1, 0), (2, 1), (2, 2), (3, 2), (3, 3)]) ==> 4
+max_pairs(2, 3, []) ==> 0
+max_pairs(3, 3, [(0, 0), (0, 1), (0, 2), (1, 0), (2, 0)]) ==> 2
+```
+
+<details>
+<summary>Solution</summary>
+
+Kuhn's algorithm. The starter is greedy: once person 0 grabs task 0, it never reconsiders, so person 1 (who can only do task 0) is left out even though person 0 could have taken task 1.
+
+<Code title="Most pairs: solution">
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+int L = 3, R = 3, can[8][8], matchR[8], seen[8];
+int try_(int u) {
+    for (int v = 0; v < R; v++)
+        if (can[u][v] && !seen[v]) {
+            seen[v] = 1;
+            if (matchR[v] < 0 || try_(matchR[v])) { matchR[v] = u; return 1; }
+        }
+    return 0;
+}
+
+int main(void) {
+    int P[][2] = {{0, 0}, {0, 1}, {1, 0}};
+    for (int i = 0; i < 3; i++) can[P[i][0]][P[i][1]] = 1;
+    memset(matchR, -1, sizeof matchR);
+    int count = 0;
+    for (int u = 0; u < L; u++) { memset(seen, 0, sizeof seen); count += try_(u); }
+    printf("%d\n", count);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <functional>
+#include <utility>
+#include <vector>
+using namespace std;
+
+int max_pairs(int L, int R, const vector<pair<int, int>>& P) {
+    vector<vector<int>> adj(L);
+    for (auto [a, b] : P) adj[a].push_back(b);
+    vector<int> matchR(R, -1);
+    vector<bool> seen;
+    function<bool(int)> try_ = [&](int u) {
+        for (int v : adj[u]) {
+            if (seen[v]) continue;
+            seen[v] = true;
+            if (matchR[v] < 0 || try_(matchR[v])) { matchR[v] = u; return true; }
+        }
+        return false;
+    };
+    int count = 0;
+    for (int u = 0; u < L; u++) { seen.assign(R, false); count += try_(u); }
+    return count;
+}
+
+int main() { printf("%d\n", max_pairs(3, 3, {{0, 0}, {0, 1}, {1, 0}})); }
+```
+
+```python
+def max_pairs(left, right, pairs):
+    options = [[] for _ in range(left)]
+    for a, b in pairs:
+        options[a].append(b)
+    match_r = [-1] * right
+
+    def try_(u, seen):
+        for v in options[u]:
+            if not seen[v]:
+                seen[v] = True
+                if match_r[v] < 0 or try_(match_r[v], seen):
+                    match_r[v] = u
+                    return True
+        return False
+
+    return sum(try_(u, [False] * right) for u in range(left))
+
+
+print(max_pairs(3, 3, [(0, 0), (0, 1), (1, 0)]))
+```
+
+```text
+2
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Dominoes on a board">
+
+`board` is a list of equal-length strings: `.` is a free square, `#` is blocked. A domino covers two free squares that share a side. Write `dominoes(board)` returning the most dominoes you can place without overlap.
+
+```python
+def dominoes(board):
+    return sum(row.count(".") for row in board) // 2
+```
+
+```python
+dominoes(["..", ".."]) ==> 2
+dominoes(["...", "...", "..."]) ==> 4
+dominoes([".#.", "...", ".#."]) ==> 2
+dominoes(["#.#", ".#.", "#.#"]) ==> 0
+dominoes([".."]) ==> 1
+dominoes(["....", ".##.", "...."]) ==> 5
+dominoes(["..#", "#..", "..."]) ==> 3
+```
+
+<details>
+<summary>Solution</summary>
+
+Colour the board like a chessboard: every domino covers one dark and one light square. Match dark squares to neighbouring light squares with Kuhn's algorithm; the matching size is the answer. The starter just halves the number of free squares, which ignores free squares that have no free neighbour, and boards where the two colours don't balance.
+
+<Code title="Dominoes on a board: solution">
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+const char *B[] = {".#.", "...", ".#."};
+int R = 3, C = 3, matchR[64], seen[64];
+int free_(int r, int c) { return r >= 0 && r < R && c >= 0 && c < C && B[r][c] == '.'; }
+int try_(int u) {                                          // u is a dark square r*C+c
+    int r = u / C, c = u % C, dr[] = {0, 1, 0, -1}, dc[] = {1, 0, -1, 0};
+    for (int k = 0; k < 4; k++) {
+        int nr = r + dr[k], nc = c + dc[k], v = nr * C + nc;
+        if (!free_(nr, nc) || seen[v]) continue;
+        seen[v] = 1;
+        if (matchR[v] < 0 || try_(matchR[v])) { matchR[v] = u; return 1; }
+    }
+    return 0;
+}
+
+int main(void) {
+    memset(matchR, -1, sizeof matchR);
+    int count = 0;
+    for (int r = 0; r < R; r++)
+        for (int c = 0; c < C; c++)
+            if (free_(r, c) && (r + c) % 2 == 0) { memset(seen, 0, sizeof seen); count += try_(r * C + c); }
+    printf("%d\n", count);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <functional>
+#include <string>
+#include <vector>
+using namespace std;
+
+int dominoes(const vector<string>& B) {
+    int R = B.size(), C = R ? B[0].size() : 0;
+    auto free_ = [&](int r, int c) { return r >= 0 && r < R && c >= 0 && c < C && B[r][c] == '.'; };
+    vector<int> matchR(R * C, -1);
+    vector<bool> seen;
+    function<bool(int)> try_ = [&](int u) {
+        int r = u / C, c = u % C, dr[] = {0, 1, 0, -1}, dc[] = {1, 0, -1, 0};
+        for (int k = 0; k < 4; k++) {
+            int nr = r + dr[k], nc = c + dc[k];
+            if (!free_(nr, nc)) continue;
+            int v = nr * C + nc;
+            if (seen[v]) continue;
+            seen[v] = true;
+            if (matchR[v] < 0 || try_(matchR[v])) { matchR[v] = u; return true; }
+        }
+        return false;
+    };
+    int count = 0;
+    for (int r = 0; r < R; r++)
+        for (int c = 0; c < C; c++)
+            if (free_(r, c) && (r + c) % 2 == 0) { seen.assign(R * C, false); count += try_(r * C + c); }
+    return count;
+}
+
+int main() { printf("%d\n", dominoes({".#.", "...", ".#."})); }
+```
+
+```python
+def dominoes(board):
+    R = len(board)
+    C = len(board[0]) if R else 0
+
+    def free(r, c):
+        return 0 <= r < R and 0 <= c < C and board[r][c] == "."
+
+    match_r = {}
+
+    def try_(r, c, seen):                 # (r, c) is a dark square
+        for nr, nc in ((r, c + 1), (r + 1, c), (r, c - 1), (r - 1, c)):
+            if free(nr, nc) and (nr, nc) not in seen:
+                seen.add((nr, nc))
+                holder = match_r.get((nr, nc))
+                if holder is None or try_(*holder, seen):
+                    match_r[(nr, nc)] = (r, c)
+                    return True
+        return False
+
+    return sum(try_(r, c, set()) for r in range(R) for c in range(C) if free(r, c) and (r + c) % 2 == 0)
+
+
+print(dominoes([".#.", "...", ".#."]))
+```
+
+```text
+2
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'A graph is bipartite exactly when it has no', o:['cycles','odd-length cycles','even-length cycles','vertices of degree 1'], a:1, w:'Colours alternate round a cycle, so an odd one ends in a clash.'},
+{q:'An augmenting path for a matching', o:['starts and ends at matched vertices','starts at a free left vertex, alternates unused/used edges, and ends at a free right vertex','is any path between the two sides','must have length 1'], a:1, w:'Flipping its edges adds one pair.'},
+{q:'Kuhn\'s algorithm runs in', o:['O(V + E)','O(V E)','O(E √V)','O(V³)'], a:1, w:'One DFS of O(E) per left vertex.'},
+{q:'König\'s theorem says that in a bipartite graph', o:['every vertex is matched','the maximum matching equals the minimum vertex cover','there are no cycles','matching is NP-hard'], a:1, w:'A matching also answers covering questions.'},
+{q:'Why is every grid graph bipartite?', o:['grids have no cycles','each step to a neighbour changes chessboard colour','grids are trees','because they are square'], a:1, w:'Dark cells only touch light cells.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Proving it's not bipartite.** When the BFS finds a same-colour edge u–v, how can you print an actual odd cycle as proof?
+
+<details>
+<summary>Answer</summary>
+
+Keep BFS parents. Walk up from *u* and from *v* until the two paths meet at their lowest common ancestor *a*. The cycle *a* → … → *u* → *v* → … → *a* has odd length, because *u* and *v* are at the same parity of depth and the edge u–v adds one.
+
+</details>
+
+**2. Perfect matching.** All *n* left vertices can be matched exactly when what condition holds (Hall's theorem)? Why is it hard to check directly?
+
+<details>
+<summary>Answer</summary>
+
+Every set *S* of left vertices must have at least |*S*| neighbours in total. Checking all 2*ⁿ* subsets is hopeless, but running a matching algorithm answers the same question in polynomial time, and if it fails, the vertices reachable from an unmatched one give a set that breaks Hall's condition.
+
+</details>
+
+**3. Each job needs two people.** Some tasks need more than one person. How do you adapt the matching?
+
+<details>
+<summary>Answer</summary>
+
+Either copy each task vertex as many times as it needs people, or switch to the flow model and give the task → sink pipe that capacity. People → task edges stay at 1, and a maximum flow gives the most assignments.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+The next stop asks for a route that uses every *edge* exactly once: an Euler path. Unlike most "visit everything" questions, this one has a fast, elegant answer, which reconstructs itineraries and builds de Bruijn sequences to crack combination locks.

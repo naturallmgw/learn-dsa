@@ -1,0 +1,799 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Breadth-first search"
+module: f2
+meta: about 55 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "Breadth-first search explores a graph like a ripple spreading on water: first the start, then everything one edge away, then everything two edges away. Because it reaches each vertex by the fewest possible edges, BFS finds shortest paths whenever every edge costs the same: the fewest moves through a maze, the fewest hops in a network, the fewest steps in a puzzle. A queue and a distance array are all it takes."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>Rings of equal distance
+
+<Fig name="f2-rings" wide caption="<b>Left:</b> BFS from vertex 0. Each colour band is one distance: 0, then 1, 2, 3 and 4. The thick edges are the ones BFS used to discover each vertex; together they form a shortest-path tree. <b>Right:</b> the queue over time: vertices leave in order of distance, because a vertex at distance d + 1 is only ever added after everything at distance d." />
+
+Three ideas carry this stop:
+
+1. **A queue gives the order.** Take the oldest vertex from the queue, look at its neighbours, and add every neighbour not yet seen. The queue always holds at most two distances, *d* and *d* + 1, so vertices come out sorted by distance.
+2. **Mark when you add, not when you remove.** Setting `dist[v]` as soon as *v* joins the queue stops it from being added twice. Each vertex enters the queue once and each edge is looked at once (twice if undirected): O(*V* + *E*).
+3. **Remember the parent to get the path.** Store which vertex discovered each vertex. Walking parents back from the target gives the shortest path in reverse. Starting the queue with several sources at distance 0 (multi-source BFS) finds the distance to the *nearest* source for everything at once.
+
+## <span class="sec-tag">The idea</span>The algorithm and its variations
+
+```text
+bfs(s):
+    dist = [−1] * V;  parent = [−1] * V
+    dist[s] = 0;  queue = [s]
+    while queue not empty:
+        u = queue.pop_front()
+        for v in neighbours(u):
+            if dist[v] == −1:              # first time seen: this is the shortest way here
+                dist[v] = dist[u] + 1
+                parent[v] = u
+                queue.push_back(v)
+```
+
+### Why it's shortest
+
+Suppose some vertex got a distance larger than its true one; take the closest such vertex *v* and the vertex *u* just before it on a true shortest path. *u* got its correct distance and was dequeued before any vertex one level further, so it would have discovered *v* with distance(*u*) + 1. Contradiction. BFS distances are exact.
+
+### On grids
+
+Vertices are open cells, neighbours are the four (or eight) adjacent open cells. Store distances in a 2-D array the size of the grid, or reuse the grid itself by overwriting visited cells.
+
+### Multi-source BFS
+
+Put **all** sources in the queue at distance 0 before starting. The rest is unchanged. "How far is every cell from the nearest exit?" and "how many minutes until every orange is rotten?" become a single O(*V* + *E*) pass rather than one BFS per source.
+
+### 0-1 BFS
+
+If edges cost 0 or 1 (walk through open cells free, break a wall for 1), use a **deque**: push a vertex reached by a 0-edge to the front and by a 1-edge to the back. The deque still holds only two distances at once, so it behaves like Dijkstra's algorithm at BFS speed. For general weights you need Dijkstra itself (stop 6).
+
+<Callout kind="core" title="BFS or DFS?">
+Both visit everything reachable in O(*V* + *E*). Choose BFS whenever you need the *fewest* edges: shortest path, minimum moves, nearest something. DFS (next stop) goes deep first; it doesn't find shortest paths, but it is the tool for structure: cycles, components, orderings.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>The ripple spreading
+
+<Viz kind="bfs" args="0-1 0-2 1-3 2-3 2-4 3-5 4-5 5-6 4-7 6-7 start 0" caption="Orange is the vertex being taken from the queue; blue vertices are waiting in it; green ones are finished. The numbers above vertices are distances. Try start 5, or a directed graph like 0>1 1>2 0>2 2>3 start 0." />
+
+## <span class="sec-tag">The code</span>BFS on a graph and on a grid
+
+<Code title="1. BFS from one vertex: distances, discovery order and shortest paths">
+
+```c
+#include <stdio.h>
+
+#define V 8
+
+int adj[V][V], deg[V];
+void edge(int u, int v) { adj[u][deg[u]++] = v; adj[v][deg[v]++] = u; }
+
+void print_path(const int *parent, int t) {
+    int path[V], n = 0;
+    for (int x = t; x != -1; x = parent[x]) path[n++] = x;
+    printf("path to %d:", t);
+    while (n) printf(" %d", path[--n]);
+    printf("\n");
+}
+
+int main(void) {
+    int E[][2] = {{0, 1}, {0, 2}, {1, 3}, {2, 3}, {2, 4}, {3, 5}, {4, 5}, {5, 6}, {4, 7}, {6, 7}};
+    for (int i = 0; i < 10; i++) edge(E[i][0], E[i][1]);
+
+    int dist[V], parent[V], queue[V], head = 0, tail = 0;
+    for (int i = 0; i < V; i++) { dist[i] = -1; parent[i] = -1; }
+    dist[0] = 0;
+    queue[tail++] = 0;
+    printf("visit order:");
+    while (head < tail) {
+        int u = queue[head++];
+        printf(" %d", u);
+        for (int k = 0; k < deg[u]; k++) {
+            int v = adj[u][k];
+            if (dist[v] == -1) { dist[v] = dist[u] + 1; parent[v] = u; queue[tail++] = v; }
+        }
+    }
+    printf("\n");
+    for (int v = 0; v < V; v++) printf("dist[%d] = %d, parent %d\n", v, dist[v], parent[v]);
+    print_path(parent, 7);
+    print_path(parent, 6);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <queue>
+#include <utility>
+#include <vector>
+using namespace std;
+
+int main() {
+    const int V = 8;
+    vector<pair<int, int>> E{{0, 1}, {0, 2}, {1, 3}, {2, 3}, {2, 4}, {3, 5}, {4, 5}, {5, 6}, {4, 7}, {6, 7}};
+    vector<vector<int>> adj(V);
+    for (auto [u, v] : E) { adj[u].push_back(v); adj[v].push_back(u); }
+
+    vector<int> dist(V, -1), parent(V, -1);
+    queue<int> q;
+    dist[0] = 0;
+    q.push(0);
+    printf("visit order:");
+    while (!q.empty()) {
+        int u = q.front(); q.pop();
+        printf(" %d", u);
+        for (int v : adj[u])
+            if (dist[v] == -1) { dist[v] = dist[u] + 1; parent[v] = u; q.push(v); }
+    }
+    printf("\n");
+    for (int v = 0; v < V; v++) printf("dist[%d] = %d, parent %d\n", v, dist[v], parent[v]);
+    for (int t : {7, 6}) {
+        vector<int> path;
+        for (int x = t; x != -1; x = parent[x]) path.push_back(x);
+        reverse(path.begin(), path.end());
+        printf("path to %d:", t);
+        for (int x : path) printf(" %d", x);
+        printf("\n");
+    }
+}
+```
+
+```python
+from collections import deque
+
+V = 8
+E = [(0, 1), (0, 2), (1, 3), (2, 3), (2, 4), (3, 5), (4, 5), (5, 6), (4, 7), (6, 7)]
+adj = [[] for _ in range(V)]
+for u, v in E:
+    adj[u].append(v)
+    adj[v].append(u)
+
+dist, parent = [-1] * V, [-1] * V
+dist[0] = 0
+q, order = deque([0]), []
+while q:
+    u = q.popleft()
+    order.append(u)
+    for v in adj[u]:
+        if dist[v] == -1:                 # mark when added, so nothing joins twice
+            dist[v] = dist[u] + 1
+            parent[v] = u
+            q.append(v)
+print("visit order:", *order)
+for v in range(V):
+    print(f"dist[{v}] = {dist[v]}, parent {parent[v]}")
+for t in (7, 6):
+    path, x = [], t
+    while x != -1:
+        path.append(x)
+        x = parent[x]
+    print(f"path to {t}:", *path[::-1])
+```
+
+```text
+visit order: 0 1 2 3 4 5 7 6
+dist[0] = 0, parent -1
+dist[1] = 1, parent 0
+dist[2] = 1, parent 0
+dist[3] = 2, parent 1
+dist[4] = 2, parent 2
+dist[5] = 3, parent 3
+dist[6] = 4, parent 5
+dist[7] = 3, parent 4
+path to 7: 0 2 4 7
+path to 6: 0 1 3 5 6
+```
+
+</Code>
+
+<Code title="2. A maze on a grid, and multi-source BFS (rotting oranges)">
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+#define R 5
+#define C 8
+
+int main(void) {
+    char g[R][C + 1] = {"S.#.....", ".##.###.", "....#...", "##.##.#.", "...#..#E"};
+    int dist[R][C], pr[R][C], pc[R][C], qr[R * C], qc[R * C], head = 0, tail = 0;
+    int dr[] = {-1, 1, 0, 0}, dc[] = {0, 0, -1, 1};
+    memset(dist, -1, sizeof dist);
+    dist[0][0] = 0; pr[0][0] = -1;
+    qr[tail] = 0; qc[tail++] = 0;
+    int er = -1, ec = -1;
+    while (head < tail) {
+        int r = qr[head], c = qc[head++];
+        if (g[r][c] == 'E') { er = r; ec = c; break; }
+        for (int d = 0; d < 4; d++) {
+            int nr = r + dr[d], nc = c + dc[d];
+            if (nr < 0 || nr >= R || nc < 0 || nc >= C || g[nr][nc] == '#' || dist[nr][nc] != -1) continue;
+            dist[nr][nc] = dist[r][c] + 1; pr[nr][nc] = r; pc[nr][nc] = c;
+            qr[tail] = nr; qc[tail++] = nc;
+        }
+    }
+    printf("shortest route: %d steps\n", dist[er][ec]);
+    for (int r = pr[er][ec], c = pc[er][ec]; pr[r][c] != -1;) {   // mark the path, not S or E
+        g[r][c] = '*';
+        int r2 = pr[r][c], c2 = pc[r][c];
+        r = r2; c = c2;
+    }
+    for (int r = 0; r < R; r++) printf("%s\n", g[r]);
+
+    // rotting oranges: 2 = rotten, 1 = fresh, 0 = empty; every rotten one starts in the queue
+    int box[3][3] = {{2, 1, 1}, {1, 1, 0}, {0, 1, 1}}, time[3][3], fresh = 0, minutes = 0;
+    head = tail = 0;
+    for (int r = 0; r < 3; r++)
+        for (int c = 0; c < 3; c++) {
+            if (box[r][c] == 2) { qr[tail] = r; qc[tail++] = c; time[r][c] = 0; }
+            if (box[r][c] == 1) fresh++;
+        }
+    while (head < tail) {
+        int r = qr[head], c = qc[head++];
+        if (time[r][c] > minutes) minutes = time[r][c];
+        for (int d = 0; d < 4; d++) {
+            int nr = r + dr[d], nc = c + dc[d];
+            if (nr < 0 || nr >= 3 || nc < 0 || nc >= 3 || box[nr][nc] != 1) continue;
+            box[nr][nc] = 2; fresh--; time[nr][nc] = time[r][c] + 1;
+            qr[tail] = nr; qc[tail++] = nc;
+        }
+    }
+    printf("all oranges rotten after %d minutes (fresh left: %d)\n", minutes, fresh);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <queue>
+#include <string>
+#include <tuple>
+#include <utility>
+#include <vector>
+using namespace std;
+
+int main() {
+    vector<string> g{"S.#.....", ".##.###.", "....#...", "##.##.#.", "...#..#E"};
+    int R = g.size(), C = g[0].size();
+    int dr[] = {-1, 1, 0, 0}, dc[] = {0, 0, -1, 1};
+    vector<vector<int>> dist(R, vector<int>(C, -1));
+    vector<vector<pair<int, int>>> parent(R, vector<pair<int, int>>(C, {-1, -1}));
+    queue<pair<int, int>> q;
+    dist[0][0] = 0;
+    q.push({0, 0});
+    pair<int, int> end{-1, -1};
+    while (!q.empty()) {
+        auto [r, c] = q.front(); q.pop();
+        if (g[r][c] == 'E') { end = {r, c}; break; }
+        for (int d = 0; d < 4; d++) {
+            int nr = r + dr[d], nc = c + dc[d];
+            if (nr < 0 || nr >= R || nc < 0 || nc >= C || g[nr][nc] == '#' || dist[nr][nc] != -1) continue;
+            dist[nr][nc] = dist[r][c] + 1;
+            parent[nr][nc] = {r, c};
+            q.push({nr, nc});
+        }
+    }
+    printf("shortest route: %d steps\n", dist[end.first][end.second]);
+    for (auto p = parent[end.first][end.second]; parent[p.first][p.second].first != -1; p = parent[p.first][p.second])
+        g[p.first][p.second] = '*';
+    for (auto& row : g) printf("%s\n", row.c_str());
+
+    vector<vector<int>> box{{2, 1, 1}, {1, 1, 0}, {0, 1, 1}};
+    queue<tuple<int, int, int>> rot;               // row, column, minute
+    int fresh = 0, minutes = 0;
+    for (int r = 0; r < 3; r++)
+        for (int c = 0; c < 3; c++) {
+            if (box[r][c] == 2) rot.push({r, c, 0});
+            if (box[r][c] == 1) fresh++;
+        }
+    while (!rot.empty()) {
+        auto [r, c, m] = rot.front(); rot.pop();
+        minutes = max(minutes, m);
+        for (int d = 0; d < 4; d++) {
+            int nr = r + dr[d], nc = c + dc[d];
+            if (nr < 0 || nr >= 3 || nc < 0 || nc >= 3 || box[nr][nc] != 1) continue;
+            box[nr][nc] = 2; fresh--;
+            rot.push({nr, nc, m + 1});
+        }
+    }
+    printf("all oranges rotten after %d minutes (fresh left: %d)\n", minutes, fresh);
+}
+```
+
+```python
+from collections import deque
+
+g = [list(row) for row in ["S.#.....", ".##.###.", "....#...", "##.##.#.", "...#..#E"]]
+R, C = len(g), len(g[0])
+STEPS = ((-1, 0), (1, 0), (0, -1), (0, 1))
+dist, parent = {(0, 0): 0}, {(0, 0): None}
+q, end = deque([(0, 0)]), None
+while q:
+    r, c = q.popleft()
+    if g[r][c] == "E":
+        end = (r, c)
+        break
+    for dr, dc in STEPS:
+        nr, nc = r + dr, c + dc
+        if 0 <= nr < R and 0 <= nc < C and g[nr][nc] != "#" and (nr, nc) not in dist:
+            dist[(nr, nc)] = dist[(r, c)] + 1
+            parent[(nr, nc)] = (r, c)
+            q.append((nr, nc))
+print(f"shortest route: {dist[end]} steps")
+p = parent[end]
+while parent[p] is not None:              # mark the path, not S or E
+    g[p[0]][p[1]] = "*"
+    p = parent[p]
+for row in g:
+    print("".join(row))
+
+box = [[2, 1, 1], [1, 1, 0], [0, 1, 1]]
+rot = deque((r, c, 0) for r in range(3) for c in range(3) if box[r][c] == 2)   # every source at once
+fresh = sum(row.count(1) for row in box)
+minutes = 0
+while rot:
+    r, c, m = rot.popleft()
+    minutes = max(minutes, m)
+    for dr, dc in STEPS:
+        nr, nc = r + dr, c + dc
+        if 0 <= nr < 3 and 0 <= nc < 3 and box[nr][nc] == 1:
+            box[nr][nc] = 2
+            fresh -= 1
+            rot.append((nr, nc, m + 1))
+print(f"all oranges rotten after {minutes} minutes (fresh left: {fresh})")
+```
+
+```text
+shortest route: 15 steps
+S.#*****
+*##*###*
+****#..*
+##.##.#*
+...#..#E
+all oranges rotten after 4 minutes (fresh left: 0)
+```
+
+</Code>
+
+Note the order of the four directions: up, down, left, right. When there are several shortest routes, that order decides which one BFS reports, which is why all three versions draw the same path.
+
+## <span class="sec-tag">Costs at a glance</span>Linear in the size of the graph
+
+| Variant | Time | Memory |
+|---|---|---|
+| BFS with adjacency lists | O(*V* + *E*) | O(*V*) for the queue and distances |
+| BFS with an adjacency matrix | O(*V*²) | O(*V*) |
+| BFS on an *R* × *C* grid | O(*R C*) | O(*R C*) |
+| multi-source BFS | O(*V* + *E*), not one pass per source | O(*V*) |
+| 0-1 BFS (deque) | O(*V* + *E*) | O(*V*) |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="Fewest hops">
+
+Write `hops(n, edges, s, t)` returning the fewest edges on a path from `s` to `t` in an undirected graph with vertices `0..n−1`, or −1 if there is none.
+
+```python
+def hops(n, edges, s, t):
+    adj = [[] for _ in range(n)]
+    for u, v in edges:
+        adj[u].append(v)
+        adj[v].append(u)
+    seen = set()
+    def dfs(u, d):
+        if u == t:
+            return d
+        seen.add(u)
+        for v in adj[u]:
+            if v not in seen:
+                r = dfs(v, d + 1)
+                if r >= 0:
+                    return r
+        return -1
+    return dfs(s, 0)
+```
+
+```python
+E = [(0, 1), (0, 2), (1, 3), (2, 3), (2, 4), (3, 5), (4, 5), (5, 6), (4, 7), (6, 7)]
+hops(8, E, 0, 7) ==> 3
+hops(8, E, 0, 6) ==> 4
+hops(8, E, 3, 3) ==> 0
+hops(4, [(0, 1), (2, 3)], 0, 3) ==> -1
+hops(5, [(0, 1), (1, 2), (2, 3), (3, 4), (0, 4)], 0, 3) ==> 2
+```
+
+<details>
+<summary>Solution</summary>
+
+Plain BFS from *s*, stopping when *t* is dequeued (or simply reading `dist[t]` at the end). The starter is a depth-first search: it returns the length of the *first* path it stumbles on, which is 3 rather than 2 in the five-vertex ring.
+
+<Code title="Fewest hops: solution">
+
+```c
+#include <stdio.h>
+
+int hops(int n, int E[][2], int m, int s, int t) {
+    int adj[16][16], deg[16] = {0}, dist[16], q[16], head = 0, tail = 0;
+    for (int i = 0; i < m; i++) { int u = E[i][0], v = E[i][1]; adj[u][deg[u]++] = v; adj[v][deg[v]++] = u; }
+    for (int i = 0; i < n; i++) dist[i] = -1;
+    dist[s] = 0; q[tail++] = s;
+    while (head < tail) {
+        int u = q[head++];
+        for (int k = 0; k < deg[u]; k++) { int v = adj[u][k]; if (dist[v] < 0) { dist[v] = dist[u] + 1; q[tail++] = v; } }
+    }
+    return dist[t];
+}
+
+int main(void) {
+    int ring[][2] = {{0, 1}, {1, 2}, {2, 3}, {3, 4}, {0, 4}};
+    printf("%d\n", hops(5, ring, 5, 0, 3));
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <queue>
+#include <utility>
+#include <vector>
+using namespace std;
+
+int hops(int n, const vector<pair<int, int>>& edges, int s, int t) {
+    vector<vector<int>> adj(n);
+    for (auto [u, v] : edges) { adj[u].push_back(v); adj[v].push_back(u); }
+    vector<int> dist(n, -1);
+    queue<int> q;
+    dist[s] = 0; q.push(s);
+    while (!q.empty()) {
+        int u = q.front(); q.pop();
+        if (u == t) return dist[u];
+        for (int v : adj[u]) if (dist[v] < 0) { dist[v] = dist[u] + 1; q.push(v); }
+    }
+    return -1;
+}
+
+int main() { printf("%d\n", hops(5, {{0, 1}, {1, 2}, {2, 3}, {3, 4}, {0, 4}}, 0, 3)); }
+```
+
+```python
+from collections import deque
+
+
+def hops(n, edges, s, t):
+    adj = [[] for _ in range(n)]
+    for u, v in edges:
+        adj[u].append(v)
+        adj[v].append(u)
+    dist = [-1] * n
+    dist[s] = 0
+    q = deque([s])
+    while q:
+        u = q.popleft()
+        if u == t:
+            return dist[u]
+        for v in adj[u]:
+            if dist[v] < 0:
+                dist[v] = dist[u] + 1
+                q.append(v)
+    return -1
+
+
+print(hops(5, [(0, 1), (1, 2), (2, 3), (3, 4), (0, 4)], 0, 3))
+```
+
+```text
+2
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="Escape the maze">
+
+`grid` is a list of strings with `S` (start), `E` (exit), `.` (open) and `#` (wall). Moving up, down, left or right costs one step. Write `escape(grid)` returning the fewest steps from S to E, or −1.
+
+```python
+def escape(grid):
+    R, C = len(grid), len(grid[0])
+    s = next((r, c) for r in range(R) for c in range(C) if grid[r][c] == "S")
+    stack, seen = [(s, 0)], {s}
+    while stack:
+        (r, c), d = stack.pop()
+        if grid[r][c] == "E":
+            return d
+        for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+            nr, nc = r + dr, c + dc
+            if 0 <= nr < R and 0 <= nc < C and grid[nr][nc] != "#" and (nr, nc) not in seen:
+                seen.add((nr, nc))
+                stack.append(((nr, nc), d + 1))
+    return -1
+```
+
+```python
+escape(["S.#.....", ".##.###.", "....#...", "##.##.#.", "...#..#E"]) ==> 15
+escape(["S#E"]) ==> -1
+escape(["SE"]) ==> 1
+escape(["S...", "....", "...E"]) ==> 5
+escape(["E...", ".##.", "...S"]) ==> 5
+escape(["S.........", "..........", "..........", "...E......"]) ==> 6
+```
+
+<details>
+<summary>Solution</summary>
+
+BFS over cells. The starter uses a stack, so it explores depth-first and returns the length of whichever route it happens to finish first, which in an open room is a long zigzag: 18 steps instead of 6 in the last test.
+
+<Code title="Escape the maze: solution">
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+int escape(const char **g, int R, int C) {
+    int dist[16][16], qr[256], qc[256], head = 0, tail = 0, dr[] = {-1, 1, 0, 0}, dc[] = {0, 0, -1, 1};
+    memset(dist, -1, sizeof dist);
+    for (int r = 0; r < R; r++) for (int c = 0; c < C; c++) if (g[r][c] == 'S') { dist[r][c] = 0; qr[tail] = r; qc[tail++] = c; }
+    while (head < tail) {
+        int r = qr[head], c = qc[head++];
+        if (g[r][c] == 'E') return dist[r][c];
+        for (int d = 0; d < 4; d++) {
+            int nr = r + dr[d], nc = c + dc[d];
+            if (nr < 0 || nr >= R || nc < 0 || nc >= C || g[nr][nc] == '#' || dist[nr][nc] >= 0) continue;
+            dist[nr][nc] = dist[r][c] + 1; qr[tail] = nr; qc[tail++] = nc;
+        }
+    }
+    return -1;
+}
+
+int main(void) {
+    const char *g[] = {"E...", ".##.", "...S"};
+    printf("%d\n", escape(g, 3, 4));
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <queue>
+#include <string>
+#include <utility>
+#include <vector>
+using namespace std;
+
+int escape(const vector<string>& g) {
+    int R = g.size(), C = g[0].size(), dr[] = {-1, 1, 0, 0}, dc[] = {0, 0, -1, 1};
+    vector<vector<int>> dist(R, vector<int>(C, -1));
+    queue<pair<int, int>> q;
+    for (int r = 0; r < R; r++) for (int c = 0; c < C; c++) if (g[r][c] == 'S') { dist[r][c] = 0; q.push({r, c}); }
+    while (!q.empty()) {
+        auto [r, c] = q.front(); q.pop();
+        if (g[r][c] == 'E') return dist[r][c];
+        for (int d = 0; d < 4; d++) {
+            int nr = r + dr[d], nc = c + dc[d];
+            if (nr < 0 || nr >= R || nc < 0 || nc >= C || g[nr][nc] == '#' || dist[nr][nc] >= 0) continue;
+            dist[nr][nc] = dist[r][c] + 1; q.push({nr, nc});
+        }
+    }
+    return -1;
+}
+
+int main() { printf("%d\n", escape({"E...", ".##.", "...S"})); }
+```
+
+```python
+from collections import deque
+
+
+def escape(grid):
+    R, C = len(grid), len(grid[0])
+    s = next((r, c) for r in range(R) for c in range(C) if grid[r][c] == "S")
+    dist, q = {s: 0}, deque([s])
+    while q:
+        r, c = q.popleft()
+        if grid[r][c] == "E":
+            return dist[(r, c)]
+        for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+            nr, nc = r + dr, c + dc
+            if 0 <= nr < R and 0 <= nc < C and grid[nr][nc] != "#" and (nr, nc) not in dist:
+                dist[(nr, nc)] = dist[(r, c)] + 1
+                q.append((nr, nc))
+    return -1
+
+
+print(escape(["E...", ".##.", "...S"]))
+```
+
+```text
+5
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Rotting oranges">
+
+In `grid`, 0 is empty, 1 a fresh orange and 2 a rotten one. Each minute, every fresh orange next to a rotten one (up, down, left, right) rots. Write `rot_time(grid)` returning the minutes until no fresh orange is left, or −1 if some never rot.
+
+```python
+from collections import deque
+
+def rot_time(grid):
+    g = [row[:] for row in grid]
+    R, C = len(g), len(g[0])
+    start = next(((r, c) for r in range(R) for c in range(C) if g[r][c] == 2), None)
+    q = deque([(start[0], start[1], 0)]) if start else deque()
+    t = 0
+    while q:
+        r, c, m = q.popleft()
+        t = max(t, m)
+        for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+            nr, nc = r + dr, c + dc
+            if 0 <= nr < R and 0 <= nc < C and g[nr][nc] == 1:
+                g[nr][nc] = 2
+                q.append((nr, nc, m + 1))
+    return -1 if any(1 in row for row in g) else t
+```
+
+```python
+rot_time([[2, 1, 1], [1, 1, 0], [0, 1, 1]]) ==> 4
+rot_time([[2, 1, 1], [0, 1, 1], [1, 0, 1]]) ==> -1
+rot_time([[0, 2]]) ==> 0
+rot_time([[2, 1, 1, 1, 1, 1, 1, 2]]) ==> 3
+rot_time([[2, 1, 1], [1, 1, 1], [1, 1, 2]]) ==> 2
+rot_time([[1]]) ==> -1
+```
+
+<details>
+<summary>Solution</summary>
+
+Multi-source BFS: every rotten orange goes into the queue at minute 0. The starter spreads from only the first rotten orange, so two rotten ends of a row take 6 minutes instead of 3.
+
+<Code title="Rotting oranges: solution">
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    int g[1][8] = {{2, 1, 1, 1, 1, 1, 1, 2}}, R = 1, C = 8, t[1][8] = {{0}};
+    int qr[8], qc[8], head = 0, tail = 0, fresh = 0, best = 0, dr[] = {-1, 1, 0, 0}, dc[] = {0, 0, -1, 1};
+    for (int r = 0; r < R; r++)
+        for (int c = 0; c < C; c++) {
+            if (g[r][c] == 2) { qr[tail] = r; qc[tail++] = c; }
+            if (g[r][c] == 1) fresh++;
+        }
+    while (head < tail) {
+        int r = qr[head], c = qc[head++];
+        if (t[r][c] > best) best = t[r][c];
+        for (int d = 0; d < 4; d++) {
+            int nr = r + dr[d], nc = c + dc[d];
+            if (nr < 0 || nr >= R || nc < 0 || nc >= C || g[nr][nc] != 1) continue;
+            g[nr][nc] = 2; fresh--; t[nr][nc] = t[r][c] + 1; qr[tail] = nr; qc[tail++] = nc;
+        }
+    }
+    printf("%d\n", fresh ? -1 : best);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <queue>
+#include <tuple>
+#include <vector>
+using namespace std;
+
+int rot_time(vector<vector<int>> g) {
+    int R = g.size(), C = g[0].size(), fresh = 0, best = 0, dr[] = {-1, 1, 0, 0}, dc[] = {0, 0, -1, 1};
+    queue<tuple<int, int, int>> q;
+    for (int r = 0; r < R; r++)
+        for (int c = 0; c < C; c++) {
+            if (g[r][c] == 2) q.push({r, c, 0});
+            if (g[r][c] == 1) fresh++;
+        }
+    while (!q.empty()) {
+        auto [r, c, m] = q.front(); q.pop();
+        best = max(best, m);
+        for (int d = 0; d < 4; d++) {
+            int nr = r + dr[d], nc = c + dc[d];
+            if (nr < 0 || nr >= R || nc < 0 || nc >= C || g[nr][nc] != 1) continue;
+            g[nr][nc] = 2; fresh--; q.push({nr, nc, m + 1});
+        }
+    }
+    return fresh ? -1 : best;
+}
+
+int main() { printf("%d\n", rot_time({{2, 1, 1, 1, 1, 1, 1, 2}})); }
+```
+
+```python
+from collections import deque
+
+
+def rot_time(grid):
+    g = [row[:] for row in grid]
+    R, C = len(g), len(g[0])
+    q = deque((r, c, 0) for r in range(R) for c in range(C) if g[r][c] == 2)
+    fresh = sum(row.count(1) for row in g)
+    best = 0
+    while q:
+        r, c, m = q.popleft()
+        best = max(best, m)
+        for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+            nr, nc = r + dr, c + dc
+            if 0 <= nr < R and 0 <= nc < C and g[nr][nc] == 1:
+                g[nr][nc] = 2
+                fresh -= 1
+                q.append((nr, nc, m + 1))
+    return -1 if fresh else best
+
+
+print(rot_time([[2, 1, 1, 1, 1, 1, 1, 2]]))
+```
+
+```text
+3
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'Why does BFS find shortest paths in unweighted graphs?', o:['it sorts the edges','vertices leave the queue in order of distance from the start','it tries every path','it uses recursion'], a:1, w:'Everything at distance d is processed before anything at distance d + 1.'},
+{q:'Why mark a vertex as seen when it is added to the queue rather than when it is removed?', o:['it is faster to write','otherwise the same vertex can be added many times','it changes the order','there is no difference'], a:1, w:'Marking late lets several neighbours enqueue it, wasting time and memory.'},
+{q:'BFS on a graph stored as adjacency lists costs', o:['O(V)','O(E log V)','O(V + E)','O(V^2)'], a:2, w:'Each vertex is dequeued once and each edge examined a constant number of times.'},
+{q:'To find every cell\'s distance to the nearest of 50 exits, you should', o:['run BFS 50 times','run one BFS with all 50 exits in the queue at distance 0','use DFS','use Dijkstra'], a:1, w:'Multi-source BFS does it in one O(V + E) pass.'},
+{q:'Edges cost either 0 or 1. Which simple change keeps BFS correct?', o:['use a stack','use a deque: 0-edges to the front, 1-edges to the back','ignore the 0-edges','sort the edges first'], a:1, w:'That is 0-1 BFS, a cheap special case of Dijkstra.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Knight moves.** How many moves does a chess knight need to get from a1 to h8? Outline the BFS: what are the vertices and the neighbours?
+
+<details>
+<summary>Answer</summary>
+
+Vertices are the 64 squares; the neighbours of (*r*, *c*) are the up-to-eight squares (*r* ± 1, *c* ± 2) and (*r* ± 2, *c* ± 1) that stay on the board. BFS from a1 gives 6 moves to h8.
+
+</details>
+
+**2. Bipartite check.** Colour the start vertex red and every newly discovered vertex the opposite colour of the vertex that found it. What does it mean if an edge joins two vertices of the same colour?
+
+<details>
+<summary>Answer</summary>
+
+The graph has an odd-length cycle and can't be split into two sides with all edges going across, so it isn't bipartite. If no such edge exists in any component, it is. Stop 13 of this line builds on this.
+
+</details>
+
+**3. Word ladder.** Change COLD to WARM one letter at a time, each step a real word. Why is BFS the right tool, and how do you avoid comparing every pair of words?
+
+<details>
+<summary>Answer</summary>
+
+Each change is one edge of cost 1, and you want the fewest changes: BFS. Generate neighbours on demand: for each letter position, try every other letter and keep the results found in a hash set of dictionary words. Searching from both ends at once (bidirectional BFS) cuts the work further.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+The next stop swaps the queue for a stack. Depth-first search plunges down one path as far as it goes before backing up, and the order in which it enters and leaves vertices reveals connected components, cycles and much of a graph's structure.

@@ -1,0 +1,642 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Graphs and how to store them"
+module: f1
+meta: about 50 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "A graph is a set of things (vertices) and the connections between them (edges). Roads between towns, friendships, links between web pages, prerequisites between courses, moves in a puzzle, open squares in a maze: all graphs. Before any algorithm can run, the graph needs a shape in memory. This stop sets out the vocabulary and the three standard layouts (adjacency matrix, adjacency list and edge list) and when each one wins."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>One graph, three layouts
+
+<Fig name="f1-layouts" wide caption="<b>Left:</b> an undirected graph with 6 vertices and 7 edges. <b>Middle:</b> its adjacency matrix: row u, column v holds 1 when u and v are joined, so the matrix is symmetric. <b>Right:</b> its adjacency list: for each vertex, the list of its neighbours. The edge list is just the 7 pairs. The matrix spends a cell on every possible pair; the list spends memory only on edges that exist." />
+
+Three ideas carry this stop:
+
+1. **Vocabulary decides the algorithm.** Edges can be **undirected** (a friendship) or **directed** (a one-way street, "A follows B"), **unweighted** or **weighted** (a road's length). A vertex's **degree** is its number of edges; in a directed graph it splits into in-degree and out-degree. A graph with *V* vertices has at most *V*(*V* − 1)/2 undirected edges: **dense** if *E* is near that, **sparse** if *E* is closer to *V*.
+2. **Three layouts, three strengths.** An *adjacency matrix* answers "is there an edge u–v?" in O(1) but always costs O(*V*²) memory. An *adjacency list* costs O(*V* + *E*) and lists a vertex's neighbours in O(degree), which is what most algorithms need. An *edge list* is the plainest form, ideal for reading input and for algorithms that sort edges (Kruskal) or relax all of them (Bellman-Ford).
+3. **Many problems are graphs in disguise.** A grid of open and blocked squares is a graph whose vertices are cells and whose edges join neighbouring open cells; you don't even need to build the list, because the neighbours of (*r*, *c*) are computed on the fly. States of a puzzle with "one move" edges, words that differ by one letter and tasks with dependencies are graphs too.
+
+## <span class="sec-tag">The idea</span>Words and layouts
+
+### Vocabulary
+
+| Word | Meaning |
+|---|---|
+| vertex (node) | a thing: a town, a person, a cell |
+| edge | a connection between two vertices, possibly with a direction and a weight |
+| neighbours (adjacent vertices) | the vertices one edge away |
+| degree | number of edges at a vertex; in-degree and out-degree for directed graphs |
+| path | a sequence of vertices, each joined to the next; *simple* if no vertex repeats |
+| cycle | a path that returns to its start |
+| connected | every vertex can reach every other (undirected) |
+| DAG | a directed acyclic graph: directed, with no cycles |
+| tree | a connected undirected graph with no cycles: exactly *V* − 1 edges |
+
+In an undirected graph the degrees add up to 2*E*, because each edge has two ends (the *handshake lemma*).
+
+### Adjacency matrix
+
+A *V* × *V* table, `adj[u][v]` = 1 (or the weight) if there's an edge. Symmetric for undirected graphs. O(1) edge test, O(*V*) to list one vertex's neighbours, O(*V*²) memory whatever *E* is. Good for small dense graphs and for Floyd-Warshall.
+
+### Adjacency list
+
+For each vertex, a dynamic array of neighbours (or of (neighbour, weight) pairs). In C that's an array of growable arrays or a "compressed sparse row" layout; in C++ `vector<vector<int>>`; in Python a list of lists or a `dict` of lists. O(*V* + *E*) memory, neighbours in O(degree), edge test in O(degree) (or O(1) with a set per vertex).
+
+### Edge list
+
+Just the pairs (or triples with weights). O(*E*) memory, no fast queries, trivially easy to sort, filter or reverse. Most input formats are edge lists, and the first job of a program is usually to turn one into an adjacency list.
+
+<Callout kind="core" title="The default">
+When in doubt, use an adjacency list. Graph algorithms mostly do "for each neighbour of u", and on sparse graphs (road maps, social networks, the web) the matrix would be almost all zeros: a million vertices need 10¹² matrix cells but only a few million list entries.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>From an edge list to an adjacency list
+
+<Viz kind="graph-build" args="0-1 0-2 1-2 1-3 3-4 4-5 2-4" caption="Each edge u-v adds v to u's list and u to v's list (both, because the graph is undirected). Write u>v for a one-way edge. Try 0>1 1>2 2>0 2>3." />
+
+## <span class="sec-tag">The code</span>Three layouts, and a grid as a graph
+
+<Code title="1. One edge list, three representations, and what they cost">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+#define V 6
+
+int main(void) {
+    int edges[][2] = {{0, 1}, {0, 2}, {1, 2}, {1, 3}, {3, 4}, {4, 5}, {2, 4}}, E = 7;
+
+    int matrix[V][V] = {{0}};
+    for (int i = 0; i < E; i++) { int u = edges[i][0], v = edges[i][1]; matrix[u][v] = matrix[v][u] = 1; }
+
+    // adjacency list in compressed form: count degrees, then fill one array
+    int degree[V] = {0}, start[V + 1], fill[V], *nbr = malloc(sizeof(int) * 2 * E);
+    for (int i = 0; i < E; i++) { degree[edges[i][0]]++; degree[edges[i][1]]++; }
+    start[0] = 0;
+    for (int u = 0; u < V; u++) { start[u + 1] = start[u] + degree[u]; fill[u] = start[u]; }
+    for (int i = 0; i < E; i++) {
+        int u = edges[i][0], v = edges[i][1];
+        nbr[fill[u]++] = v;
+        nbr[fill[v]++] = u;
+    }
+
+    printf("matrix:\n");
+    for (int u = 0; u < V; u++) {
+        printf("  %d:", u);
+        for (int v = 0; v < V; v++) printf(" %d", matrix[u][v]);
+        printf("\n");
+    }
+    printf("lists:\n");
+    for (int u = 0; u < V; u++) {
+        printf("  %d (degree %d):", u, degree[u]);
+        for (int k = start[u]; k < start[u + 1]; k++) printf(" %d", nbr[k]);
+        printf("\n");
+    }
+    int total = 0;
+    for (int u = 0; u < V; u++) total += degree[u];
+    printf("sum of degrees %d = 2 x %d edges\n", total, E);
+    printf("edge 3-4? matrix says %d; edge 0-5? matrix says %d\n", matrix[3][4], matrix[0][5]);
+
+    long long n = 1000000, m = 5000000;            // a sparse graph: a million vertices, 5 million edges
+    printf("for 10^6 vertices and 5x10^6 edges: matrix %lld GB (one byte per cell), lists %lld MB (4-byte ints)\n",
+           n * n / 1000000000, (n + 1 + 2 * m) * 4 / 1000000);
+    free(nbr);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <utility>
+#include <vector>
+using namespace std;
+
+int main() {
+    const int V = 6;
+    vector<pair<int, int>> edges{{0, 1}, {0, 2}, {1, 2}, {1, 3}, {3, 4}, {4, 5}, {2, 4}};
+
+    vector<vector<int>> matrix(V, vector<int>(V, 0));
+    vector<vector<int>> adj(V);                     // the usual adjacency list
+    for (auto [u, v] : edges) {
+        matrix[u][v] = matrix[v][u] = 1;
+        adj[u].push_back(v);
+        adj[v].push_back(u);
+    }
+
+    printf("matrix:\n");
+    for (int u = 0; u < V; u++) {
+        printf("  %d:", u);
+        for (int v = 0; v < V; v++) printf(" %d", matrix[u][v]);
+        printf("\n");
+    }
+    printf("lists:\n");
+    size_t total = 0;
+    for (int u = 0; u < V; u++) {
+        printf("  %d (degree %zu):", u, adj[u].size());
+        for (int v : adj[u]) printf(" %d", v);
+        printf("\n");
+        total += adj[u].size();
+    }
+    printf("sum of degrees %zu = 2 x %zu edges\n", total, edges.size());
+    printf("edge 3-4? matrix says %d; edge 0-5? matrix says %d\n", matrix[3][4], matrix[0][5]);
+    long long n = 1000000, m = 5000000;
+    printf("for 10^6 vertices and 5x10^6 edges: matrix %lld GB (one byte per cell), lists %lld MB (4-byte ints)\n",
+           n * n / 1000000000, (n + 1 + 2 * m) * 4 / 1000000);
+}
+```
+
+```python
+V = 6
+edges = [(0, 1), (0, 2), (1, 2), (1, 3), (3, 4), (4, 5), (2, 4)]
+
+matrix = [[0] * V for _ in range(V)]
+adj = [[] for _ in range(V)]
+for u, v in edges:
+    matrix[u][v] = matrix[v][u] = 1
+    adj[u].append(v)
+    adj[v].append(u)
+
+print("matrix:")
+for u in range(V):
+    print(f"  {u}:", *matrix[u])
+print("lists:")
+for u in range(V):
+    print(f"  {u} (degree {len(adj[u])}):", *adj[u])
+print(f"sum of degrees {sum(len(a) for a in adj)} = 2 x {len(edges)} edges")
+print(f"edge 3-4? matrix says {matrix[3][4]}; edge 0-5? matrix says {matrix[0][5]}")
+n, m = 10**6, 5 * 10**6
+print(f"for 10^6 vertices and 5x10^6 edges: matrix {n * n // 10**9} GB (one byte per cell), lists {(n + 1 + 2 * m) * 4 // 10**6} MB (4-byte ints)")
+```
+
+```text
+matrix:
+  0: 0 1 1 0 0 0
+  1: 1 0 1 1 0 0
+  2: 1 1 0 0 1 0
+  3: 0 1 0 0 1 0
+  4: 0 0 1 1 0 1
+  5: 0 0 0 0 1 0
+lists:
+  0 (degree 2): 1 2
+  1 (degree 3): 0 2 3
+  2 (degree 3): 0 1 4
+  3 (degree 2): 1 4
+  4 (degree 3): 3 5 2
+  5 (degree 1): 4
+sum of degrees 14 = 2 x 7 edges
+edge 3-4? matrix says 1; edge 0-5? matrix says 0
+for 10^6 vertices and 5x10^6 edges: matrix 1000 GB (one byte per cell), lists 44 MB (4-byte ints)
+```
+
+</Code>
+
+The C version builds the adjacency list in **compressed sparse row** form: count each vertex's degree, turn the counts into starting offsets, then drop every neighbour into one flat array. It uses exactly 2*E* + *V* + 1 integers and no per-vertex allocations, which is how high-performance graph libraries store big graphs.
+
+<Code title="2. A grid as a graph, and a directed weighted graph">
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+const char *grid[] = {"S.#.", "..#.", "...E"};
+#define R 3
+#define C 4
+
+int main(void) {
+    int dr[] = {-1, 1, 0, 0}, dc[] = {0, 0, -1, 1};
+    int vertices = 0, edges = 0;
+    for (int r = 0; r < R; r++)
+        for (int c = 0; c < C; c++) {
+            if (grid[r][c] == '#') continue;
+            vertices++;
+            for (int d = 0; d < 4; d++) {
+                int nr = r + dr[d], nc = c + dc[d];
+                if (nr >= 0 && nr < R && nc >= 0 && nc < C && grid[nr][nc] != '#') edges++;
+            }
+        }
+    printf("grid: %d open cells, %d edges\n", vertices, edges / 2);   // each edge was seen from both ends
+    printf("neighbours of cell (1, 1), id %d:", 1 * C + 1);
+    for (int d = 0; d < 4; d++) {
+        int nr = 1 + dr[d], nc = 1 + dc[d];
+        if (nr >= 0 && nr < R && nc >= 0 && nc < C && grid[nr][nc] != '#') printf(" (%d, %d)", nr, nc);
+    }
+    printf("\n");
+
+    // directed, weighted: flights with prices
+    const char *names[] = {"DAC", "DXB", "LHR", "JFK"};
+    int flights[][3] = {{0, 1, 300}, {1, 2, 450}, {0, 2, 700}, {2, 3, 500}, {1, 3, 900}, {3, 2, 480}};
+    int in[4] = {0}, out[4] = {0};
+    for (int i = 0; i < 6; i++) { out[flights[i][0]]++; in[flights[i][1]]++; }
+    for (int u = 0; u < 4; u++) {
+        printf("%s: out %d, in %d; flies to", names[u], out[u], in[u]);
+        for (int i = 0; i < 6; i++) if (flights[i][0] == u) printf(" %s (%d)", names[flights[i][1]], flights[i][2]);
+        printf("\n");
+    }
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <string>
+#include <tuple>
+#include <vector>
+using namespace std;
+
+int main() {
+    vector<string> grid{"S.#.", "..#.", "...E"};
+    int R = grid.size(), C = grid[0].size();
+    int dr[] = {-1, 1, 0, 0}, dc[] = {0, 0, -1, 1};
+    auto open = [&](int r, int c) { return r >= 0 && r < R && c >= 0 && c < C && grid[r][c] != '#'; };
+    int vertices = 0, edges = 0;
+    for (int r = 0; r < R; r++)
+        for (int c = 0; c < C; c++) {
+            if (!open(r, c)) continue;
+            vertices++;
+            for (int d = 0; d < 4; d++) edges += open(r + dr[d], c + dc[d]);
+        }
+    printf("grid: %d open cells, %d edges\n", vertices, edges / 2);
+    printf("neighbours of cell (1, 1), id %d:", 1 * C + 1);
+    for (int d = 0; d < 4; d++) if (open(1 + dr[d], 1 + dc[d])) printf(" (%d, %d)", 1 + dr[d], 1 + dc[d]);
+    printf("\n");
+
+    vector<string> names{"DAC", "DXB", "LHR", "JFK"};
+    vector<tuple<int, int, int>> flights{{0, 1, 300}, {1, 2, 450}, {0, 2, 700}, {2, 3, 500}, {1, 3, 900}, {3, 2, 480}};
+    vector<vector<pair<int, int>>> adj(4);         // (destination, price)
+    vector<int> in(4, 0);
+    for (auto [u, v, w] : flights) { adj[u].push_back({v, w}); in[v]++; }
+    for (int u = 0; u < 4; u++) {
+        printf("%s: out %zu, in %d; flies to", names[u].c_str(), adj[u].size(), in[u]);
+        for (auto [v, w] : adj[u]) printf(" %s (%d)", names[v].c_str(), w);
+        printf("\n");
+    }
+}
+```
+
+```python
+grid = ["S.#.", "..#.", "...E"]
+R, C = len(grid), len(grid[0])
+
+
+def neighbours(r, c):                     # computed on the fly: no list is stored
+    for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+        nr, nc = r + dr, c + dc
+        if 0 <= nr < R and 0 <= nc < C and grid[nr][nc] != "#":
+            yield nr, nc
+
+
+cells = [(r, c) for r in range(R) for c in range(C) if grid[r][c] != "#"]
+edges = sum(len(list(neighbours(r, c))) for r, c in cells) // 2
+print(f"grid: {len(cells)} open cells, {edges} edges")
+print(f"neighbours of cell (1, 1), id {1 * C + 1}:", *(f"({r}, {c})" for r, c in neighbours(1, 1)))
+
+names = ["DAC", "DXB", "LHR", "JFK"]
+flights = [(0, 1, 300), (1, 2, 450), (0, 2, 700), (2, 3, 500), (1, 3, 900), (3, 2, 480)]
+adj = {u: [] for u in range(4)}               # a dict of lists works just as well
+indeg = [0] * 4
+for u, v, w in flights:
+    adj[u].append((v, w))
+    indeg[v] += 1
+for u in range(4):
+    print(f"{names[u]}: out {len(adj[u])}, in {indeg[u]}; flies to", *(f"{names[v]} ({w})" for v, w in adj[u]))
+```
+
+```text
+grid: 10 open cells, 11 edges
+neighbours of cell (1, 1), id 5: (0, 1) (2, 1) (1, 0)
+DAC: out 2, in 0; flies to DXB (300) LHR (700)
+DXB: out 2, in 1; flies to LHR (450) JFK (900)
+LHR: out 1, in 3; flies to JFK (500)
+JFK: out 1, in 2; flies to LHR (480)
+```
+
+</Code>
+
+A cell (*r*, *c*) is often given the single number *r* × *C* + *c*, so that grid problems can reuse code written for numbered vertices.
+
+## <span class="sec-tag">Costs at a glance</span>Which layout for what
+
+| | Adjacency matrix | Adjacency list | Edge list |
+|---|---|---|---|
+| memory | O(*V*²) | O(*V* + *E*) | O(*E*) |
+| is there an edge u–v? | O(1) | O(deg u) | O(*E*) |
+| list u's neighbours | O(*V*) | O(deg u) | O(*E*) |
+| visit every edge | O(*V*²) | O(*V* + *E*) | O(*E*) |
+| add an edge | O(1) | O(1) | O(1) |
+| best for | small dense graphs, Floyd-Warshall | almost everything | input, sorting edges, Kruskal, Bellman-Ford |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="Degrees">
+
+Vertices are numbered 0 to `n − 1` and `edges` is a list of undirected pairs (no self-loops). Write `degrees(n, edges)` returning the list of every vertex's degree.
+
+```python
+def degrees(n, edges):
+    d = [0] * n
+    for u, v in edges:
+        d[u] += 1
+    return d
+```
+
+```python
+degrees(6, [(0, 1), (0, 2), (1, 2), (1, 3), (3, 4), (4, 5), (2, 4)]) ==> [2, 3, 3, 2, 3, 1]
+degrees(3, []) ==> [0, 0, 0]
+degrees(2, [(0, 1), (0, 1)]) ==> [2, 2]
+degrees(4, [(3, 0), (3, 1), (3, 2)]) ==> [1, 1, 1, 3]
+```
+
+<details>
+<summary>Solution</summary>
+
+An undirected edge touches both of its ends, so add one to each. The starter counts only the first end.
+
+<Code title="Degrees: solution">
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    int edges[][2] = {{3, 0}, {3, 1}, {3, 2}}, d[4] = {0};
+    for (int i = 0; i < 3; i++) { d[edges[i][0]]++; d[edges[i][1]]++; }
+    for (int u = 0; u < 4; u++) printf("%d ", d[u]);
+    printf("\n");
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <utility>
+#include <vector>
+
+std::vector<int> degrees(int n, const std::vector<std::pair<int, int>>& edges) {
+    std::vector<int> d(n, 0);
+    for (auto [u, v] : edges) { d[u]++; d[v]++; }
+    return d;
+}
+
+int main() {
+    for (int x : degrees(4, {{3, 0}, {3, 1}, {3, 2}})) printf("%d ", x);
+    printf("\n");
+}
+```
+
+```python
+def degrees(n, edges):
+    d = [0] * n
+    for u, v in edges:
+        d[u] += 1
+        d[v] += 1
+    return d
+
+
+print(*degrees(4, [(3, 0), (3, 1), (3, 2)]), "")
+```
+
+```text
+1 1 1 3 
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="Build an adjacency list">
+
+Write `adjacency(n, edges, directed)` returning a list of `n` lists: for each vertex, its neighbours in increasing order. For a directed graph, an edge `(u, v)` goes from `u` to `v` only.
+
+```python
+def adjacency(n, edges, directed):
+    adj = [[] for _ in range(n)]
+    for u, v in edges:
+        adj[u].append(v)
+        adj[v].append(u)
+    return [sorted(a) for a in adj]
+```
+
+```python
+adjacency(4, [(0, 1), (2, 1), (3, 0)], False) ==> [[1, 3], [0, 2], [1], [0]]
+adjacency(4, [(0, 1), (2, 1), (3, 0)], True) ==> [[1], [], [1], [0]]
+adjacency(3, [(2, 0), (2, 1), (1, 0)], True) ==> [[], [0], [0, 1]]
+adjacency(2, [], True) ==> [[], []]
+```
+
+<details>
+<summary>Solution</summary>
+
+Add the reverse direction only when the graph is undirected. The starter always adds both.
+
+<Code title="Build an adjacency list: solution">
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    int edges[][2] = {{2, 0}, {2, 1}, {1, 0}}, n = 3, directed = 1;
+    int adj[3][3], len[3] = {0};
+    for (int i = 0; i < 3; i++) {
+        int u = edges[i][0], v = edges[i][1];
+        adj[u][len[u]++] = v;
+        if (!directed) adj[v][len[v]++] = u;
+    }
+    for (int u = 0; u < n; u++) {
+        for (int i = 1; i < len[u]; i++)            // insertion sort: lists are tiny
+            for (int j = i; j > 0 && adj[u][j - 1] > adj[u][j]; j--) { int t = adj[u][j]; adj[u][j] = adj[u][j - 1]; adj[u][j - 1] = t; }
+        printf("%d:", u);
+        for (int i = 0; i < len[u]; i++) printf(" %d", adj[u][i]);
+        printf("\n");
+    }
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <utility>
+#include <vector>
+using namespace std;
+
+vector<vector<int>> adjacency(int n, const vector<pair<int, int>>& edges, bool directed) {
+    vector<vector<int>> adj(n);
+    for (auto [u, v] : edges) { adj[u].push_back(v); if (!directed) adj[v].push_back(u); }
+    for (auto& a : adj) sort(a.begin(), a.end());
+    return adj;
+}
+
+int main() {
+    auto adj = adjacency(3, {{2, 0}, {2, 1}, {1, 0}}, true);
+    for (size_t u = 0; u < adj.size(); u++) {
+        printf("%zu:", u);
+        for (int v : adj[u]) printf(" %d", v);
+        printf("\n");
+    }
+}
+```
+
+```python
+def adjacency(n, edges, directed):
+    adj = [[] for _ in range(n)]
+    for u, v in edges:
+        adj[u].append(v)
+        if not directed:
+            adj[v].append(u)
+    return [sorted(a) for a in adj]
+
+
+for u, a in enumerate(adjacency(3, [(2, 0), (2, 1), (1, 0)], True)):
+    print(f"{u}:", *a)
+```
+
+```text
+0:
+1: 0
+2: 0 1
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Find the town judge">
+
+In a town of `n` people (numbered 1 to `n`), `trust` is a list of pairs `(a, b)` meaning "a trusts b". The judge trusts nobody, and everybody else trusts the judge. Write `find_judge(n, trust)` returning the judge's number, or −1 if there isn't exactly one such person.
+
+```python
+def find_judge(n, trust):
+    votes = [0] * (n + 1)
+    for a, b in trust:
+        votes[b] += 1
+    best = max(range(1, n + 1), key=lambda p: votes[p])
+    return best if votes[best] > 0 else -1
+```
+
+```python
+find_judge(2, [(1, 2)]) ==> 2
+find_judge(3, [(1, 3), (2, 3)]) ==> 3
+find_judge(3, [(1, 3), (2, 3), (3, 1)]) ==> -1
+find_judge(3, [(1, 2), (2, 3)]) ==> -1
+find_judge(1, []) ==> 1
+find_judge(4, [(1, 3), (1, 4), (2, 3), (2, 4), (4, 3)]) ==> 3
+```
+
+<details>
+<summary>Solution</summary>
+
+In graph terms: find the vertex with in-degree *n* − 1 and out-degree 0. One pass over the edges, keeping in − out per person; the judge is the one whose score is exactly *n* − 1. The starter ignores whom the candidate trusts.
+
+<Code title="Find the town judge: solution">
+
+```c
+#include <stdio.h>
+
+int find_judge(int n, int trust[][2], int m) {
+    int score[64] = {0};
+    for (int i = 0; i < m; i++) { score[trust[i][0]]--; score[trust[i][1]]++; }
+    for (int p = 1; p <= n; p++) if (score[p] == n - 1) return p;
+    return -1;
+}
+
+int main(void) {
+    int a[][2] = {{1, 3}, {1, 4}, {2, 3}, {2, 4}, {4, 3}}, b[][2] = {{1, 3}, {2, 3}, {3, 1}};
+    printf("%d %d\n", find_judge(4, a, 5), find_judge(3, b, 3));
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <utility>
+#include <vector>
+
+int find_judge(int n, const std::vector<std::pair<int, int>>& trust) {
+    std::vector<int> score(n + 1, 0);
+    for (auto [a, b] : trust) { score[a]--; score[b]++; }
+    for (int p = 1; p <= n; p++) if (score[p] == n - 1) return p;
+    return -1;
+}
+
+int main() {
+    printf("%d %d\n", find_judge(4, {{1, 3}, {1, 4}, {2, 3}, {2, 4}, {4, 3}}), find_judge(3, {{1, 3}, {2, 3}, {3, 1}}));
+}
+```
+
+```python
+def find_judge(n, trust):
+    score = [0] * (n + 1)
+    for a, b in trust:
+        score[a] -= 1                     # out-edge
+        score[b] += 1                     # in-edge
+    for p in range(1, n + 1):
+        if score[p] == n - 1:
+            return p
+    return -1
+
+
+print(find_judge(4, [(1, 3), (1, 4), (2, 3), (2, 4), (4, 3)]), find_judge(3, [(1, 3), (2, 3), (3, 1)]))
+```
+
+```text
+3 -1
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'An undirected graph has 10 edges. What is the sum of all vertex degrees?', o:['10','20','5','it depends'], a:1, w:'Each edge contributes 1 to the degree of each of its two ends.'},
+{q:'Which layout answers "is there an edge between u and v?" in O(1)?', o:['adjacency list','edge list','adjacency matrix','none of them'], a:2, w:'Look up matrix[u][v] directly.'},
+{q:'A road map with a million junctions and three million roads is best stored as', o:['an adjacency matrix','an adjacency list','a single string','a heap'], a:1, w:'It is sparse: a matrix would need 10^12 cells, almost all empty.'},
+{q:'How many edges does a tree with V vertices have?', o:['V','V − 1','V + 1','V(V − 1)/2'], a:1, w:'Connected with no cycles means exactly V − 1 edges.'},
+{q:'In a grid maze, what are the vertices and edges?', o:['walls and corners','open cells, joined when they are side by side','rows and columns','only the start and end'], a:1, w:'Neighbours are computed from (r ± 1, c) and (r, c ± 1).'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Maximum edges.** How many edges can a simple directed graph with *V* vertices have? And an undirected one?
+
+<details>
+<summary>Answer</summary>
+
+Directed: every ordered pair of distinct vertices, *V*(*V* − 1). Undirected: every unordered pair, *V*(*V* − 1)/2. With self-loops allowed, add *V* to each.
+
+</details>
+
+**2. Reverse a graph.** Given a directed graph as adjacency lists, build the graph with every edge reversed. How long does it take?
+
+<details>
+<summary>Answer</summary>
+
+Start with empty lists; for each u and each v in adj[u], append u to rev[v]. Every edge is touched once: O(*V* + *E*). Several algorithms on this line need the reversed graph (Kosaraju's strongly connected components, for one).
+
+</details>
+
+**3. Implicit graphs.** The "word ladder" puzzle turns COLD into WARM one letter at a time through real words. What are the vertices and edges, and why not build the whole graph up front?
+
+<details>
+<summary>Answer</summary>
+
+Vertices are dictionary words of the right length; edges join words differing in one letter. Building all edges compares every pair of words, O(*n*² *L*). Instead generate neighbours on demand: for each position, try the 25 other letters and keep those in a hash set of words, O(25*L*) per word. A pattern bucket like "C_LD" works too.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+With a graph in memory, the first question is usually "what can I reach, and how far away is it?". The next stop answers it with breadth-first search, which explores a graph in rings of increasing distance and finds shortest paths when every edge costs the same.

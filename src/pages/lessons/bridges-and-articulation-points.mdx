@@ -1,0 +1,918 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Bridges and articulation points"
+module: f11
+meta: about 50 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "Which single cable, if cut, splits the network? Which single router, if it fails, leaves some machines unable to talk? In a two-way graph those weak spots are bridges (edges) and articulation points, also called cut vertices. One DFS finds them all in linear time, using the same low-link idea as Tarjan's algorithm: for each vertex, how far back up the search tree can its subtree reach without using the edge it came in on?"
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>Where a network is fragile
+
+<Fig name="f11-bridges" wide caption="A two-way graph searched by DFS from 0. Each vertex shows its discovery time and its low-link: the earliest discovery time its subtree can reach with one back edge. Red edges are bridges, removing one disconnects the graph; orange vertices are articulation points, removing one (with its edges) disconnects the graph." />
+
+Three ideas carry this stop:
+
+1. **A tree edge u–v is a bridge exactly when low[v] > tin[u].** Nothing in v's subtree has a back edge to u or anything earlier, so the only way out of that subtree is the edge itself. Edges on a cycle are never bridges.
+2. **A non-root vertex u is a cut vertex when some child v has low[v] ≥ tin[u].** That child's subtree can reach u but nothing above it, so removing u strands it. Note ≥ for vertices, > for edges.
+3. **The root is a special case.** It has nothing above it, so the test above would always succeed. Instead, the root is a cut vertex exactly when it has two or more children in the DFS tree.
+
+## <span class="sec-tag">The idea</span>One DFS with discovery times and low-links
+
+```text
+dfs(u, parent_edge):
+    tin[u] = low[u] = time++
+    for each (v, edge_id) next to u:
+        if edge_id == parent_edge: continue        # don't walk straight back
+        if v not visited:
+            dfs(v, edge_id)
+            low[u] = min(low[u], low[v])
+            if low[v] >  tin[u]: edge u–v is a bridge
+            if low[v] >= tin[u] and u is not the root: u is a cut vertex
+        else:
+            low[u] = min(low[u], tin[v])          # a back edge
+    root: a cut vertex if it has 2 or more DFS children
+```
+
+### Skip the edge, not the vertex
+
+Skipping "the parent vertex" breaks when two vertices are joined by two parallel cables: neither is a bridge, but skipping the parent would ignore the second cable. Skipping the *edge id* you arrived on handles that correctly.
+
+### Biconnected components
+
+Group edges so that within a group there are two separate routes between any two vertices. Keep a stack of edges; whenever low[v] ≥ tin[u] after returning from v, pop edges down to u–v: they form one biconnected component. A cut vertex belongs to several components; a bridge is a component of one edge.
+
+<Callout kind="core" title="Bridges versus cut vertices">
+A bridge's endpoints are usually cut vertices (unless one of them has degree 1). But a cut vertex need not touch a bridge: two triangles sharing one corner have a cut vertex, the shared corner, and no bridges at all.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Low-links filling in
+
+<Viz kind="bridges" args="0-1 0-2 1-2 1-3 3-4 4-5 5-3 5-6 6-7" caption="Labels are discovery time / low-link. Blue edges are DFS tree edges; orange highlights the edge being processed. Bridges turn red and cut vertices orange as they're found. Try two triangles sharing a corner: 0-1 1-2 2-0 2-3 3-4 4-2." />
+
+## <span class="sec-tag">The code</span>Finding the weak spots
+
+<Code title="1. Bridges and articulation points in one DFS">
+
+```c
+#include <stdio.h>
+
+#define N 8
+#define M 9
+int E[M][2] = {{0, 1}, {0, 2}, {1, 2}, {1, 3}, {3, 4}, {4, 5}, {5, 3}, {5, 6}, {6, 7}};
+int tin[N], low[N], cut[N], timer = 0;
+
+void dfs(int u, int pe) {
+    tin[u] = low[u] = timer++;
+    int kids = 0;
+    for (int i = 0; i < M; i++) {
+        if (E[i][0] != u && E[i][1] != u) continue;
+        if (i == pe) continue;                              // don't walk straight back along this edge
+        int v = E[i][0] == u ? E[i][1] : E[i][0];
+        if (tin[v] < 0) {
+            kids++;
+            dfs(v, i);
+            if (low[v] < low[u]) low[u] = low[v];
+            if (low[v] > tin[u]) printf(" %d-%d", u, v);   // a bridge
+            if (pe != -1 && low[v] >= tin[u]) cut[u] = 1;
+        } else if (tin[v] < low[u]) {
+            low[u] = tin[v];                                // a back edge
+        }
+    }
+    if (pe == -1 && kids > 1) cut[u] = 1;                   // the root's own rule
+}
+
+int main(void) {
+    for (int u = 0; u < N; u++) tin[u] = -1;
+    printf("bridges in the order found:");
+    for (int u = 0; u < N; u++) if (tin[u] < 0) dfs(u, -1);
+    printf("\nvertex:");
+    for (int u = 0; u < N; u++) printf(" %d", u);
+    printf("\ntin:   ");
+    for (int u = 0; u < N; u++) printf(" %d", tin[u]);
+    printf("\nlow:   ");
+    for (int u = 0; u < N; u++) printf(" %d", low[u]);
+    printf("\ncut vertices:");
+    for (int u = 0; u < N; u++) if (cut[u]) printf(" %d", u);
+    printf("\n");
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <functional>
+#include <utility>
+#include <vector>
+using namespace std;
+
+int main() {
+    int n = 8;
+    vector<pair<int, int>> E{{0, 1}, {0, 2}, {1, 2}, {1, 3}, {3, 4}, {4, 5}, {5, 3}, {5, 6}, {6, 7}};
+    vector<vector<pair<int, int>>> adj(n);                   // (neighbour, edge id)
+    for (int i = 0; i < (int)E.size(); i++) { adj[E[i].first].push_back({E[i].second, i}); adj[E[i].second].push_back({E[i].first, i}); }
+    vector<int> tin(n, -1), low(n);
+    vector<bool> cut(n);
+    int timer = 0;
+    function<void(int, int)> dfs = [&](int u, int pe) {
+        tin[u] = low[u] = timer++;
+        int kids = 0;
+        for (auto [v, i] : adj[u]) {
+            if (i == pe) continue;
+            if (tin[v] < 0) {
+                kids++;
+                dfs(v, i);
+                low[u] = min(low[u], low[v]);
+                if (low[v] > tin[u]) printf(" %d-%d", u, v);
+                if (pe != -1 && low[v] >= tin[u]) cut[u] = true;
+            } else {
+                low[u] = min(low[u], tin[v]);
+            }
+        }
+        if (pe == -1 && kids > 1) cut[u] = true;
+    };
+    printf("bridges in the order found:");
+    for (int u = 0; u < n; u++) if (tin[u] < 0) dfs(u, -1);
+    printf("\nvertex:");
+    for (int u = 0; u < n; u++) printf(" %d", u);
+    printf("\ntin:   ");
+    for (int x : tin) printf(" %d", x);
+    printf("\nlow:   ");
+    for (int x : low) printf(" %d", x);
+    printf("\ncut vertices:");
+    for (int u = 0; u < n; u++) if (cut[u]) printf(" %d", u);
+    printf("\n");
+}
+```
+
+```python
+import sys
+
+sys.setrecursionlimit(10000)
+n = 8
+E = [(0, 1), (0, 2), (1, 2), (1, 3), (3, 4), (4, 5), (5, 3), (5, 6), (6, 7)]
+adj = [[] for _ in range(n)]              # (neighbour, edge id)
+for i, (u, v) in enumerate(E):
+    adj[u].append((v, i))
+    adj[v].append((u, i))
+
+tin, low, cut, bridges = [-1] * n, [0] * n, [False] * n, []
+timer = 0
+
+
+def dfs(u, pe):
+    global timer
+    tin[u] = low[u] = timer
+    timer += 1
+    kids = 0
+    for v, i in adj[u]:
+        if i == pe:                       # don't walk straight back along this edge
+            continue
+        if tin[v] < 0:
+            kids += 1
+            dfs(v, i)
+            low[u] = min(low[u], low[v])
+            if low[v] > tin[u]:
+                bridges.append(f"{u}-{v}")
+            if pe != -1 and low[v] >= tin[u]:
+                cut[u] = True
+        else:
+            low[u] = min(low[u], tin[v])  # a back edge
+    if pe == -1 and kids > 1:             # the root's own rule
+        cut[u] = True
+
+
+for u in range(n):
+    if tin[u] < 0:
+        dfs(u, -1)
+print("bridges in the order found:", *bridges)
+print("vertex:", *range(n))
+print("tin:   ", *tin)
+print("low:   ", *low)
+print("cut vertices:", *(u for u in range(n) if cut[u]))
+```
+
+```text
+bridges in the order found: 6-7 5-6 1-3
+vertex: 0 1 2 3 4 5 6 7
+tin:    0 1 2 3 4 5 6 7
+low:    0 0 0 3 3 3 6 7
+cut vertices: 1 3 5 6
+```
+
+</Code>
+
+The bridges appear deepest first, because each is found when the search returns through it.
+
+<Code title="2. Biconnected components with an edge stack">
+
+```c
+#include <stdio.h>
+
+#define N 8
+#define M 9
+int E[M][2] = {{0, 1}, {0, 2}, {1, 2}, {1, 3}, {3, 4}, {4, 5}, {5, 3}, {5, 6}, {6, 7}};
+int tin[N], low[N], timer = 0, st[M], sp = 0;
+
+void dfs(int u, int pe) {
+    tin[u] = low[u] = timer++;
+    for (int i = 0; i < M; i++) {
+        if ((E[i][0] != u && E[i][1] != u) || i == pe) continue;
+        int v = E[i][0] == u ? E[i][1] : E[i][0];
+        if (tin[v] < 0) {
+            st[sp++] = i;                                  // tree edge onto the stack
+            dfs(v, i);
+            if (low[v] < low[u]) low[u] = low[v];
+            if (low[v] >= tin[u]) {                        // pop one component
+                int in[N] = {0}, j;
+                do { j = st[--sp]; in[E[j][0]] = in[E[j][1]] = 1; } while (j != i);
+                printf(" [");
+                for (int x = 0, first = 1; x < N; x++) if (in[x]) { printf(first ? "%d" : " %d", x); first = 0; }
+                printf("]");
+            }
+        } else if (tin[v] < tin[u]) {
+            st[sp++] = i;                                  // back edge onto the stack
+            if (tin[v] < low[u]) low[u] = tin[v];
+        }
+    }
+}
+
+int main(void) {
+    for (int u = 0; u < N; u++) tin[u] = -1;
+    printf("biconnected components:");
+    for (int u = 0; u < N; u++) if (tin[u] < 0) dfs(u, -1);
+    printf("\n");
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <functional>
+#include <set>
+#include <utility>
+#include <vector>
+using namespace std;
+
+int main() {
+    int n = 8;
+    vector<pair<int, int>> E{{0, 1}, {0, 2}, {1, 2}, {1, 3}, {3, 4}, {4, 5}, {5, 3}, {5, 6}, {6, 7}};
+    vector<vector<pair<int, int>>> adj(n);
+    for (int i = 0; i < (int)E.size(); i++) { adj[E[i].first].push_back({E[i].second, i}); adj[E[i].second].push_back({E[i].first, i}); }
+    vector<int> tin(n, -1), low(n), st;
+    int timer = 0;
+    function<void(int, int)> dfs = [&](int u, int pe) {
+        tin[u] = low[u] = timer++;
+        for (auto [v, i] : adj[u]) {
+            if (i == pe) continue;
+            if (tin[v] < 0) {
+                st.push_back(i);
+                dfs(v, i);
+                low[u] = min(low[u], low[v]);
+                if (low[v] >= tin[u]) {
+                    set<int> comp;
+                    int j;
+                    do { j = st.back(); st.pop_back(); comp.insert(E[j].first); comp.insert(E[j].second); } while (j != i);
+                    printf(" [");
+                    bool first = true;
+                    for (int x : comp) { printf(first ? "%d" : " %d", x); first = false; }
+                    printf("]");
+                }
+            } else if (tin[v] < tin[u]) {
+                st.push_back(i);
+                low[u] = min(low[u], tin[v]);
+            }
+        }
+    };
+    printf("biconnected components:");
+    for (int u = 0; u < n; u++) if (tin[u] < 0) dfs(u, -1);
+    printf("\n");
+}
+```
+
+```python
+import sys
+
+sys.setrecursionlimit(10000)
+n = 8
+E = [(0, 1), (0, 2), (1, 2), (1, 3), (3, 4), (4, 5), (5, 3), (5, 6), (6, 7)]
+adj = [[] for _ in range(n)]
+for i, (u, v) in enumerate(E):
+    adj[u].append((v, i))
+    adj[v].append((u, i))
+tin, low, st, comps = [-1] * n, [0] * n, [], []
+timer = 0
+
+
+def dfs(u, pe):
+    global timer
+    tin[u] = low[u] = timer
+    timer += 1
+    for v, i in adj[u]:
+        if i == pe:
+            continue
+        if tin[v] < 0:
+            st.append(i)                  # tree edge onto the stack
+            dfs(v, i)
+            low[u] = min(low[u], low[v])
+            if low[v] >= tin[u]:          # pop one component
+                comp = set()
+                while True:
+                    j = st.pop()
+                    comp.update(E[j])
+                    if j == i:
+                        break
+                comps.append("[" + " ".join(map(str, sorted(comp))) + "]")
+        elif tin[v] < tin[u]:
+            st.append(i)                  # back edge onto the stack
+            low[u] = min(low[u], tin[v])
+
+
+for u in range(n):
+    if tin[u] < 0:
+        dfs(u, -1)
+print("biconnected components:", *comps)
+```
+
+```text
+biconnected components: [6 7] [5 6] [3 4 5] [1 3] [0 1 2]
+```
+
+</Code>
+
+Vertex 5 appears in two components ([5 6] and [3 4 5]), as do 1, 3 and 6: exactly the cut vertices. Each bridge is a component of its own.
+
+## <span class="sec-tag">Costs at a glance</span>Everything in one pass
+
+| Task | Time | Notes |
+|---|---|---|
+| Bridges | O(*V* + *E*) | low[v] > tin[u] |
+| Articulation points | O(*V* + *E*) | low[v] ≥ tin[u]; root needs 2+ children |
+| Biconnected components | O(*V* + *E*) | edge stack, popped when low[v] ≥ tin[u] |
+| Brute force (remove each edge, test) | O(*E* (*V* + *E*)) | fine only for tiny graphs |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="Critical connections">
+
+Servers `0..n−1` are joined by two-way cables `edges`. Write `critical(n, edges)` returning every cable whose loss would cut some servers off, as a sorted list of `(smaller, larger)` pairs.
+
+```python
+def critical(n, edges):
+    degree = [0] * n
+    for u, v in edges:
+        degree[u] += 1
+        degree[v] += 1
+    out = [tuple(sorted(e)) for e in edges if degree[e[0]] == 1 or degree[e[1]] == 1]
+    return sorted(out)
+```
+
+```python
+E = [(0, 1), (0, 2), (1, 2), (1, 3), (3, 4), (4, 5), (5, 3), (5, 6), (6, 7)]
+critical(8, E) ==> [(1, 3), (5, 6), (6, 7)]
+critical(4, [(0, 1), (1, 2), (2, 0), (1, 3)]) ==> [(1, 3)]
+critical(5, [(0, 1), (1, 2), (2, 0), (2, 3), (3, 4), (4, 2)]) ==> []
+critical(6, [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5)]) ==> [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5)]
+critical(4, [(0, 1), (1, 0), (1, 2), (2, 3), (3, 2)]) ==> [(1, 2)]
+```
+
+<details>
+<summary>Solution</summary>
+
+The low-link DFS: a tree edge u–v is critical when low[v] > tin[u]. The starter only catches cables to a dead end, missing bridges in the middle such as 1–3 and 5–6. The last test has two parallel cables 0–1, which is why the search skips the *edge* it came in on rather than the parent vertex.
+
+<Code title="Critical connections: solution">
+
+```c
+#include <stdio.h>
+
+#include <stdlib.h>
+
+int n = 6, m = 5, E[][2] = {{0, 1}, {1, 2}, {2, 3}, {3, 4}, {4, 5}}, tin[8], low[8], timer, out[8][2], k;
+void dfs(int u, int pe) {
+    tin[u] = low[u] = timer++;
+    for (int i = 0; i < m; i++) {
+        if ((E[i][0] != u && E[i][1] != u) || i == pe) continue;
+        int v = E[i][0] == u ? E[i][1] : E[i][0];
+        if (tin[v] < 0) {
+            dfs(v, i);
+            if (low[v] < low[u]) low[u] = low[v];
+            if (low[v] > tin[u]) { out[k][0] = u < v ? u : v; out[k][1] = u < v ? v : u; k++; }
+        } else if (tin[v] < low[u]) low[u] = tin[v];
+    }
+}
+int cmp(const void *a, const void *b) {
+    const int *x = a, *y = b;
+    return x[0] != y[0] ? x[0] - y[0] : x[1] - y[1];
+}
+
+int main(void) {
+    for (int u = 0; u < n; u++) tin[u] = -1;
+    for (int u = 0; u < n; u++) if (tin[u] < 0) dfs(u, -1);
+    qsort(out, k, sizeof out[0], cmp);                     // found deepest first, so sort
+    for (int i = 0; i < k; i++) printf("(%d, %d) ", out[i][0], out[i][1]);
+    printf("\n");
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <functional>
+#include <utility>
+#include <vector>
+using namespace std;
+
+vector<pair<int, int>> critical(int n, const vector<pair<int, int>>& E) {
+    vector<vector<pair<int, int>>> adj(n);
+    for (int i = 0; i < (int)E.size(); i++) { adj[E[i].first].push_back({E[i].second, i}); adj[E[i].second].push_back({E[i].first, i}); }
+    vector<int> tin(n, -1), low(n);
+    vector<pair<int, int>> out;
+    int timer = 0;
+    function<void(int, int)> dfs = [&](int u, int pe) {
+        tin[u] = low[u] = timer++;
+        for (auto [v, i] : adj[u]) {
+            if (i == pe) continue;
+            if (tin[v] < 0) {
+                dfs(v, i);
+                low[u] = min(low[u], low[v]);
+                if (low[v] > tin[u]) out.push_back({min(u, v), max(u, v)});
+            } else low[u] = min(low[u], tin[v]);
+        }
+    };
+    for (int u = 0; u < n; u++) if (tin[u] < 0) dfs(u, -1);
+    sort(out.begin(), out.end());
+    return out;
+}
+
+int main() {
+    for (auto [a, b] : critical(6, {{0, 1}, {1, 2}, {2, 3}, {3, 4}, {4, 5}})) printf("(%d, %d) ", a, b);
+    printf("\n");
+}
+```
+
+```python
+import sys
+
+sys.setrecursionlimit(10000)
+
+
+def critical(n, edges):
+    adj = [[] for _ in range(n)]
+    for i, (u, v) in enumerate(edges):
+        adj[u].append((v, i))
+        adj[v].append((u, i))
+    tin, low, out = [-1] * n, [0] * n, []
+    timer = 0
+
+    def dfs(u, pe):
+        nonlocal timer
+        tin[u] = low[u] = timer
+        timer += 1
+        for v, i in adj[u]:
+            if i == pe:
+                continue
+            if tin[v] < 0:
+                dfs(v, i)
+                low[u] = min(low[u], low[v])
+                if low[v] > tin[u]:
+                    out.append((min(u, v), max(u, v)))
+            else:
+                low[u] = min(low[u], tin[v])
+
+    for u in range(n):
+        if tin[u] < 0:
+            dfs(u, -1)
+    return sorted(out)
+
+
+print(*critical(6, [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5)]), "")
+```
+
+```text
+(0, 1) (1, 2) (2, 3) (3, 4) (4, 5) 
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="Cut vertices">
+
+Write `cut_vertices(n, edges)` for a two-way graph, returning the sorted list of vertices whose removal (with their edges) increases the number of connected pieces.
+
+```python
+import sys
+sys.setrecursionlimit(10000)
+
+def cut_vertices(n, edges):
+    adj = [[] for _ in range(n)]
+    for i, (u, v) in enumerate(edges):
+        adj[u].append((v, i))
+        adj[v].append((u, i))
+    tin, low, out = [-1] * n, [0] * n, set()
+    timer = [0]
+
+    def dfs(u, pe):
+        tin[u] = low[u] = timer[0]
+        timer[0] += 1
+        for v, i in adj[u]:
+            if i == pe:
+                continue
+            if tin[v] < 0:
+                dfs(v, i)
+                low[u] = min(low[u], low[v])
+                if low[v] > tin[u]:
+                    if len(adj[u]) > 1:
+                        out.add(u)
+                    if len(adj[v]) > 1:
+                        out.add(v)
+            else:
+                low[u] = min(low[u], tin[v])
+
+    for u in range(n):
+        if tin[u] < 0:
+            dfs(u, -1)
+    return sorted(out)
+```
+
+```python
+E = [(0, 1), (0, 2), (1, 2), (1, 3), (3, 4), (4, 5), (5, 3), (5, 6), (6, 7)]
+cut_vertices(8, E) ==> [1, 3, 5, 6]
+cut_vertices(5, [(0, 1), (1, 2), (2, 0), (2, 3), (3, 4), (4, 2)]) ==> [2]
+cut_vertices(4, [(0, 1), (1, 2), (2, 3), (3, 0)]) ==> []
+cut_vertices(6, [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5)]) ==> [1, 2, 3, 4]
+cut_vertices(7, [(0, 1), (0, 2), (0, 3), (3, 4), (4, 5), (5, 3), (0, 6), (6, 1)]) ==> [0, 3]
+```
+
+<details>
+<summary>Solution</summary>
+
+Use the vertex rule: a non-root u is a cut vertex when some child has low ≥ tin[u], and the root when it has two or more children. The starter only marks the ends of bridges, so it misses the shared corner of two triangles, which touches no bridge at all.
+
+<Code title="Cut vertices: solution">
+
+```c
+#include <stdio.h>
+
+int n = 5, m = 6, E[][2] = {{0, 1}, {1, 2}, {2, 0}, {2, 3}, {3, 4}, {4, 2}}, tin[8], low[8], cut[8], timer;
+void dfs(int u, int pe) {
+    tin[u] = low[u] = timer++;
+    int kids = 0;
+    for (int i = 0; i < m; i++) {
+        if ((E[i][0] != u && E[i][1] != u) || i == pe) continue;
+        int v = E[i][0] == u ? E[i][1] : E[i][0];
+        if (tin[v] < 0) {
+            kids++;
+            dfs(v, i);
+            if (low[v] < low[u]) low[u] = low[v];
+            if (pe != -1 && low[v] >= tin[u]) cut[u] = 1;
+        } else if (tin[v] < low[u]) low[u] = tin[v];
+    }
+    if (pe == -1 && kids > 1) cut[u] = 1;
+}
+
+int main(void) {
+    for (int u = 0; u < n; u++) tin[u] = -1;
+    for (int u = 0; u < n; u++) if (tin[u] < 0) dfs(u, -1);
+    for (int u = 0; u < n; u++) if (cut[u]) printf("%d ", u);
+    printf("\n");
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <functional>
+#include <utility>
+#include <vector>
+using namespace std;
+
+vector<int> cut_vertices(int n, const vector<pair<int, int>>& E) {
+    vector<vector<pair<int, int>>> adj(n);
+    for (int i = 0; i < (int)E.size(); i++) { adj[E[i].first].push_back({E[i].second, i}); adj[E[i].second].push_back({E[i].first, i}); }
+    vector<int> tin(n, -1), low(n);
+    vector<bool> cut(n);
+    int timer = 0;
+    function<void(int, int)> dfs = [&](int u, int pe) {
+        tin[u] = low[u] = timer++;
+        int kids = 0;
+        for (auto [v, i] : adj[u]) {
+            if (i == pe) continue;
+            if (tin[v] < 0) {
+                kids++;
+                dfs(v, i);
+                low[u] = min(low[u], low[v]);
+                if (pe != -1 && low[v] >= tin[u]) cut[u] = true;
+            } else low[u] = min(low[u], tin[v]);
+        }
+        if (pe == -1 && kids > 1) cut[u] = true;
+    };
+    for (int u = 0; u < n; u++) if (tin[u] < 0) dfs(u, -1);
+    vector<int> out;
+    for (int u = 0; u < n; u++) if (cut[u]) out.push_back(u);
+    return out;
+}
+
+int main() {
+    for (int u : cut_vertices(5, {{0, 1}, {1, 2}, {2, 0}, {2, 3}, {3, 4}, {4, 2}})) printf("%d ", u);
+    printf("\n");
+}
+```
+
+```python
+import sys
+
+sys.setrecursionlimit(10000)
+
+
+def cut_vertices(n, edges):
+    adj = [[] for _ in range(n)]
+    for i, (u, v) in enumerate(edges):
+        adj[u].append((v, i))
+        adj[v].append((u, i))
+    tin, low, cut = [-1] * n, [0] * n, [False] * n
+    timer = 0
+
+    def dfs(u, pe):
+        nonlocal timer
+        tin[u] = low[u] = timer
+        timer += 1
+        kids = 0
+        for v, i in adj[u]:
+            if i == pe:
+                continue
+            if tin[v] < 0:
+                kids += 1
+                dfs(v, i)
+                low[u] = min(low[u], low[v])
+                if pe != -1 and low[v] >= tin[u]:
+                    cut[u] = True
+            else:
+                low[u] = min(low[u], tin[v])
+        if pe == -1 and kids > 1:
+            cut[u] = True
+
+    for u in range(n):
+        if tin[u] < 0:
+            dfs(u, -1)
+    return [u for u in range(n) if cut[u]]
+
+
+print(*cut_vertices(5, [(0, 1), (1, 2), (2, 0), (2, 3), (3, 4), (4, 2)]), "")
+```
+
+```text
+2 
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="One cut away">
+
+Write `one_cut_apart(n, edges, a, b)`: in a two-way graph, return whether `a` and `b` are connected now but some single edge's removal would disconnect them.
+
+```python
+import sys
+sys.setrecursionlimit(10000)
+
+def one_cut_apart(n, edges, a, b):
+    adj = [[] for _ in range(n)]
+    for i, (u, v) in enumerate(edges):
+        adj[u].append((v, i))
+        adj[v].append((u, i))
+    tin, low, bridges = [-1] * n, [0] * n, []
+    timer = [0]
+
+    def dfs(u, pe):
+        tin[u] = low[u] = timer[0]
+        timer[0] += 1
+        for v, i in adj[u]:
+            if i == pe:
+                continue
+            if tin[v] < 0:
+                dfs(v, i)
+                low[u] = min(low[u], low[v])
+                if low[v] > tin[u]:
+                    bridges.append((u, v))
+            else:
+                low[u] = min(low[u], tin[v])
+
+    for u in range(n):
+        if tin[u] < 0:
+            dfs(u, -1)
+    return any(a in e or b in e for e in bridges)
+```
+
+```python
+E = [(0, 1), (0, 2), (1, 2), (1, 3), (3, 4), (4, 5), (5, 3), (5, 6), (6, 7)]
+one_cut_apart(8, E, 0, 7) ==> True
+one_cut_apart(8, E, 0, 4) ==> True
+one_cut_apart(8, E, 3, 5) ==> False
+one_cut_apart(8, E, 2, 3) ==> True
+one_cut_apart(4, [(0, 1), (2, 3)], 0, 3) ==> False
+one_cut_apart(5, [(0, 1), (1, 2), (2, 0), (2, 3), (3, 4), (4, 2)], 0, 4) ==> False
+```
+
+<details>
+<summary>Solution</summary>
+
+Find the bridges, then search from *a* without crossing any bridge. If *b* is reachable normally but not without bridges, every route between them uses some bridge, so cutting it separates them. The starter only asks whether a bridge touches *a* or *b*, which misses a bridge in the middle (0 to 4 crosses 1–3) and gives false alarms when 3 and 5 sit together on a cycle.
+
+<Code title="One cut away: solution">
+
+```c
+#include <stdio.h>
+
+#define N 8
+#define M 9
+int E[M][2] = {{0, 1}, {0, 2}, {1, 2}, {1, 3}, {3, 4}, {4, 5}, {5, 3}, {5, 6}, {6, 7}};
+int tin[N], low[N], timer, isbridge[M], seen[N];
+void dfs(int u, int pe) {
+    tin[u] = low[u] = timer++;
+    for (int i = 0; i < M; i++) {
+        if ((E[i][0] != u && E[i][1] != u) || i == pe) continue;
+        int v = E[i][0] == u ? E[i][1] : E[i][0];
+        if (tin[v] < 0) { dfs(v, i); if (low[v] < low[u]) low[u] = low[v]; if (low[v] > tin[u]) isbridge[i] = 1; }
+        else if (tin[v] < low[u]) low[u] = tin[v];
+    }
+}
+void reach(int u, int skip) {
+    seen[u] = 1;
+    for (int i = 0; i < M; i++) {
+        if ((E[i][0] != u && E[i][1] != u) || (skip && isbridge[i])) continue;
+        int v = E[i][0] == u ? E[i][1] : E[i][0];
+        if (!seen[v]) reach(v, skip);
+    }
+}
+
+int main(void) {
+    int a = 0, b = 4;
+    for (int u = 0; u < N; u++) tin[u] = -1;
+    for (int u = 0; u < N; u++) if (tin[u] < 0) dfs(u, -1);
+    reach(a, 0);
+    int together = seen[b];
+    for (int u = 0; u < N; u++) seen[u] = 0;
+    reach(a, 1);
+    printf("%s\n", together && !seen[b] ? "True" : "False");
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <functional>
+#include <utility>
+#include <vector>
+using namespace std;
+
+bool one_cut_apart(int n, const vector<pair<int, int>>& E, int a, int b) {
+    vector<vector<pair<int, int>>> adj(n);
+    for (int i = 0; i < (int)E.size(); i++) { adj[E[i].first].push_back({E[i].second, i}); adj[E[i].second].push_back({E[i].first, i}); }
+    vector<int> tin(n, -1), low(n);
+    vector<bool> bridge(E.size());
+    int timer = 0;
+    function<void(int, int)> dfs = [&](int u, int pe) {
+        tin[u] = low[u] = timer++;
+        for (auto [v, i] : adj[u]) {
+            if (i == pe) continue;
+            if (tin[v] < 0) { dfs(v, i); low[u] = min(low[u], low[v]); if (low[v] > tin[u]) bridge[i] = true; }
+            else low[u] = min(low[u], tin[v]);
+        }
+    };
+    for (int u = 0; u < n; u++) if (tin[u] < 0) dfs(u, -1);
+    auto reach = [&](bool skip) {
+        vector<bool> seen(n);
+        vector<int> st{a};
+        seen[a] = true;
+        while (!st.empty()) {
+            int u = st.back(); st.pop_back();
+            for (auto [v, i] : adj[u]) if (!(skip && bridge[i]) && !seen[v]) { seen[v] = true; st.push_back(v); }
+        }
+        return (bool)seen[b];
+    };
+    return reach(false) && !reach(true);
+}
+
+int main() {
+    printf("%s\n", one_cut_apart(8, {{0, 1}, {0, 2}, {1, 2}, {1, 3}, {3, 4}, {4, 5}, {5, 3}, {5, 6}, {6, 7}}, 0, 4) ? "True" : "False");
+}
+```
+
+```python
+import sys
+
+sys.setrecursionlimit(10000)
+
+
+def one_cut_apart(n, edges, a, b):
+    adj = [[] for _ in range(n)]
+    for i, (u, v) in enumerate(edges):
+        adj[u].append((v, i))
+        adj[v].append((u, i))
+    tin, low, bridge = [-1] * n, [0] * n, set()
+    timer = 0
+
+    def dfs(u, pe):
+        nonlocal timer
+        tin[u] = low[u] = timer
+        timer += 1
+        for v, i in adj[u]:
+            if i == pe:
+                continue
+            if tin[v] < 0:
+                dfs(v, i)
+                low[u] = min(low[u], low[v])
+                if low[v] > tin[u]:
+                    bridge.add(i)
+            else:
+                low[u] = min(low[u], tin[v])
+
+    for u in range(n):
+        if tin[u] < 0:
+            dfs(u, -1)
+
+    def reach(skip):
+        seen, st = {a}, [a]
+        while st:
+            u = st.pop()
+            for v, i in adj[u]:
+                if not (skip and i in bridge) and v not in seen:
+                    seen.add(v)
+                    st.append(v)
+        return b in seen
+
+    return reach(False) and not reach(True)
+
+
+print(one_cut_apart(8, [(0, 1), (0, 2), (1, 2), (1, 3), (3, 4), (4, 5), (5, 3), (5, 6), (6, 7)], 0, 4))
+```
+
+```text
+True
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'A tree edge u–v (u the parent) is a bridge when', o:['low[v] < tin[u]','low[v] > tin[u]','tin[v] > tin[u]','v has no children'], a:1, w:'Nothing in v\'s subtree reaches u or earlier.'},
+{q:'A non-root vertex u is an articulation point when some child v has', o:['low[v] ≥ tin[u]','low[v] < tin[u]','tin[v] = 0','degree 1'], a:0, w:'v\'s subtree can reach u but nothing above it.'},
+{q:'The DFS root is an articulation point when', o:['it has a back edge','it has two or more DFS tree children','its low-link is 0','never'], a:1, w:'Two separate subtrees can only meet through the root.'},
+{q:'Why skip the arriving edge id instead of the parent vertex?', o:['speed','to handle two parallel edges between the same vertices correctly','to save memory','it makes no difference'], a:1, w:'A second parallel edge is a real back edge, so neither copy is a bridge.'},
+{q:'Two triangles sharing one corner have', o:['one bridge and one cut vertex','no bridges and one cut vertex','two bridges','no weak spots'], a:1, w:'Every edge is on a cycle, but the shared corner holds them together.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Make it bridge-free.** A tree with *L* leaves has every edge a bridge. How many new edges do you need so that no edge is a bridge any more?
+
+<details>
+<summary>Answer</summary>
+
+⌈*L* / 2⌉. Pair the leaves up and join each pair; with a good pairing (leaves in DFS order, the *i*-th joined to the (*i* + *L*/2)-th) every tree edge ends up on a cycle. For a general graph, squash each 2-edge-connected component into a point first: the bridges form a tree, and the same formula applies to its leaves.
+
+</details>
+
+**2. Removing a cut vertex.** If a cut vertex *u* is removed, how many pieces does its own piece break into?
+
+<details>
+<summary>Answer</summary>
+
+For a non-root *u*: one plus the number of children *v* with low[*v*] ≥ tin[*u*] (each such subtree is cut off, and the rest stays with *u*'s parent). For the root: the number of DFS children. You can count this during the same search.
+
+</details>
+
+**3. One-way graphs.** Does the bridge test work on a one-way graph? What would "an edge whose removal breaks strong connectivity" need?
+
+<details>
+<summary>Answer</summary>
+
+No: low-links on one-way graphs measure something different, and every edge of a single directed cycle is critical. For strong connectivity you'd test each edge with an SCC check, or use more advanced "strong bridge" algorithms based on dominator trees. The neat linear rule here is a gift of two-way graphs.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+Bridges ask whether *one* cut can disconnect. The next stop asks how much can flow from a source to a sink through pipes with capacities, and finds that the answer equals the cheapest set of pipes to cut: max-flow min-cut.

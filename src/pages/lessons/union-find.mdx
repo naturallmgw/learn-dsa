@@ -1,0 +1,828 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Union-find"
+module: f5
+meta: about 55 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "Union-find (also called a disjoint-set union, or DSU) tracks items split into groups and answers two questions: which group is this item in, and merge these two groups. Each group is a small tree of parent pointers, identified by its root. Two tricks (hang smaller trees under bigger ones, and flatten every path you walk) make both operations so close to constant time that, for any input you could ever store, they take at most about 4 steps on average."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>A forest of parent pointers
+
+<Fig name="f5-dsu" wide caption="<b>Left:</b> three groups, each a tree whose root names the group. find(3) follows parent pointers up to 0. <b>Middle:</b> union(3, 6) finds both roots and hangs the smaller tree (rooted at 4) under the larger one (rooted at 0). <b>Right:</b> path compression: after find(6), every node passed on the way points straight at the root, so the next find is one step." />
+
+Three ideas carry this stop:
+
+1. **Groups are trees; the root is the name.** `parent[x]` points towards the root, and the root points to itself. `find(x)` walks up to the root. `union(a, b)` finds both roots and makes one the parent of the other. Two items are in the same group exactly when their roots match.
+2. **Union by size (or rank) keeps trees shallow.** Always hang the smaller tree under the larger. A node's depth only grows when its tree at least doubles in size, so no tree is ever taller than log₂ *n*.
+3. **Path compression flattens as it goes.** After finding the root, point every node on the path straight at it. Together with union by size, any sequence of *m* operations on *n* items costs O(*m* α(*n*)), where α, the inverse Ackermann function, is at most 4 for any *n* that fits in the universe.
+
+## <span class="sec-tag">The idea</span>Two short functions
+
+```text
+find(x):     root = x
+             while parent[root] != root: root = parent[root]
+             while parent[x] != root: next = parent[x]; parent[x] = root; x = next   # compress
+             return root
+
+union(a, b): a = find(a); b = find(b)
+             if a == b: return false                 # already together
+             if size[a] < size[b]: swap(a, b)
+             parent[b] = a; size[a] += size[b]
+             return true
+```
+
+`union` returning false is itself useful: it means *a* and *b* were already connected, so the edge between them would close a cycle.
+
+### What it is good for
+
+- **Connected components as edges arrive**: no need to rebuild anything, and no traversal at all.
+- **Cycle detection in undirected graphs**: an edge whose ends already share a root closes a cycle.
+- **Kruskal's minimum spanning tree** (stop 9): add edges cheapest first, skipping those inside a group.
+- **Grids that change**: land appearing in the sea, pixels joining regions, percolation.
+- **Equivalences**: "these two accounts share an email", "these two variables must be equal".
+
+### What it can't do
+
+Split a group (there is no cheap "un-union"; offline tricks exist), or list a group's members without extra bookkeeping (keep a member list at each root and merge the smaller into the larger).
+
+<Callout kind="core" title="Why both tricks matter">
+Without them, merging in an unlucky order builds a chain *n* long, and each find walks the whole chain: O(*n*) per operation, O(*n*²) overall. Union by size alone guarantees O(log *n*); path compression alone gives O(log *n*) amortised; together they give the near-constant α(*n*). Program 1 counts the difference.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Merging groups
+
+<Viz kind="dsu" args="10 0-1 2-3 1-3 4-5 5-6 0-2 7-8 6-3" caption="The first number is how many items there are; each pair is a union. The arrows are parent pointers, roots are orange. A union of two items already in one group is reported and skipped. Watch the trees stay flat." />
+
+## <span class="sec-tag">The code</span>Union-find and what it costs
+
+<Code title="1. Union by size and path compression, and what they save">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+int *parent, *size_, groups;
+
+int find(int x) {
+    int root = x;
+    while (parent[root] != root) root = parent[root];
+    while (parent[x] != root) { int next = parent[x]; parent[x] = root; x = next; }   // path compression
+    return root;
+}
+int unite(int a, int b) {
+    a = find(a); b = find(b);
+    if (a == b) return 0;
+    if (size_[a] < size_[b]) { int t = a; a = b; b = t; }   // smaller tree under the larger
+    parent[b] = a;
+    size_[a] += size_[b];
+    groups--;
+    return 1;
+}
+void reset(int n) { for (int i = 0; i < n; i++) { parent[i] = i; size_[i] = 1; } groups = n; }
+
+long steps;
+int find_counted(int x, int smart) {
+    int root = x;
+    while (parent[root] != root) { root = parent[root]; steps++; }
+    if (smart) while (parent[x] != root) { int next = parent[x]; parent[x] = root; x = next; }
+    return root;
+}
+void experiment(int n, int smart) {
+    reset(n);
+    steps = 0;
+    for (int i = 1; i < n; i++) {
+        int a = find_counted(i - 1, smart), b = find_counted(i, smart);
+        if (a != b) {
+            if (smart) { if (size_[a] < size_[b]) { int t = a; a = b; b = t; } parent[b] = a; size_[a] += size_[b]; }
+            else parent[a] = b;                       // naive: always hang the first under the second
+        }
+        find_counted(0, smart);
+    }
+    int tallest = 0;
+    for (int x = 0; x < n; x++) { int d = 0, y = x; while (parent[y] != y) { y = parent[y]; d++; } if (d > tallest) tallest = d; }
+    printf("%-26s %8ld pointer steps, tallest tree %d\n", smart ? "with both tricks:" : "naive:", steps, tallest);
+}
+
+int main(void) {
+    parent = malloc(sizeof(int) * 3000);
+    size_ = malloc(sizeof(int) * 3000);
+    reset(10);
+    int pairs[][2] = {{0, 1}, {2, 3}, {1, 3}, {4, 5}, {5, 6}, {0, 2}, {7, 8}};
+    for (int i = 0; i < 7; i++) {
+        int merged = unite(pairs[i][0], pairs[i][1]);
+        printf("union(%d, %d): %s, %d groups\n", pairs[i][0], pairs[i][1], merged ? "merged" : "already together", groups);
+    }
+    printf("roots:");
+    for (int i = 0; i < 10; i++) printf(" %d", find(i));
+    printf("\nsize of 0's group: %d\n", size_[find(0)]);
+    printf("3000 items, unions (0,1), (1,2), ... with a find(0) after each:\n");
+    experiment(3000, 0);
+    experiment(3000, 1);
+    free(parent); free(size_);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <numeric>
+#include <utility>
+#include <vector>
+using namespace std;
+
+struct DSU {
+    vector<int> parent, size;
+    int groups;
+    explicit DSU(int n) : parent(n), size(n, 1), groups(n) { iota(parent.begin(), parent.end(), 0); }
+    int find(int x) {
+        int root = x;
+        while (parent[root] != root) root = parent[root];
+        while (parent[x] != root) x = exchange(parent[x], root);   // set to root, move to the old parent
+        return root;
+    }
+    bool unite(int a, int b) {
+        a = find(a); b = find(b);
+        if (a == b) return false;
+        if (size[a] < size[b]) swap(a, b);
+        parent[b] = a;
+        size[a] += size[b];
+        groups--;
+        return true;
+    }
+};
+
+void experiment(int n, bool smart) {
+    vector<int> parent(n), size(n, 1);
+    iota(parent.begin(), parent.end(), 0);
+    long steps = 0;
+    auto find = [&](int x) {
+        int root = x;
+        while (parent[root] != root) { root = parent[root]; steps++; }
+        if (smart) while (parent[x] != root) x = exchange(parent[x], root);
+        return root;
+    };
+    for (int i = 1; i < n; i++) {
+        int a = find(i - 1), b = find(i);
+        if (a != b) {
+            if (smart) { if (size[a] < size[b]) swap(a, b); parent[b] = a; size[a] += size[b]; }
+            else parent[a] = b;
+        }
+        find(0);
+    }
+    int tallest = 0;
+    for (int x = 0; x < n; x++) { int d = 0, y = x; while (parent[y] != y) { y = parent[y]; d++; } tallest = max(tallest, d); }
+    printf("%-26s %8ld pointer steps, tallest tree %d\n", smart ? "with both tricks:" : "naive:", steps, tallest);
+}
+
+int main() {
+    DSU d(10);
+    vector<pair<int, int>> pairs{{0, 1}, {2, 3}, {1, 3}, {4, 5}, {5, 6}, {0, 2}, {7, 8}};
+    for (auto [a, b] : pairs) {
+        bool merged = d.unite(a, b);
+        printf("union(%d, %d): %s, %d groups\n", a, b, merged ? "merged" : "already together", d.groups);
+    }
+    printf("roots:");
+    for (int i = 0; i < 10; i++) printf(" %d", d.find(i));
+    printf("\nsize of 0's group: %d\n", d.size[d.find(0)]);
+    printf("3000 items, unions (0,1), (1,2), ... with a find(0) after each:\n");
+    experiment(3000, false);
+    experiment(3000, true);
+}
+```
+
+```python
+class DSU:
+    def __init__(self, n):
+        self.parent, self.size, self.groups = list(range(n)), [1] * n, n
+
+    def find(self, x):
+        root = x
+        while self.parent[root] != root:
+            root = self.parent[root]
+        while self.parent[x] != root:        # path compression
+            self.parent[x], x = root, self.parent[x]
+        return root
+
+    def union(self, a, b):
+        a, b = self.find(a), self.find(b)
+        if a == b:
+            return False
+        if self.size[a] < self.size[b]:
+            a, b = b, a
+        self.parent[b] = a
+        self.size[a] += self.size[b]
+        self.groups -= 1
+        return True
+
+
+def experiment(n, smart):
+    parent, size, steps = list(range(n)), [1] * n, 0
+
+    def find(x):
+        nonlocal steps
+        root = x
+        while parent[root] != root:
+            root = parent[root]
+            steps += 1
+        if smart:
+            while parent[x] != root:
+                parent[x], x = root, parent[x]
+        return root
+
+    for i in range(1, n):
+        a, b = find(i - 1), find(i)
+        if a != b:
+            if smart:
+                if size[a] < size[b]:
+                    a, b = b, a
+                parent[b] = a
+                size[a] += size[b]
+            else:
+                parent[a] = b
+        find(0)
+    tallest = 0
+    for x in range(n):
+        d = 0
+        while parent[x] != x:
+            x = parent[x]
+            d += 1
+        tallest = max(tallest, d)
+    label = "with both tricks:" if smart else "naive:"
+    print(f"{label:<26} {steps:8d} pointer steps, tallest tree {tallest}")
+
+
+d = DSU(10)
+for a, b in [(0, 1), (2, 3), (1, 3), (4, 5), (5, 6), (0, 2), (7, 8)]:
+    merged = d.union(a, b)
+    print(f"union({a}, {b}): {'merged' if merged else 'already together'}, {d.groups} groups")
+print("roots:", *(d.find(i) for i in range(10)))
+print("size of 0's group:", d.size[d.find(0)])
+print("3000 items, unions (0,1), (1,2), ... with a find(0) after each:")
+experiment(3000, False)
+experiment(3000, True)
+```
+
+```text
+union(0, 1): merged, 9 groups
+union(2, 3): merged, 8 groups
+union(1, 3): merged, 7 groups
+union(4, 5): merged, 6 groups
+union(5, 6): merged, 5 groups
+union(0, 2): already together, 5 groups
+union(7, 8): merged, 4 groups
+roots: 0 0 0 0 4 4 4 7 7 9
+size of 0's group: 4
+3000 items, unions (0,1), (1,2), ... with a find(0) after each:
+naive:                      4498500 pointer steps, tallest tree 2999
+with both tricks:              2998 pointer steps, tallest tree 1
+```
+
+</Code>
+
+The naive version builds one chain 2999 links long and walks it again and again: about *n*²/2 steps. With the two tricks, the same operations cost one step each and no tree ever gets taller than 1.
+
+<Code title="2. The edge that closes a cycle, and islands appearing one cell at a time">
+
+```c
+#include <stdio.h>
+
+int parent[64], size_[64];
+void reset(int n) { for (int i = 0; i < n; i++) { parent[i] = i; size_[i] = 1; } }
+int find(int x) { while (parent[x] != x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; }   // path halving
+int unite(int a, int b) {
+    a = find(a); b = find(b);
+    if (a == b) return 0;
+    if (size_[a] < size_[b]) { int t = a; a = b; b = t; }
+    parent[b] = a; size_[a] += size_[b];
+    return 1;
+}
+
+int main(void) {
+    int edges[][2] = {{1, 2}, {2, 3}, {3, 4}, {1, 4}, {1, 5}};
+    reset(6);
+    for (int i = 0; i < 5; i++)
+        if (!unite(edges[i][0], edges[i][1])) { printf("edge (%d, %d) closes a cycle\n", edges[i][0], edges[i][1]); break; }
+
+    int R = 3, C = 3, land[9] = {0}, count = 0;
+    int add[][2] = {{0, 0}, {0, 1}, {1, 2}, {2, 1}, {1, 1}};
+    int dr[] = {1, -1, 0, 0}, dc[] = {0, 0, 1, -1};
+    reset(R * C);
+    printf("islands after each new cell:");
+    for (int i = 0; i < 5; i++) {
+        int r = add[i][0], c = add[i][1], id = r * C + c;
+        if (!land[id]) {
+            land[id] = 1;
+            count++;                                    // a new island of one cell...
+            for (int d = 0; d < 4; d++) {
+                int nr = r + dr[d], nc = c + dc[d];
+                if (nr >= 0 && nr < R && nc >= 0 && nc < C && land[nr * C + nc] && unite(id, nr * C + nc)) count--;   // ...joined to neighbours
+            }
+        }
+        printf(" %d", count);
+    }
+    printf("\n");
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <numeric>
+#include <utility>
+#include <vector>
+using namespace std;
+
+struct DSU {
+    vector<int> parent, size;
+    explicit DSU(int n) : parent(n), size(n, 1) { iota(parent.begin(), parent.end(), 0); }
+    int find(int x) { while (parent[x] != x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; }
+    bool unite(int a, int b) {
+        a = find(a); b = find(b);
+        if (a == b) return false;
+        if (size[a] < size[b]) swap(a, b);
+        parent[b] = a; size[a] += size[b];
+        return true;
+    }
+};
+
+int main() {
+    DSU d(6);
+    for (auto [a, b] : vector<pair<int, int>>{{1, 2}, {2, 3}, {3, 4}, {1, 4}, {1, 5}})
+        if (!d.unite(a, b)) { printf("edge (%d, %d) closes a cycle\n", a, b); break; }
+
+    int R = 3, C = 3, count = 0, dr[] = {1, -1, 0, 0}, dc[] = {0, 0, 1, -1};
+    vector<bool> land(R * C, false);
+    DSU g(R * C);
+    printf("islands after each new cell:");
+    for (auto [r, c] : vector<pair<int, int>>{{0, 0}, {0, 1}, {1, 2}, {2, 1}, {1, 1}}) {
+        int id = r * C + c;
+        if (!land[id]) {
+            land[id] = true;
+            count++;
+            for (int k = 0; k < 4; k++) {
+                int nr = r + dr[k], nc = c + dc[k];
+                if (nr >= 0 && nr < R && nc >= 0 && nc < C && land[nr * C + nc] && g.unite(id, nr * C + nc)) count--;
+            }
+        }
+        printf(" %d", count);
+    }
+    printf("\n");
+}
+```
+
+```python
+class DSU:
+    def __init__(self, n):
+        self.parent, self.size = list(range(n)), [1] * n
+
+    def find(self, x):
+        while self.parent[x] != x:
+            self.parent[x] = self.parent[self.parent[x]]   # path halving: skip every other node
+            x = self.parent[x]
+        return x
+
+    def union(self, a, b):
+        a, b = self.find(a), self.find(b)
+        if a == b:
+            return False
+        if self.size[a] < self.size[b]:
+            a, b = b, a
+        self.parent[b] = a
+        self.size[a] += self.size[b]
+        return True
+
+
+d = DSU(6)
+for a, b in [(1, 2), (2, 3), (3, 4), (1, 4), (1, 5)]:
+    if not d.union(a, b):
+        print(f"edge ({a}, {b}) closes a cycle")
+        break
+
+R, C = 3, 3
+land, count, g, counts = set(), 0, DSU(R * C), []
+for r, c in [(0, 0), (0, 1), (1, 2), (2, 1), (1, 1)]:
+    if (r, c) not in land:
+        land.add((r, c))
+        count += 1                                # a new island of one cell...
+        for nr, nc in ((r + 1, c), (r - 1, c), (r, c + 1), (r, c - 1)):
+            if (nr, nc) in land and g.union(r * C + c, nr * C + nc):
+                count -= 1                        # ...merged with each separate neighbour
+    counts.append(count)
+print("islands after each new cell:", *counts)
+```
+
+```text
+edge (1, 4) closes a cycle
+islands after each new cell: 1 1 2 3 1
+```
+
+</Code>
+
+This version of `find` uses **path halving** (each node on the path is pointed at its grandparent): a one-loop alternative to full compression with the same guarantees. When cell (1, 1) arrives it touches three separate islands, so the count drops from 3 to 1.
+
+## <span class="sec-tag">Costs at a glance</span>Almost constant
+
+| Version | find / union | Notes |
+|---|---|---|
+| naive (link any way, no compression) | O(*n*) worst case | chains form easily |
+| union by size or rank only | O(log *n*) | tree height ≤ log₂ *n* |
+| path compression only | O(log *n*) amortised | |
+| both | O(α(*n*)) amortised, α(*n*) ≤ 4 in practice | the standard version |
+| memory | two integer arrays of size *n* | rank fits in a byte |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="Groups after many merges">
+
+Write `count_groups(n, pairs)` returning how many groups remain among items `0..n−1` after merging every pair. It must handle 200,000 items and pairs quickly.
+
+```python
+def count_groups(n, pairs):
+    parent = list(range(n))
+    def find(x):
+        while parent[x] != x:
+            x = parent[x]
+        return x
+    groups = n
+    for a, b in pairs:
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[ra] = rb
+            groups -= 1
+    return groups
+```
+
+```python
+count_groups(10, [(0, 1), (2, 3), (1, 3), (4, 5), (5, 6), (0, 2), (7, 8)]) ==> 4
+count_groups(3, []) ==> 3
+count_groups(4, [(0, 1), (1, 0), (2, 2)]) ==> 3
+count_groups(200000, [(0, i) for i in range(1, 200000)]) ==> 1
+count_groups(200000, [(i, i + 1) for i in range(0, 200000, 2)]) ==> 100000
+```
+
+<details>
+<summary>Solution</summary>
+
+Union-find with union by size and path compression. The starter does neither: merging everything with item 0 builds a chain that every later `find(0)` walks to the end, about 20 billion steps.
+
+<Code title="Groups after many merges: solution">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+int *parent, *sz;
+int find(int x) { while (parent[x] != x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; }
+
+int main(void) {
+    int n = 200000, groups = n;
+    parent = malloc(sizeof(int) * n); sz = malloc(sizeof(int) * n);
+    for (int i = 0; i < n; i++) { parent[i] = i; sz[i] = 1; }
+    for (int i = 1; i < n; i++) {
+        int a = find(0), b = find(i);
+        if (a == b) continue;
+        if (sz[a] < sz[b]) { int t = a; a = b; b = t; }
+        parent[b] = a; sz[a] += sz[b]; groups--;
+    }
+    printf("%d\n", groups);
+    free(parent); free(sz);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <numeric>
+#include <utility>
+#include <vector>
+
+int count_groups(int n, const std::vector<std::pair<int, int>>& pairs) {
+    std::vector<int> parent(n), sz(n, 1);
+    std::iota(parent.begin(), parent.end(), 0);
+    auto find = [&](int x) { while (parent[x] != x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; };
+    int groups = n;
+    for (auto [a, b] : pairs) {
+        a = find(a); b = find(b);
+        if (a == b) continue;
+        if (sz[a] < sz[b]) std::swap(a, b);
+        parent[b] = a; sz[a] += sz[b]; groups--;
+    }
+    return groups;
+}
+
+int main() {
+    std::vector<std::pair<int, int>> p;
+    for (int i = 1; i < 200000; i++) p.push_back({0, i});
+    printf("%d\n", count_groups(200000, p));
+}
+```
+
+```python
+def count_groups(n, pairs):
+    parent, size = list(range(n)), [1] * n
+
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    groups = n
+    for a, b in pairs:
+        a, b = find(a), find(b)
+        if a != b:
+            if size[a] < size[b]:
+                a, b = b, a
+            parent[b] = a
+            size[a] += size[b]
+            groups -= 1
+    return groups
+
+
+print(count_groups(200000, [(0, i) for i in range(1, 200000)]))
+```
+
+```text
+1
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="The redundant connection">
+
+A network started as a tree, and then one extra cable was added. `edges` lists the cables in the order they were laid (vertices are numbered from 1). Write `redundant(edges)` returning the first cable, in that order, that connected two machines already connected.
+
+```python
+def redundant(edges):
+    return edges[-1]
+```
+
+```python
+redundant([(1, 2), (1, 3), (2, 3)]) ==> (2, 3)
+redundant([(1, 2), (2, 3), (3, 4), (1, 4), (1, 5)]) ==> (1, 4)
+redundant([(3, 4), (1, 2), (2, 4), (3, 1), (2, 5)]) ==> (3, 1)
+redundant([(1, 2), (2, 1)]) ==> (2, 1)
+```
+
+<details>
+<summary>Solution</summary>
+
+Union each cable's two ends; the first union that returns "already together" is the answer. The starter assumes it's always the last cable.
+
+<Code title="The redundant connection: solution">
+
+```c
+#include <stdio.h>
+
+int parent[16];
+int find(int x) { while (parent[x] != x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; }
+
+int main(void) {
+    int e[][2] = {{3, 4}, {1, 2}, {2, 4}, {3, 1}, {2, 5}};
+    for (int i = 0; i < 16; i++) parent[i] = i;
+    for (int i = 0; i < 5; i++) {
+        int a = find(e[i][0]), b = find(e[i][1]);
+        if (a == b) { printf("%d %d\n", e[i][0], e[i][1]); break; }
+        parent[a] = b;                                // tiny input: size balancing not needed here
+    }
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <numeric>
+#include <utility>
+#include <vector>
+
+std::pair<int, int> redundant(const std::vector<std::pair<int, int>>& edges) {
+    std::vector<int> parent(edges.size() + 2);
+    std::iota(parent.begin(), parent.end(), 0);
+    auto find = [&](int x) { while (parent[x] != x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; };
+    for (auto [u, v] : edges) {
+        int a = find(u), b = find(v);
+        if (a == b) return {u, v};
+        parent[a] = b;
+    }
+    return {-1, -1};
+}
+
+int main() {
+    auto [u, v] = redundant({{3, 4}, {1, 2}, {2, 4}, {3, 1}, {2, 5}});
+    printf("%d %d\n", u, v);
+}
+```
+
+```python
+def redundant(edges):
+    parent = list(range(len(edges) + 2))
+
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    for u, v in edges:
+        a, b = find(u), find(v)
+        if a == b:
+            return (u, v)
+        parent[a] = b
+
+
+print(*redundant([(3, 4), (1, 2), (2, 4), (3, 1), (2, 5)]))
+```
+
+```text
+3 1
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Islands, one cell at a time">
+
+An `R × C` sea gets land added at `positions`, one cell at a time (a cell can be added twice). Write `islands_over_time(R, C, positions)` returning the number of islands (up, down, left, right connections) after each addition.
+
+```python
+def islands_over_time(R, C, positions):
+    land, count, out = set(), 0, []
+    for r, c in positions:
+        if (r, c) not in land:
+            near = any((r + dr, c + dc) in land for dr, dc in ((1, 0), (-1, 0), (0, 1), (0, -1)))
+            land.add((r, c))
+            if not near:
+                count += 1
+        out.append(count)
+    return out
+```
+
+```python
+islands_over_time(3, 3, [(0, 0), (0, 1), (1, 2), (2, 1), (1, 1)]) ==> [1, 1, 2, 3, 1]
+islands_over_time(3, 3, [(0, 0), (0, 2), (0, 1)]) ==> [1, 2, 1]
+islands_over_time(2, 2, [(0, 0), (0, 0)]) ==> [1, 1]
+islands_over_time(1, 5, [(0, 0), (0, 2), (0, 4), (0, 1), (0, 3)]) ==> [1, 2, 3, 2, 1]
+```
+
+<details>
+<summary>Solution</summary>
+
+A new cell is a new island; then union it with each land neighbour, and every union that actually merges two different islands lowers the count by one. The starter never lowers the count, so a cell that bridges two islands leaves the total too high.
+
+<Code title="Islands, one cell at a time: solution">
+
+```c
+#include <stdio.h>
+
+int parent[64];
+int find(int x) { while (parent[x] != x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; }
+
+int main(void) {
+    int R = 1, C = 5, add[][2] = {{0, 0}, {0, 2}, {0, 4}, {0, 1}, {0, 3}}, land[64] = {0}, count = 0;
+    int dr[] = {1, -1, 0, 0}, dc[] = {0, 0, 1, -1};
+    for (int i = 0; i < R * C; i++) parent[i] = i;
+    for (int i = 0; i < 5; i++) {
+        int r = add[i][0], c = add[i][1], id = r * C + c;
+        if (!land[id]) {
+            land[id] = 1; count++;
+            for (int d = 0; d < 4; d++) {
+                int nr = r + dr[d], nc = c + dc[d];
+                if (nr < 0 || nr >= R || nc < 0 || nc >= C || !land[nr * C + nc]) continue;
+                int a = find(id), b = find(nr * C + nc);
+                if (a != b) { parent[a] = b; count--; }
+            }
+        }
+        printf("%d ", count);
+    }
+    printf("\n");
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <numeric>
+#include <set>
+#include <utility>
+#include <vector>
+using namespace std;
+
+vector<int> islands_over_time(int R, int C, const vector<pair<int, int>>& positions) {
+    vector<int> parent(R * C), out;
+    iota(parent.begin(), parent.end(), 0);
+    auto find = [&](int x) { while (parent[x] != x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; };
+    set<pair<int, int>> land;
+    int count = 0;
+    for (auto [r, c] : positions) {
+        if (land.insert({r, c}).second) {
+            count++;
+            for (auto [nr, nc] : vector<pair<int, int>>{{r + 1, c}, {r - 1, c}, {r, c + 1}, {r, c - 1}}) {
+                if (!land.count({nr, nc})) continue;
+                int a = find(r * C + c), b = find(nr * C + nc);
+                if (a != b) { parent[a] = b; count--; }
+            }
+        }
+        out.push_back(count);
+    }
+    return out;
+}
+
+int main() {
+    for (int x : islands_over_time(1, 5, {{0, 0}, {0, 2}, {0, 4}, {0, 1}, {0, 3}})) printf("%d ", x);
+    printf("\n");
+}
+```
+
+```python
+def islands_over_time(R, C, positions):
+    parent = list(range(R * C))
+
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    land, count, out = set(), 0, []
+    for r, c in positions:
+        if (r, c) not in land:
+            land.add((r, c))
+            count += 1
+            for nr, nc in ((r + 1, c), (r - 1, c), (r, c + 1), (r, c - 1)):
+                if (nr, nc) in land:
+                    a, b = find(r * C + c), find(nr * C + nc)
+                    if a != b:
+                        parent[a] = b
+                        count -= 1
+        out.append(count)
+    return out
+
+
+print(*islands_over_time(1, 5, [(0, 0), (0, 2), (0, 4), (0, 1), (0, 3)]), "")
+```
+
+```text
+1 2 3 2 1 
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'How do you tell whether items a and b are in the same group?', o:['compare parent[a] and parent[b]','compare find(a) and find(b)','check size[a] == size[b]','search the whole array'], a:1, w:'Only the roots name the groups; parents can differ within one group.'},
+{q:'Union by size hangs which tree under which?', o:['larger under smaller','smaller under larger','always the second under the first','at random'], a:1, w:'That way a node gets deeper only when its tree at least doubles, so height stays at most log2 n.'},
+{q:'What does path compression do?', o:['deletes nodes','points every node on a find path directly at the root','merges all groups','sorts the parent array'], a:1, w:'Later finds on those nodes take one step.'},
+{q:'With both tricks, the amortised cost per operation is', o:['O(1) exactly','O(α(n)), at most about 4 in practice','O(log n)','O(n)'], a:1, w:'α is the inverse Ackermann function, which grows unimaginably slowly.'},
+{q:'Which operation does union-find NOT support cheaply?', o:['merging two groups','checking if two items are together','splitting a group in two','counting groups'], a:2, w:'Unions cannot be undone without extra machinery.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Group sizes.** After a series of unions, how do you report the size of the largest group, and keep it up to date as unions happen?
+
+<details>
+<summary>Answer</summary>
+
+The size array already holds each root's group size. Keep a running maximum: after each successful union, compare the new root's size with it. O(1) extra per union.
+
+</details>
+
+**2. Accounts merge.** Each account is a name and a list of emails; two accounts belong to the same person if they share any email. How does union-find solve it?
+
+<details>
+<summary>Answer</summary>
+
+Give each email an id. For each account, union all its emails with the account's first email. Then group emails by their root and attach the owner's name. O(total emails × α).
+
+</details>
+
+**3. Offline connectivity.** Edges are removed one by one and after each removal you must report the number of components. Union-find can't remove edges. What's the trick?
+
+<details>
+<summary>Answer</summary>
+
+Process the removals in reverse: start from the final graph (all edges that are never removed), and add the removed edges back from last to first, recording the component count before each addition. Reverse the recorded answers. Removals become unions.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+Back to paths, now with weights. When edges have lengths, BFS's "fewest edges" is no longer "shortest". The next stop's Dijkstra's algorithm replaces BFS's queue with a priority queue and finds shortest paths with any non-negative weights.

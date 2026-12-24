@@ -1,0 +1,706 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Euler paths and circuits"
+module: f14
+meta: about 45 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "Can you draw a figure without lifting your pen or going over any line twice? That's an Euler path: a walk that uses every edge exactly once. Euler answered it in 1736 with a rule about degrees that you can check in a moment, and Hierholzer's algorithm finds the path in linear time. The same idea rebuilds a travel itinerary from a pile of tickets, puts DNA fragments back together, and produces the shortest string that contains every code for a combination lock."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>Every edge once
+
+<Fig name="f14-euler" wide caption="<b>Left:</b> a house shape with a cross inside. Vertices 2 and 3 have odd degree (3 lines meet there); all others are even. So an Euler path exists, from 2 to 3, and the labels show one in order. <b>Right:</b> a de Bruijn graph. Each vertex is a 2-digit state; each edge adds a digit and keeps the last two. Walking every edge once writes a string containing every 3-digit binary code exactly once." />
+
+Three ideas carry this stop:
+
+1. **Degrees decide.** In a two-way graph whose edges are all in one connected piece, an Euler circuit (ending where it started) exists exactly when every degree is even; an Euler path exists exactly when zero or two vertices have odd degree, and it must run between those two. Every pass through a vertex uses two of its edges, so only the ends can be odd.
+2. **One-way graphs balance in and out.** For a circuit, every vertex needs in-degree = out-degree. For a path, one vertex has one extra out (the start), one has one extra in (the end), and the rest balance.
+3. **Hierholzer: walk until stuck, then back up.** Walk unused edges until you're stuck; you're at the end. Back up along the walk, and whenever a vertex still has unused edges, walk a detour from there. Writing vertices down as you back out of them gives the route in reverse.
+
+## <span class="sec-tag">The idea</span>Hierholzer's algorithm
+
+```text
+stack = [start];  route = []
+while stack not empty:
+    u = top of stack
+    if u has an unused edge (u, v):
+        mark it used; push v               # keep walking
+    else:
+        pop u; append it to route          # stuck here: u comes next from the end
+reverse route
+check that route used every edge (otherwise the graph was disconnected)
+```
+
+Each edge is pushed once and each vertex popped once per edge, so it runs in O(*V* + *E*). Choose the start well: an odd vertex (two-way) or the vertex with one extra out-edge (one-way), otherwise any vertex with edges.
+
+### Picking the smallest route
+
+If there are several Euler paths and you want the one that is smallest in dictionary order, always take the smallest unused edge first. Hierholzer's back-out order still guarantees every edge is used, and the result is the smallest valid route.
+
+### De Bruijn sequences
+
+To test every *n*-digit code on a lock that opens as soon as the last *n* digits typed are right, you don't need to type *n* × *k*ⁿ digits. Make a vertex for each (*n* − 1)-digit state and an edge for each digit, from the state to "state without its first digit, plus the new digit". Each vertex has *k* edges in and *k* out, so there's an Euler circuit, and it spells a string of length *k*ⁿ + *n* − 1 containing every code once.
+
+<Callout kind="core" title="Euler versus Hamilton">
+Using every *edge* once is easy: check degrees, run Hierholzer. Visiting every *vertex* once (a Hamiltonian path) sounds similar but has no known fast algorithm at all; it's NP-complete. The Practice line returns to it with bitmask DP for small graphs.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Walking, getting stuck, backing out
+
+<Viz kind="euler" args="0-1 1-2 2-3 3-4 4-0 1-3 1-4 2-4" caption="Edges turn blue as they're used; labels show the order the walk took them. When the current vertex has no unused edges, it's written down and the walk backs up. Try one-way edges a>b b>c c>a a>d, or a star 0-1 0-2 0-3 that has no Euler path." />
+
+## <span class="sec-tag">The code</span>Paths, itineraries and lock codes
+
+<Code title="1. An Euler path through the house, two-way edges">
+
+```c
+#include <stdio.h>
+
+#define N 5
+#define M 8
+int E[M][2] = {{0, 1}, {1, 2}, {2, 3}, {3, 4}, {4, 0}, {1, 3}, {1, 4}, {2, 4}};
+
+int main(void) {
+    int deg[N] = {0}, used[M] = {0}, ptr[N] = {0};
+    for (int i = 0; i < M; i++) { deg[E[i][0]]++; deg[E[i][1]]++; }
+    int start = 0, odd = 0;
+    printf("degrees:");
+    for (int v = 0; v < N; v++) {
+        printf(" %d", deg[v]);
+        if (deg[v] % 2) { if (!odd) start = v; odd++; }
+    }
+    printf("\nodd vertices: %d, so ", odd);
+    if (odd != 0 && odd != 2) { printf("no Euler path\n"); return 0; }
+    printf("start at %d\n", start);
+
+    int stack[M + 1], sp = 0, route[M + 1], rn = 0;
+    stack[sp++] = start;
+    while (sp) {
+        int u = stack[sp - 1];
+        while (ptr[u] < M && (used[ptr[u]] || (E[ptr[u]][0] != u && E[ptr[u]][1] != u))) ptr[u]++;   // next unused edge at u
+        if (ptr[u] == M) { route[rn++] = stack[--sp]; continue; }                                  // stuck: write u down
+        int i = ptr[u];
+        used[i] = 1;
+        stack[sp++] = E[i][0] == u ? E[i][1] : E[i][0];
+    }
+    if (rn != M + 1) { printf("the edges are not all connected\n"); return 0; }
+    printf("route:");
+    while (rn) printf(" %d", route[--rn]);
+    printf("\n");
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <utility>
+#include <vector>
+using namespace std;
+
+int main() {
+    int n = 5;
+    vector<pair<int, int>> E{{0, 1}, {1, 2}, {2, 3}, {3, 4}, {4, 0}, {1, 3}, {1, 4}, {2, 4}};
+    vector<vector<pair<int, int>>> adj(n);                 // (neighbour, edge id)
+    for (int i = 0; i < (int)E.size(); i++) { adj[E[i].first].push_back({E[i].second, i}); adj[E[i].second].push_back({E[i].first, i}); }
+    printf("degrees:");
+    int start = 0, odd = 0;
+    for (int v = 0; v < n; v++) {
+        printf(" %d", (int)adj[v].size());
+        if (adj[v].size() % 2) { if (!odd) start = v; odd++; }
+    }
+    printf("\nodd vertices: %d, so ", odd);
+    if (odd != 0 && odd != 2) { printf("no Euler path\n"); return 0; }
+    printf("start at %d\n", start);
+
+    vector<bool> used(E.size());
+    vector<size_t> ptr(n);
+    vector<int> st{start}, route;
+    while (!st.empty()) {
+        int u = st.back();
+        while (ptr[u] < adj[u].size() && used[adj[u][ptr[u]].second]) ptr[u]++;
+        if (ptr[u] == adj[u].size()) { route.push_back(u); st.pop_back(); continue; }
+        auto [v, i] = adj[u][ptr[u]];
+        used[i] = true;
+        st.push_back(v);
+    }
+    if (route.size() != E.size() + 1) { printf("the edges are not all connected\n"); return 0; }
+    reverse(route.begin(), route.end());
+    printf("route:");
+    for (int v : route) printf(" %d", v);
+    printf("\n");
+}
+```
+
+```python
+n = 5
+E = [(0, 1), (1, 2), (2, 3), (3, 4), (4, 0), (1, 3), (1, 4), (2, 4)]
+adj = [[] for _ in range(n)]              # (neighbour, edge id)
+for i, (u, v) in enumerate(E):
+    adj[u].append((v, i))
+    adj[v].append((u, i))
+
+deg = [len(a) for a in adj]
+odd = [v for v in range(n) if deg[v] % 2]
+print("degrees:", *deg)
+if len(odd) not in (0, 2):
+    print(f"odd vertices: {len(odd)}, so no Euler path")
+else:
+    start = odd[0] if odd else 0
+    print(f"odd vertices: {len(odd)}, so start at {start}")
+    used, ptr, stack, route = [False] * len(E), [0] * n, [start], []
+    while stack:
+        u = stack[-1]
+        while ptr[u] < len(adj[u]) and used[adj[u][ptr[u]][1]]:
+            ptr[u] += 1                   # skip edges already walked
+        if ptr[u] == len(adj[u]):
+            route.append(stack.pop())     # stuck: write u down
+        else:
+            v, i = adj[u][ptr[u]]
+            used[i] = True
+            stack.append(v)
+    if len(route) != len(E) + 1:
+        print("the edges are not all connected")
+    else:
+        print("route:", *reversed(route))
+```
+
+```text
+degrees: 2 4 3 3 4
+odd vertices: 2, so start at 2
+route: 2 1 0 4 3 2 4 1 3
+```
+
+</Code>
+
+The `ptr` array is what keeps this linear: each vertex remembers how far through its edge list it has looked, so no edge is examined twice.
+
+<Code title="2. Rebuilding an itinerary, and a de Bruijn sequence for a lock">
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+char T[][2][4] = {{"DAC", "KTM"}, {"DAC", "CCU"}, {"CCU", "DAC"}, {"KTM", "DEL"}, {"DEL", "DAC"}, {"DAC", "BKK"}};
+#define NT 6
+
+void itinerary(const char *start) {
+    int used[NT] = {0}, sp = 0, rn = 0;
+    const char *stack[NT + 1], *route[NT + 1];
+    stack[sp++] = start;
+    while (sp) {
+        const char *u = stack[sp - 1];
+        int best = -1;
+        for (int i = 0; i < NT; i++)                        // the alphabetically smallest unused ticket from u
+            if (!used[i] && strcmp(T[i][0], u) == 0 && (best < 0 || strcmp(T[i][1], T[best][1]) < 0)) best = i;
+        if (best < 0) { route[rn++] = stack[--sp]; continue; }
+        used[best] = 1;
+        stack[sp++] = T[best][1];
+    }
+    printf("itinerary:");
+    while (rn) printf(" %s", route[--rn]);
+    printf("\n");
+}
+
+void de_bruijn(int k, int n) {                              // states are (n-1)-digit numbers in base k
+    int m = 1;
+    for (int i = 0; i < n - 1; i++) m *= k;
+    int ptr[1000] = {0}, sx[2000], sd[2000], sp = 0, out[2000], on = 0;
+    sx[sp] = 0; sd[sp++] = -1;
+    while (sp) {
+        int x = sx[sp - 1];
+        if (ptr[x] < k) {                                   // next digit not yet used from this state
+            int d = ptr[x]++;
+            sx[sp] = (x * k + d) % m; sd[sp++] = d;
+        } else {
+            if (sd[--sp] >= 0) out[on++] = sd[sp];
+        }
+    }
+    printf("lock codes of %d digits from 0-%d: ", n, k - 1);
+    for (int i = 0; i < n - 1; i++) printf("0");
+    while (on) printf("%d", out[--on]);
+    printf("  (length %d)\n", m * k + n - 1);
+}
+
+int main(void) {
+    itinerary("DAC");
+    de_bruijn(2, 3);
+    de_bruijn(3, 2);
+    de_bruijn(2, 4);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <map>
+#include <string>
+#include <utility>
+#include <vector>
+using namespace std;
+
+void itinerary(vector<pair<string, string>> tickets, const string& start) {
+    map<string, vector<string>> next;
+    sort(tickets.rbegin(), tickets.rend());                  // largest first, so popping from the back gives the smallest
+    for (auto& [a, b] : tickets) next[a].push_back(b);
+    vector<string> st{start}, route;
+    while (!st.empty()) {
+        auto& out = next[st.back()];
+        if (out.empty()) { route.push_back(st.back()); st.pop_back(); continue; }
+        string v = out.back();
+        out.pop_back();
+        st.push_back(v);
+    }
+    reverse(route.begin(), route.end());
+    printf("itinerary:");
+    for (auto& r : route) printf(" %s", r.c_str());
+    printf("\n");
+}
+
+void de_bruijn(int k, int n) {
+    int m = 1;
+    for (int i = 0; i < n - 1; i++) m *= k;
+    vector<int> ptr(m), out;
+    vector<pair<int, int>> st{{0, -1}};                     // (state, digit used to get here)
+    while (!st.empty()) {
+        int x = st.back().first;
+        if (ptr[x] < k) { int d = ptr[x]++; st.push_back({(x * k + d) % m, d}); }
+        else { if (st.back().second >= 0) out.push_back(st.back().second); st.pop_back(); }
+    }
+    string s(n - 1, '0');
+    for (auto it = out.rbegin(); it != out.rend(); ++it) s += char('0' + *it);
+    printf("lock codes of %d digits from 0-%d: %s  (length %d)\n", n, k - 1, s.c_str(), (int)s.size());
+}
+
+int main() {
+    itinerary({{"DAC", "KTM"}, {"DAC", "CCU"}, {"CCU", "DAC"}, {"KTM", "DEL"}, {"DEL", "DAC"}, {"DAC", "BKK"}}, "DAC");
+    de_bruijn(2, 3);
+    de_bruijn(3, 2);
+    de_bruijn(2, 4);
+}
+```
+
+```python
+from collections import defaultdict
+
+
+def itinerary(tickets, start):
+    nxt = defaultdict(list)
+    for a, b in sorted(tickets, reverse=True):   # largest first, so pop() gives the smallest
+        nxt[a].append(b)
+    stack, route = [start], []
+    while stack:
+        if nxt[stack[-1]]:
+            stack.append(nxt[stack[-1]].pop())
+        else:
+            route.append(stack.pop())
+    print("itinerary:", *reversed(route))
+
+
+def de_bruijn(k, n):
+    m = k ** (n - 1)                      # states are (n-1)-digit numbers in base k
+    ptr, stack, out = [0] * m, [(0, -1)], []
+    while stack:
+        x, d = stack[-1]
+        if ptr[x] < k:                    # next digit not yet used from this state
+            e = ptr[x]
+            ptr[x] += 1
+            stack.append(((x * k + e) % m, e))
+        else:
+            stack.pop()
+            if d >= 0:
+                out.append(d)
+    s = "0" * (n - 1) + "".join(map(str, reversed(out)))
+    print(f"lock codes of {n} digits from 0-{k - 1}: {s}  (length {len(s)})")
+
+
+itinerary([("DAC", "KTM"), ("DAC", "CCU"), ("CCU", "DAC"), ("KTM", "DEL"), ("DEL", "DAC"), ("DAC", "BKK")], "DAC")
+de_bruijn(2, 3)
+de_bruijn(3, 2)
+de_bruijn(2, 4)
+```
+
+```text
+itinerary: DAC CCU DAC KTM DEL DAC BKK
+lock codes of 3 digits from 0-1: 0001011100  (length 10)
+lock codes of 2 digits from 0-2: 0010211220  (length 10)
+lock codes of 4 digits from 0-1: 0000100110101111000  (length 19)
+```
+
+</Code>
+
+Taking the smallest ticket first would send you DAC → BKK straight away and strand you there with five tickets unused. Hierholzer also flies to BKK first, but gets stuck there, so BKK is written down first and ends up last in the route; the detours from DAC fill in everything before it.
+
+## <span class="sec-tag">Costs at a glance</span>Linear, with a good pointer
+
+| Task | Time | Check first |
+|---|---|---|
+| Euler test (two-way) | O(*V* + *E*) | 0 or 2 odd degrees, edges connected |
+| Euler test (one-way) | O(*V* + *E*) | in = out, except one +1 / −1 pair |
+| Hierholzer | O(*V* + *E*) | keep a pointer per vertex |
+| Smallest route | O(*E* log *E*) | sort each vertex's edges |
+| De Bruijn sequence | O(*k*ⁿ) | the answer itself has that length |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="Can it be drawn in one stroke?">
+
+Write `one_stroke(n, edges)` for a two-way graph on `0..n−1` (self-loops allowed). Return whether some walk uses every edge exactly once. Vertices with no edges don't matter.
+
+```python
+def one_stroke(n, edges):
+    deg = [0] * n
+    for u, v in edges:
+        deg[u] += 1
+        deg[v] += 1
+    return sum(d % 2 for d in deg) in (0, 2)
+```
+
+```python
+one_stroke(5, [(0, 1), (1, 2), (2, 3), (3, 4), (4, 0), (1, 3), (1, 4), (2, 4)]) ==> True
+one_stroke(4, [(0, 1), (1, 2), (2, 3), (3, 0), (0, 2), (1, 3)]) ==> False
+one_stroke(6, [(0, 1), (1, 2), (2, 0), (3, 4), (4, 5), (5, 3)]) ==> False
+one_stroke(3, []) ==> True
+one_stroke(7, [(0, 1), (1, 2), (2, 0), (5, 5)]) ==> False
+one_stroke(5, [(0, 1), (1, 2), (2, 0)]) ==> True
+```
+
+<details>
+<summary>Solution</summary>
+
+Check both conditions: zero or two odd degrees, and all edges in one connected piece (union-find over the edge ends, ignoring isolated vertices). The starter forgets connectivity, so two separate triangles pass its degree test.
+
+<Code title="Can it be drawn in one stroke: solution">
+
+```c
+#include <stdio.h>
+
+int par[16];
+int find(int x) { while (par[x] != x) x = par[x] = par[par[x]]; return x; }
+
+int main(void) {
+    int n = 6, m = 6, E[][2] = {{0, 1}, {1, 2}, {2, 0}, {3, 4}, {4, 5}, {5, 3}}, deg[16] = {0};
+    for (int i = 0; i < n; i++) par[i] = i;
+    for (int i = 0; i < m; i++) { deg[E[i][0]]++; deg[E[i][1]]++; par[find(E[i][0])] = find(E[i][1]); }
+    int odd = 0, root = -1, ok = 1;
+    for (int v = 0; v < n; v++) {
+        odd += deg[v] % 2;
+        if (deg[v]) { if (root < 0) root = find(v); else if (find(v) != root) ok = 0; }
+    }
+    printf("%s\n", ok && (odd == 0 || odd == 2) ? "True" : "False");
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <numeric>
+#include <set>
+#include <utility>
+#include <vector>
+using namespace std;
+
+bool one_stroke(int n, const vector<pair<int, int>>& E) {
+    vector<int> p(n), deg(n);
+    iota(p.begin(), p.end(), 0);
+    auto find = [&](int x) { while (p[x] != x) x = p[x] = p[p[x]]; return x; };
+    for (auto [u, v] : E) { deg[u]++; deg[v]++; p[find(u)] = find(v); }
+    int odd = 0;
+    set<int> roots;
+    for (int v = 0; v < n; v++) { odd += deg[v] % 2; if (deg[v]) roots.insert(find(v)); }
+    return roots.size() <= 1 && (odd == 0 || odd == 2);
+}
+
+int main() { printf("%s\n", one_stroke(6, {{0, 1}, {1, 2}, {2, 0}, {3, 4}, {4, 5}, {5, 3}}) ? "True" : "False"); }
+```
+
+```python
+def one_stroke(n, edges):
+    par, deg = list(range(n)), [0] * n
+
+    def find(x):
+        while par[x] != x:
+            par[x] = par[par[x]]
+            x = par[x]
+        return x
+
+    for u, v in edges:
+        deg[u] += 1
+        deg[v] += 1
+        par[find(u)] = find(v)
+    pieces = {find(v) for v in range(n) if deg[v] > 0}
+    return len(pieces) <= 1 and sum(d % 2 for d in deg) in (0, 2)
+
+
+print(one_stroke(6, [(0, 1), (1, 2), (2, 0), (3, 4), (4, 5), (5, 3)]))
+```
+
+```text
+False
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="Rebuild the itinerary">
+
+`tickets` is a list of one-way trips `(from, to)`. Starting at `start`, use every ticket exactly once; a valid route is guaranteed. If several routes work, return the one that comes first in dictionary order (as a list of stops).
+
+```python
+def itinerary(tickets, start):
+    options = {}
+    for a, b in sorted(tickets):
+        options.setdefault(a, []).append(b)
+    route = [start]
+    while options.get(route[-1]):
+        route.append(options[route[-1]].pop(0))
+    return route
+```
+
+```python
+itinerary([("DAC", "KTM"), ("DAC", "CCU"), ("CCU", "DAC"), ("KTM", "DEL"), ("DEL", "DAC"), ("DAC", "BKK")], "DAC") ==> ["DAC", "CCU", "DAC", "KTM", "DEL", "DAC", "BKK"]
+itinerary([("A", "B"), ("A", "C"), ("C", "A")], "A") ==> ["A", "C", "A", "B"]
+itinerary([("A", "B"), ("B", "C"), ("C", "A"), ("A", "D")], "A") ==> ["A", "B", "C", "A", "D"]
+itinerary([("X", "Y")], "X") ==> ["X", "Y"]
+itinerary([("P", "Q"), ("Q", "P"), ("P", "R"), ("R", "S"), ("S", "P"), ("P", "Q"), ("Q", "R")], "P") ==> ["P", "Q", "P", "Q", "R", "S", "P", "R"]
+```
+
+<details>
+<summary>Solution</summary>
+
+Hierholzer, always taking the smallest unused ticket. The starter takes the smallest ticket and never looks back, so from A it flies to B and is stuck with A → C → A unused.
+
+<Code title="Rebuild the itinerary: solution">
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+int main(void) {
+    const char *T[][2] = {{"A", "B"}, {"A", "C"}, {"C", "A"}};
+    int nt = 3, used[3] = {0}, sp = 0, rn = 0;
+    const char *st[4], *route[4];
+    st[sp++] = "A";
+    while (sp) {
+        int best = -1;
+        for (int i = 0; i < nt; i++)
+            if (!used[i] && !strcmp(T[i][0], st[sp - 1]) && (best < 0 || strcmp(T[i][1], T[best][1]) < 0)) best = i;
+        if (best < 0) { route[rn++] = st[--sp]; continue; }
+        used[best] = 1;
+        st[sp++] = T[best][1];
+    }
+    while (rn) printf("%s ", route[--rn]);
+    printf("\n");
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <map>
+#include <string>
+#include <utility>
+#include <vector>
+using namespace std;
+
+vector<string> itinerary(vector<pair<string, string>> T, const string& start) {
+    map<string, vector<string>> nxt;
+    sort(T.rbegin(), T.rend());
+    for (auto& [a, b] : T) nxt[a].push_back(b);
+    vector<string> st{start}, route;
+    while (!st.empty()) {
+        auto& out = nxt[st.back()];
+        if (out.empty()) { route.push_back(st.back()); st.pop_back(); }
+        else { string v = out.back(); out.pop_back(); st.push_back(v); }
+    }
+    reverse(route.begin(), route.end());
+    return route;
+}
+
+int main() {
+    for (auto& s : itinerary({{"A", "B"}, {"A", "C"}, {"C", "A"}}, "A")) printf("%s ", s.c_str());
+    printf("\n");
+}
+```
+
+```python
+def itinerary(tickets, start):
+    nxt = {}
+    for a, b in sorted(tickets, reverse=True):
+        nxt.setdefault(a, []).append(b)
+    stack, route = [start], []
+    while stack:
+        if nxt.get(stack[-1]):
+            stack.append(nxt[stack[-1]].pop())
+        else:
+            route.append(stack.pop())
+    return route[::-1]
+
+
+print(*itinerary([("A", "B"), ("A", "C"), ("C", "A")], "A"), "")
+```
+
+```text
+A C A B 
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Crack the lock">
+
+A lock opens as soon as the last `n` digits typed match its code, and each digit is between 0 and `k − 1`. Write `crack(k, n)` returning a shortest string of digits that contains every possible code. (Any correct shortest answer is accepted.)
+
+```python
+def crack(k, n):
+    from itertools import product
+    return "".join("".join(map(str, code)) for code in product(range(k), repeat=n))
+```
+
+```python
+ok = lambda s, k, n: len(s) == k ** n + n - 1 and len({s[i:i + n] for i in range(len(s) - n + 1)}) == k ** n and set(s) <= set("0123456789"[:k])
+ok(crack(2, 3), 2, 3) ==> True
+ok(crack(2, 1), 2, 1) ==> True
+ok(crack(3, 2), 3, 2) ==> True
+ok(crack(10, 2), 10, 2) ==> True
+ok(crack(2, 5), 2, 5) ==> True
+ok(crack(4, 3), 4, 3) ==> True
+```
+
+<details>
+<summary>Solution</summary>
+
+Build the de Bruijn graph on (*n* − 1)-digit states and find an Euler circuit with Hierholzer; the digits on its edges, after *n* − 1 leading zeros, are the answer, of length *k*ⁿ + *n* − 1. The starter types every code separately, *n* times longer than needed.
+
+<Code title="Crack the lock: solution">
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    int k = 3, n = 2, m = 1;
+    for (int i = 0; i < n - 1; i++) m *= k;
+    int ptr[64] = {0}, sx[256], sd[256], sp = 0, out[256], on = 0;
+    sx[sp] = 0; sd[sp++] = -1;
+    while (sp) {
+        int x = sx[sp - 1];
+        if (ptr[x] < k) { int d = ptr[x]++; sx[sp] = (x * k + d) % m; sd[sp++] = d; }
+        else if (sd[--sp] >= 0) out[on++] = sd[sp];
+    }
+    for (int i = 0; i < n - 1; i++) printf("0");
+    while (on) printf("%d", out[--on]);
+    printf("\n");
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <string>
+#include <utility>
+#include <vector>
+using namespace std;
+
+string crack(int k, int n) {
+    int m = 1;
+    for (int i = 0; i < n - 1; i++) m *= k;
+    vector<int> ptr(m), out;
+    vector<pair<int, int>> st{{0, -1}};
+    while (!st.empty()) {
+        int x = st.back().first;
+        if (ptr[x] < k) { int d = ptr[x]++; st.push_back({(x * k + d) % m, d}); }
+        else { if (st.back().second >= 0) out.push_back(st.back().second); st.pop_back(); }
+    }
+    string s(n - 1, '0');
+    for (auto it = out.rbegin(); it != out.rend(); ++it) s += char('0' + *it);
+    return s;
+}
+
+int main() { printf("%s\n", crack(3, 2).c_str()); }
+```
+
+```python
+def crack(k, n):
+    m = k ** (n - 1)
+    ptr, stack, out = [0] * m, [(0, -1)], []
+    while stack:
+        x, d = stack[-1]
+        if ptr[x] < k:
+            e = ptr[x]
+            ptr[x] += 1
+            stack.append(((x * k + e) % m, e))
+        else:
+            stack.pop()
+            if d >= 0:
+                out.append(d)
+    return "0" * (n - 1) + "".join(map(str, reversed(out)))
+
+
+print(crack(3, 2))
+```
+
+```text
+0010211220
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'A connected two-way graph has an Euler circuit exactly when', o:['it has no cycles','every vertex has even degree','exactly two vertices have odd degree','it is bipartite'], a:1, w:'Each visit uses one edge in and one out.'},
+{q:'If exactly two vertices have odd degree, an Euler path', o:['does not exist','exists and must start and end at those two','starts anywhere','is a circuit'], a:1, w:'Only the ends of a path can have an unpaired edge.'},
+{q:'In a one-way graph, the start of an Euler path has', o:['in-degree = out-degree','one more out-edge than in-edges','no out-edges','the most edges'], a:1, w:'It leaves once more than it arrives.'},
+{q:'Hierholzer\'s algorithm writes a vertex into the route when', o:['it is first reached','it has no unused edges left','it has odd degree','the stack is empty'], a:1, w:'The route comes out in reverse.'},
+{q:'The shortest string containing every 3-digit binary code has length', o:['8','10','24','11'], a:1, w:'kⁿ + n − 1 = 8 + 2.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Fewest strokes.** A connected figure has 6 vertices of odd degree. How many separate pen strokes are needed to draw it, at minimum?
+
+<details>
+<summary>Answer</summary>
+
+3. Each stroke can "fix" two odd vertices (its two ends), so with 2*k* odd vertices you need *k* strokes. Equivalently, add *k* − 1 imaginary edges pairing up odd vertices, find one Euler path, and lift the pen at the imaginary edges.
+
+</details>
+
+**2. The postman.** A postman must walk every street at least once and return home, as short as possible. When is the answer simply the total street length?
+
+<details>
+<summary>Answer</summary>
+
+When every junction has even degree: then an Euler circuit walks each street exactly once. Otherwise some streets must be walked twice; the "Chinese postman" solution pairs up the odd junctions with shortest paths (a minimum-weight matching) and repeats those.
+
+</details>
+
+**3. Genome assembly.** You have every 3-letter piece of an unknown DNA string. How does this lesson rebuild the string?
+
+<details>
+<summary>Answer</summary>
+
+Make a vertex for each 2-letter overlap and an edge for each 3-letter piece, from its first two letters to its last two. An Euler path through this graph spells a string containing every piece exactly once, the same construction as the de Bruijn sequence, and the basis of real genome assemblers.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+The last stop on the Graphs line returns to shortest paths on maps. A* is Dijkstra with a sense of direction: a heuristic estimate of the distance still to go lets it explore far fewer squares, and it also solves sliding puzzles.

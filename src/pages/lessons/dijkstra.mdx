@@ -1,0 +1,859 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Dijkstra's algorithm"
+module: f6
+meta: about 60 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "When roads have lengths, the route with the fewest roads isn't necessarily the shortest. Dijkstra's algorithm finds shortest paths from one start to every vertex when no edge is negative. It grows a set of settled vertices outward in order of distance, always settling the closest unsettled one next, with a priority queue to find it quickly. It's what a navigation app, a network router and a game's pathfinder run, in one form or another."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>Settle the closest, then relax its edges
+
+<Fig name="f6-dijkstra" wide caption="Shortest distances from A. The direct road A→B costs 4, but A→C→B costs 1 + 2 = 3, so the thick edges (the shortest-path tree) go through C. Vertices are settled in the order A, C, B, D, E, F: each time, the unsettled vertex with the smallest tentative distance." />
+
+Three ideas carry this stop:
+
+1. **Relaxation is the basic move.** If going to *u* and then along edge (*u*, *v*) with weight *w* beats the best known distance to *v*, update it: `dist[v] = dist[u] + w`. Every shortest-path algorithm is relaxation applied in some order.
+2. **Dijkstra's order: closest unsettled vertex first.** With non-negative weights, the closest unsettled vertex can't be improved later, because any other route to it would pass through a vertex at least as far away and then add a non-negative amount. So it is *settled*, and its edges are relaxed once.
+3. **A heap with lazy deletion.** Push (distance, vertex) whenever a distance improves; when popping, skip entries whose distance is out of date. That gives O((*V* + *E*) log *V*) with a binary heap, and is simpler than a heap with a decrease-key operation.
+
+## <span class="sec-tag">The idea</span>The algorithm, its proof and its limits
+
+```text
+dist = [∞] * V;  dist[s] = 0;  heap = [(0, s)]
+while heap:
+    d, u = pop the smallest
+    if d > dist[u]: continue                 # a stale entry: u was already settled with a smaller d
+    for (v, w) in out(u):
+        if d + w < dist[v]:
+            dist[v] = d + w;  parent[v] = u
+            push (dist[v], v)
+```
+
+### Why it is correct
+
+Suppose a popped vertex *u* had a shorter real path. Follow that path from *s*: it leaves the settled set at some edge (*x*, *y*). *y* already has `dist[y]` ≤ the real distance to *y* (it was relaxed from settled *x*), which is ≤ the real distance to *u* (weights are non-negative), which is < `dist[u]`. So *y* would have been popped before *u*. Contradiction.
+
+### Why negative edges break it
+
+The proof's middle step, "the rest of the path adds a non-negative amount", fails. Program 1 shows a three-vertex graph where an edge of weight −10 makes a settled vertex wrong. For negative weights use Bellman-Ford (next stop); for a DAG, the topological-order DP from stop 4 handles them fine.
+
+### Variations
+
+- **Single target**: stop when the target is popped; it is final.
+- **Grids**: each cell is a vertex, edges go to neighbours, and the weight is the cost of entering the neighbour.
+- **Other path costs**: anything that never decreases along a path works, such as "the largest single climb so far" (challenge 3) or "probability of success" turned into a cost with −log.
+- **A\*** (stop 15) adds an estimate of the remaining distance to the priority, so the search heads towards the target.
+
+<Callout kind="core" title="Dijkstra is BFS with a priority queue">
+If every weight is 1, the heap pops vertices in exactly BFS's order. With weights 0 and 1, the 0-1 BFS deque is a cheaper special case. With general non-negative weights, you need the heap.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Settling vertices one by one
+
+<Viz kind="dijkstra" args="A>B:4 A>C:1 C>B:2 B>D:1 C>D:5 D>E:3 E>F:1 D>F:6 C>E:8 start A" caption="Numbers above vertices are tentative distances; orange is the vertex being settled, green ones are final. Blue edges are the current best route to each vertex. Try making C>B cost 5 and see the route through C disappear." />
+
+## <span class="sec-tag">The code</span>Dijkstra with a heap
+
+<Code title="1. Shortest distances and routes, stale heap entries, and what a negative edge does">
+
+```c
+#include <limits.h>
+#include <stdio.h>
+
+#define V 6
+#define INF INT_MAX
+
+// a small binary heap of (distance, vertex) pairs
+typedef struct { int d, v; } Item;
+Item heap[64]; int hn;
+void push(int d, int v) {
+    int i = hn++; heap[i] = (Item){d, v};
+    while (i > 0 && heap[(i - 1) / 2].d > heap[i].d) { Item t = heap[i]; heap[i] = heap[(i - 1) / 2]; heap[(i - 1) / 2] = t; i = (i - 1) / 2; }
+}
+Item pop(void) {
+    Item top = heap[0]; heap[0] = heap[--hn];
+    for (int i = 0;;) {
+        int l = 2 * i + 1, m = i;
+        if (l < hn && heap[l].d < heap[m].d) m = l;
+        if (l + 1 < hn && heap[l + 1].d < heap[m].d) m = l + 1;
+        if (m == i) break;
+        Item t = heap[i]; heap[i] = heap[m]; heap[m] = t; i = m;
+    }
+    return top;
+}
+
+int adj[V][V], w[V][V], deg[V], dist[V], parent[V];
+
+void dijkstra(int n, int s, int *pops, int *stale) {
+    for (int i = 0; i < n; i++) { dist[i] = INF; parent[i] = -1; }
+    dist[s] = 0; hn = 0; push(0, s); *pops = *stale = 0;
+    while (hn) {
+        Item it = pop();
+        (*pops)++;
+        if (it.d > dist[it.v]) { (*stale)++; continue; }   // out of date: skip it
+        int u = it.v;
+        for (int k = 0; k < deg[u]; k++) {
+            int v = adj[u][k];
+            if (it.d + w[u][k] < dist[v]) { dist[v] = it.d + w[u][k]; parent[v] = u; push(dist[v], v); }
+        }
+    }
+}
+
+int main(void) {
+    const char *name = "ABCDEF";
+    int E[][3] = {{0, 1, 4}, {0, 2, 1}, {2, 1, 2}, {1, 3, 1}, {2, 3, 5}, {3, 4, 3}, {4, 5, 1}, {3, 5, 6}, {2, 4, 8}};
+    for (int i = 0; i < 9; i++) { int u = E[i][0]; adj[u][deg[u]] = E[i][1]; w[u][deg[u]++] = E[i][2]; }
+    int pops, stale;
+    dijkstra(V, 0, &pops, &stale);
+    for (int v = 0; v < V; v++) {
+        char path[V]; int n = 0;
+        for (int x = v; x != -1; x = parent[x]) path[n++] = name[x];
+        printf("%c: %d via", name[v], dist[v]);
+        while (n) printf(" %c", path[--n]);
+        printf("\n");
+    }
+    printf("heap pops %d, of which stale %d\n", pops, stale);
+
+    // a negative edge: settle-once Dijkstra gives B the wrong distance
+    int E2[][3] = {{0, 1, 1}, {0, 2, 5}, {2, 1, -10}}, done[3] = {0};
+    for (int i = 0; i < V; i++) deg[i] = 0;
+    for (int i = 0; i < 3; i++) { int u = E2[i][0]; adj[u][deg[u]] = E2[i][1]; w[u][deg[u]++] = E2[i][2]; }
+    for (int i = 0; i < 3; i++) dist[i] = INF;
+    dist[0] = 0; hn = 0; push(0, 0);
+    while (hn) {
+        Item it = pop();
+        if (done[it.v]) continue;
+        done[it.v] = 1;                                // settled for good
+        for (int k = 0; k < deg[it.v]; k++) {
+            int v = adj[it.v][k];
+            if (!done[v] && it.d + w[it.v][k] < dist[v]) { dist[v] = it.d + w[it.v][k]; push(dist[v], v); }
+        }
+    }
+    printf("with edge C->B of weight -10: Dijkstra says B = %d, but A->C->B costs %d\n", dist[1], 5 - 10);
+    return 0;
+}
+```
+
+```cpp
+#include <climits>
+#include <cstdio>
+#include <functional>
+#include <queue>
+#include <string>
+#include <tuple>
+#include <utility>
+#include <vector>
+using namespace std;
+
+using Graph = vector<vector<pair<int, int>>>;     // (to, weight)
+
+tuple<vector<int>, vector<int>, int, int> dijkstra(const Graph& g, int s) {
+    vector<int> dist(g.size(), INT_MAX), parent(g.size(), -1);
+    priority_queue<pair<int, int>, vector<pair<int, int>>, greater<pair<int, int>>> pq;
+    dist[s] = 0;
+    pq.push({0, s});
+    int pops = 0, stale = 0;
+    while (!pq.empty()) {
+        auto [d, u] = pq.top(); pq.pop();
+        pops++;
+        if (d > dist[u]) { stale++; continue; }
+        for (auto [v, w] : g[u])
+            if (d + w < dist[v]) { dist[v] = d + w; parent[v] = u; pq.push({dist[v], v}); }
+    }
+    return {dist, parent, pops, stale};
+}
+
+int main() {
+    string name = "ABCDEF";
+    Graph g(6);
+    for (auto [u, v, w] : vector<tuple<int, int, int>>{{0, 1, 4}, {0, 2, 1}, {2, 1, 2}, {1, 3, 1}, {2, 3, 5}, {3, 4, 3}, {4, 5, 1}, {3, 5, 6}, {2, 4, 8}})
+        g[u].push_back({v, w});
+    auto [dist, parent, pops, stale] = dijkstra(g, 0);
+    for (int v = 0; v < 6; v++) {
+        string path;
+        for (int x = v; x != -1; x = parent[x]) path = name[x] + path;
+        printf("%c: %d via", name[v], dist[v]);
+        for (char c : path) printf(" %c", c);
+        printf("\n");
+    }
+    printf("heap pops %d, of which stale %d\n", pops, stale);
+
+    Graph neg(3);
+    neg[0] = {{1, 1}, {2, 5}};
+    neg[2] = {{1, -10}};
+    vector<int> d(3, INT_MAX);
+    vector<bool> done(3, false);
+    priority_queue<pair<int, int>, vector<pair<int, int>>, greater<pair<int, int>>> pq;
+    d[0] = 0; pq.push({0, 0});
+    while (!pq.empty()) {
+        auto [du, u] = pq.top(); pq.pop();
+        if (done[u]) continue;
+        done[u] = true;
+        for (auto [v, w] : neg[u]) if (!done[v] && du + w < d[v]) { d[v] = du + w; pq.push({d[v], v}); }
+    }
+    printf("with edge C->B of weight -10: Dijkstra says B = %d, but A->C->B costs %d\n", d[1], 5 - 10);
+}
+```
+
+```python
+import heapq
+
+name = "ABCDEF"
+edges = [(0, 1, 4), (0, 2, 1), (2, 1, 2), (1, 3, 1), (2, 3, 5), (3, 4, 3), (4, 5, 1), (3, 5, 6), (2, 4, 8)]
+adj = [[] for _ in range(6)]
+for u, v, w in edges:
+    adj[u].append((v, w))
+
+
+def dijkstra(adj, s):
+    INF = float("inf")
+    dist, parent = [INF] * len(adj), [-1] * len(adj)
+    dist[s] = 0
+    heap, pops, stale = [(0, s)], 0, 0
+    while heap:
+        d, u = heapq.heappop(heap)
+        pops += 1
+        if d > dist[u]:                   # a stale entry: skip it
+            stale += 1
+            continue
+        for v, w in adj[u]:
+            if d + w < dist[v]:
+                dist[v], parent[v] = d + w, u
+                heapq.heappush(heap, (dist[v], v))
+    return dist, parent, pops, stale
+
+
+dist, parent, pops, stale = dijkstra(adj, 0)
+for v in range(6):
+    path, x = [], v
+    while x != -1:
+        path.append(name[x])
+        x = parent[x]
+    print(f"{name[v]}: {dist[v]} via", *reversed(path))
+print(f"heap pops {pops}, of which stale {stale}")
+
+neg = [[(1, 1), (2, 5)], [], [(1, -10)]]
+d, done, heap = [float("inf")] * 3, [False] * 3, [(0, 0)]
+d[0] = 0
+while heap:
+    du, u = heapq.heappop(heap)
+    if done[u]:
+        continue
+    done[u] = True                        # settled for good
+    for v, w in neg[u]:
+        if not done[v] and du + w < d[v]:
+            d[v] = du + w
+            heapq.heappush(heap, (d[v], v))
+print(f"with edge C->B of weight -10: Dijkstra says B = {d[1]}, but A->C->B costs {5 - 10}")
+```
+
+```text
+A: 0 via A
+B: 3 via A C B
+C: 1 via A C
+D: 4 via A C B D
+E: 7 via A C B D E
+F: 8 via A C B D E F
+heap pops 10, of which stale 4
+with edge C->B of weight -10: Dijkstra says B = 1, but A->C->B costs -5
+```
+
+</Code>
+
+Four of the ten heap entries were stale: vertices whose distance improved after they had already been pushed. Skipping them costs a pop each, but saves writing a heap that can change priorities in place.
+
+<Code title="2. The cheapest walk across a grid of costs, and network delay">
+
+```c
+#include <limits.h>
+#include <stdio.h>
+
+typedef struct { int d, r, c; } Item;
+Item heap[256]; int hn;
+void push(Item x) {
+    int i = hn++; heap[i] = x;
+    while (i > 0 && heap[(i - 1) / 2].d > heap[i].d) { Item t = heap[i]; heap[i] = heap[(i - 1) / 2]; heap[(i - 1) / 2] = t; i = (i - 1) / 2; }
+}
+Item pop(void) {
+    Item top = heap[0]; heap[0] = heap[--hn];
+    for (int i = 0;;) {
+        int l = 2 * i + 1, m = i;
+        if (l < hn && heap[l].d < heap[m].d) m = l;
+        if (l + 1 < hn && heap[l + 1].d < heap[m].d) m = l + 1;
+        if (m == i) break;
+        Item t = heap[i]; heap[i] = heap[m]; heap[m] = t; i = m;
+    }
+    return top;
+}
+
+int main(void) {
+    int g[3][5] = {{1, 9, 1, 1, 1}, {1, 9, 1, 9, 1}, {1, 1, 1, 9, 1}}, R = 3, C = 5, dist[3][5];
+    int dr[] = {1, -1, 0, 0}, dc[] = {0, 0, 1, -1};
+    for (int r = 0; r < R; r++) for (int c = 0; c < C; c++) dist[r][c] = INT_MAX;
+    dist[0][0] = g[0][0]; hn = 0; push((Item){g[0][0], 0, 0});
+    while (hn) {
+        Item it = pop();
+        if (it.d > dist[it.r][it.c]) continue;
+        for (int k = 0; k < 4; k++) {
+            int nr = it.r + dr[k], nc = it.c + dc[k];
+            if (nr < 0 || nr >= R || nc < 0 || nc >= C) continue;
+            if (it.d + g[nr][nc] < dist[nr][nc]) { dist[nr][nc] = it.d + g[nr][nc]; push((Item){dist[nr][nc], nr, nc}); }
+        }
+    }
+    printf("cheapest walk from top-left to bottom-right: %d\n", dist[R - 1][C - 1]);
+
+    // network delay: a signal leaves node 1; when has every node heard it?
+    int times[][3] = {{1, 2, 5}, {1, 3, 1}, {3, 4, 1}, {4, 2, 1}, {2, 5, 1}}, n = 5, d[6];
+    for (int i = 1; i <= n; i++) d[i] = INT_MAX;
+    d[1] = 0; hn = 0; push((Item){0, 1, 0});              // r holds the node here
+    while (hn) {
+        Item it = pop();
+        if (it.d > d[it.r]) continue;
+        for (int i = 0; i < 5; i++)
+            if (times[i][0] == it.r && it.d + times[i][2] < d[times[i][1]]) { d[times[i][1]] = it.d + times[i][2]; push((Item){d[times[i][1]], times[i][1], 0}); }
+    }
+    int worst = 0;
+    printf("arrival times:");
+    for (int i = 1; i <= n; i++) { printf(" %d", d[i]); if (d[i] > worst) worst = d[i]; }
+    printf("\nevery node has the signal after %d\n", worst);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <climits>
+#include <cstdio>
+#include <functional>
+#include <queue>
+#include <tuple>
+#include <utility>
+#include <vector>
+using namespace std;
+
+int main() {
+    vector<vector<int>> g{{1, 9, 1, 1, 1}, {1, 9, 1, 9, 1}, {1, 1, 1, 9, 1}};
+    int R = g.size(), C = g[0].size(), dr[] = {1, -1, 0, 0}, dc[] = {0, 0, 1, -1};
+    vector<vector<int>> dist(R, vector<int>(C, INT_MAX));
+    priority_queue<tuple<int, int, int>, vector<tuple<int, int, int>>, greater<tuple<int, int, int>>> pq;
+    dist[0][0] = g[0][0];
+    pq.push({g[0][0], 0, 0});
+    while (!pq.empty()) {
+        auto [d, r, c] = pq.top(); pq.pop();
+        if (d > dist[r][c]) continue;
+        for (int k = 0; k < 4; k++) {
+            int nr = r + dr[k], nc = c + dc[k];
+            if (nr < 0 || nr >= R || nc < 0 || nc >= C) continue;
+            if (d + g[nr][nc] < dist[nr][nc]) { dist[nr][nc] = d + g[nr][nc]; pq.push({dist[nr][nc], nr, nc}); }
+        }
+    }
+    printf("cheapest walk from top-left to bottom-right: %d\n", dist[R - 1][C - 1]);
+
+    int n = 5;
+    vector<vector<pair<int, int>>> adj(n + 1);
+    for (auto [u, v, w] : vector<tuple<int, int, int>>{{1, 2, 5}, {1, 3, 1}, {3, 4, 1}, {4, 2, 1}, {2, 5, 1}}) adj[u].push_back({v, w});
+    vector<int> d(n + 1, INT_MAX);
+    priority_queue<pair<int, int>, vector<pair<int, int>>, greater<pair<int, int>>> q;
+    d[1] = 0; q.push({0, 1});
+    while (!q.empty()) {
+        auto [du, u] = q.top(); q.pop();
+        if (du > d[u]) continue;
+        for (auto [v, w] : adj[u]) if (du + w < d[v]) { d[v] = du + w; q.push({d[v], v}); }
+    }
+    printf("arrival times:");
+    for (int i = 1; i <= n; i++) printf(" %d", d[i]);
+    printf("\nevery node has the signal after %d\n", *max_element(d.begin() + 1, d.end()));
+}
+```
+
+```python
+import heapq
+
+g = [[1, 9, 1, 1, 1], [1, 9, 1, 9, 1], [1, 1, 1, 9, 1]]
+R, C = len(g), len(g[0])
+INF = float("inf")
+dist = [[INF] * C for _ in range(R)]
+dist[0][0] = g[0][0]
+heap = [(g[0][0], 0, 0)]
+while heap:
+    d, r, c = heapq.heappop(heap)
+    if d > dist[r][c]:
+        continue
+    for nr, nc in ((r + 1, c), (r - 1, c), (r, c + 1), (r, c - 1)):
+        if 0 <= nr < R and 0 <= nc < C and d + g[nr][nc] < dist[nr][nc]:
+            dist[nr][nc] = d + g[nr][nc]                 # the cost of entering the cell
+            heapq.heappush(heap, (dist[nr][nc], nr, nc))
+print("cheapest walk from top-left to bottom-right:", dist[R - 1][C - 1])
+
+n = 5
+adj = {u: [] for u in range(1, n + 1)}
+for u, v, w in [(1, 2, 5), (1, 3, 1), (3, 4, 1), (4, 2, 1), (2, 5, 1)]:
+    adj[u].append((v, w))
+d = {u: INF for u in adj}
+d[1] = 0
+heap = [(0, 1)]
+while heap:
+    du, u = heapq.heappop(heap)
+    if du > d[u]:
+        continue
+    for v, w in adj[u]:
+        if du + w < d[v]:
+            d[v] = du + w
+            heapq.heappush(heap, (d[v], v))
+print("arrival times:", *(d[u] for u in range(1, n + 1)))
+print("every node has the signal after", max(d.values()))
+```
+
+```text
+cheapest walk from top-left to bottom-right: 11
+arrival times: 0 3 1 2 4
+every node has the signal after 4
+```
+
+</Code>
+
+The cheapest walk in the grid goes down the left side, along the bottom, up the middle column, across the top and down the right side: it has to move up and left at times, which is why a simple "only right or down" table can't find it.
+
+## <span class="sec-tag">Costs at a glance</span>The priority queue decides the cost
+
+| Version | Time | Best for |
+|---|---|---|
+| binary heap, lazy deletion | O((*V* + *E*) log *V*) | almost everything |
+| array scan for the minimum, no heap | O(*V*²) | dense graphs (*E* close to *V*²) |
+| Fibonacci heap | O(*E* + *V* log *V*) | theory; rarely faster in practice |
+| 0-1 BFS (weights 0 or 1) | O(*V* + *E*) | wall-breaking, toggles |
+| BFS (all weights equal) | O(*V* + *E*) | unweighted graphs |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="Network delay time">
+
+Nodes are numbered 1 to `n`. `times` holds directed edges `(u, v, w)`: a signal from u reaches v after w. A signal starts at node `k`. Write `network_delay(times, n, k)` returning when the last node receives it, or −1 if some node never does.
+
+```python
+from collections import deque
+
+def network_delay(times, n, k):
+    adj = [[] for _ in range(n + 1)]
+    for u, v, w in times:
+        adj[u].append((v, w))
+    arrive = [None] * (n + 1)
+    arrive[k] = 0
+    q = deque([k])
+    while q:
+        u = q.popleft()
+        for v, w in adj[u]:
+            if arrive[v] is None:
+                arrive[v] = arrive[u] + w
+                q.append(v)
+    if any(a is None for a in arrive[1:]):
+        return -1
+    return max(arrive[1:])
+```
+
+```python
+network_delay([(2, 1, 1), (2, 3, 1), (3, 4, 1)], 4, 2) ==> 2
+network_delay([(1, 2, 1)], 2, 1) ==> 1
+network_delay([(1, 2, 1)], 2, 2) ==> -1
+network_delay([(1, 2, 10), (1, 3, 1), (3, 2, 2)], 3, 1) ==> 3
+network_delay([(1, 2, 5), (1, 3, 1), (3, 4, 1), (4, 2, 1), (2, 5, 1)], 5, 1) ==> 4
+```
+
+<details>
+<summary>Solution</summary>
+
+Dijkstra from *k*; the answer is the largest distance. The starter is BFS: it keeps the first arrival time it finds, which is the route with the fewest hops, not the fastest.
+
+<Code title="Network delay time: solution">
+
+```c
+#include <limits.h>
+#include <stdio.h>
+
+int main(void) {
+    int t[][3] = {{1, 2, 10}, {1, 3, 1}, {3, 2, 2}}, m = 3, n = 3, k = 1, d[8], done[8] = {0};
+    for (int i = 1; i <= n; i++) d[i] = INT_MAX;
+    d[k] = 0;
+    for (int round = 0; round < n; round++) {        // the O(V^2) version: scan for the closest unsettled node
+        int u = -1;
+        for (int i = 1; i <= n; i++) if (!done[i] && d[i] != INT_MAX && (u < 0 || d[i] < d[u])) u = i;
+        if (u < 0) break;
+        done[u] = 1;
+        for (int i = 0; i < m; i++) if (t[i][0] == u && d[u] + t[i][2] < d[t[i][1]]) d[t[i][1]] = d[u] + t[i][2];
+    }
+    int worst = 0;
+    for (int i = 1; i <= n; i++) { if (d[i] == INT_MAX) { worst = -1; break; } if (d[i] > worst) worst = d[i]; }
+    printf("%d\n", worst);
+    return 0;
+}
+```
+
+```cpp
+#include <climits>
+#include <cstdio>
+#include <functional>
+#include <queue>
+#include <tuple>
+#include <utility>
+#include <vector>
+using namespace std;
+
+int network_delay(const vector<tuple<int, int, int>>& times, int n, int k) {
+    vector<vector<pair<int, int>>> adj(n + 1);
+    for (auto [u, v, w] : times) adj[u].push_back({v, w});
+    vector<int> d(n + 1, INT_MAX);
+    priority_queue<pair<int, int>, vector<pair<int, int>>, greater<pair<int, int>>> pq;
+    d[k] = 0; pq.push({0, k});
+    while (!pq.empty()) {
+        auto [du, u] = pq.top(); pq.pop();
+        if (du > d[u]) continue;
+        for (auto [v, w] : adj[u]) if (du + w < d[v]) { d[v] = du + w; pq.push({d[v], v}); }
+    }
+    int worst = 0;
+    for (int i = 1; i <= n; i++) { if (d[i] == INT_MAX) return -1; worst = max(worst, d[i]); }
+    return worst;
+}
+
+int main() { printf("%d\n", network_delay({{1, 2, 10}, {1, 3, 1}, {3, 2, 2}}, 3, 1)); }
+```
+
+```python
+import heapq
+
+
+def network_delay(times, n, k):
+    adj = [[] for _ in range(n + 1)]
+    for u, v, w in times:
+        adj[u].append((v, w))
+    INF = float("inf")
+    d = [INF] * (n + 1)
+    d[k] = 0
+    heap = [(0, k)]
+    while heap:
+        du, u = heapq.heappop(heap)
+        if du > d[u]:
+            continue
+        for v, w in adj[u]:
+            if du + w < d[v]:
+                d[v] = du + w
+                heapq.heappush(heap, (d[v], v))
+    worst = max(d[1:])
+    return -1 if worst == INF else worst
+
+
+print(network_delay([(1, 2, 10), (1, 3, 1), (3, 2, 2)], 3, 1))
+```
+
+```text
+3
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="The cheapest walk across a grid">
+
+`g` is a grid of positive costs. You start on the top-left cell and must reach the bottom-right one, moving up, down, left or right; the cost of a walk is the sum of every cell on it, including both ends. Write `cheapest_walk(g)`.
+
+```python
+def cheapest_walk(g):
+    R, C = len(g), len(g[0])
+    best = [[0] * C for _ in range(R)]
+    for r in range(R):
+        for c in range(C):
+            if r == 0 and c == 0:
+                best[r][c] = g[0][0]
+            else:
+                up = best[r - 1][c] if r else float("inf")
+                left = best[r][c - 1] if c else float("inf")
+                best[r][c] = g[r][c] + min(up, left)
+    return best[R - 1][C - 1]
+```
+
+```python
+cheapest_walk([[1, 3, 1], [1, 5, 1], [4, 2, 1]]) ==> 7
+cheapest_walk([[5]]) ==> 5
+cheapest_walk([[1, 9, 1, 1, 1], [1, 9, 1, 9, 1], [1, 1, 1, 9, 1]]) ==> 11
+cheapest_walk([[1, 1, 1], [9, 9, 1], [1, 1, 1], [1, 9, 9], [1, 1, 1]]) ==> 11
+```
+
+<details>
+<summary>Solution</summary>
+
+Dijkstra over cells, where stepping onto a cell costs its value. The starter is the classic "right or down only" table, which can't turn back up or left, so it misses the snaking routes.
+
+<Code title="The cheapest walk across a grid: solution">
+
+```c
+#include <limits.h>
+#include <stdio.h>
+
+int main(void) {
+    int g[5][3] = {{1, 1, 1}, {9, 9, 1}, {1, 1, 1}, {1, 9, 9}, {1, 1, 1}}, R = 5, C = 3, d[5][3], done[5][3] = {{0}};
+    int dr[] = {1, -1, 0, 0}, dc[] = {0, 0, 1, -1};
+    for (int r = 0; r < R; r++) for (int c = 0; c < C; c++) d[r][c] = INT_MAX;
+    d[0][0] = g[0][0];
+    for (int step = 0; step < R * C; step++) {      // simple O(cells^2) Dijkstra: fine for a small grid
+        int br = -1, bc = -1;
+        for (int r = 0; r < R; r++) for (int c = 0; c < C; c++)
+            if (!done[r][c] && d[r][c] != INT_MAX && (br < 0 || d[r][c] < d[br][bc])) { br = r; bc = c; }
+        done[br][bc] = 1;
+        for (int k = 0; k < 4; k++) {
+            int nr = br + dr[k], nc = bc + dc[k];
+            if (nr >= 0 && nr < R && nc >= 0 && nc < C && d[br][bc] + g[nr][nc] < d[nr][nc]) d[nr][nc] = d[br][bc] + g[nr][nc];
+        }
+    }
+    printf("%d\n", d[R - 1][C - 1]);
+    return 0;
+}
+```
+
+```cpp
+#include <climits>
+#include <cstdio>
+#include <functional>
+#include <queue>
+#include <tuple>
+#include <vector>
+using namespace std;
+
+int cheapest_walk(const vector<vector<int>>& g) {
+    int R = g.size(), C = g[0].size(), dr[] = {1, -1, 0, 0}, dc[] = {0, 0, 1, -1};
+    vector<vector<int>> d(R, vector<int>(C, INT_MAX));
+    priority_queue<tuple<int, int, int>, vector<tuple<int, int, int>>, greater<tuple<int, int, int>>> pq;
+    d[0][0] = g[0][0]; pq.push({g[0][0], 0, 0});
+    while (!pq.empty()) {
+        auto [du, r, c] = pq.top(); pq.pop();
+        if (du > d[r][c]) continue;
+        for (int k = 0; k < 4; k++) {
+            int nr = r + dr[k], nc = c + dc[k];
+            if (nr >= 0 && nr < R && nc >= 0 && nc < C && du + g[nr][nc] < d[nr][nc]) { d[nr][nc] = du + g[nr][nc]; pq.push({d[nr][nc], nr, nc}); }
+        }
+    }
+    return d[R - 1][C - 1];
+}
+
+int main() { printf("%d\n", cheapest_walk({{1, 1, 1}, {9, 9, 1}, {1, 1, 1}, {1, 9, 9}, {1, 1, 1}})); }
+```
+
+```python
+import heapq
+
+
+def cheapest_walk(g):
+    R, C = len(g), len(g[0])
+    INF = float("inf")
+    d = [[INF] * C for _ in range(R)]
+    d[0][0] = g[0][0]
+    heap = [(g[0][0], 0, 0)]
+    while heap:
+        du, r, c = heapq.heappop(heap)
+        if du > d[r][c]:
+            continue
+        for nr, nc in ((r + 1, c), (r - 1, c), (r, c + 1), (r, c - 1)):
+            if 0 <= nr < R and 0 <= nc < C and du + g[nr][nc] < d[nr][nc]:
+                d[nr][nc] = du + g[nr][nc]
+                heapq.heappush(heap, (d[nr][nc], nr, nc))
+    return d[R - 1][C - 1]
+
+
+print(cheapest_walk([[1, 1, 1], [9, 9, 1], [1, 1, 1], [1, 9, 9], [1, 1, 1]]))
+```
+
+```text
+11
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="The gentlest route">
+
+`h` is a grid of heights. A route from the top-left to the bottom-right cell (moving up, down, left, right) has an *effort* equal to the largest height difference between two consecutive cells on it. Write `min_effort(h)` returning the smallest possible effort.
+
+```python
+import heapq
+
+def min_effort(h):
+    R, C = len(h), len(h[0])
+    INF = float("inf")
+    d = [[INF] * C for _ in range(R)]
+    d[0][0] = 0
+    heap = [(0, 0, 0)]
+    while heap:
+        e, r, c = heapq.heappop(heap)
+        if e > d[r][c]:
+            continue
+        for nr, nc in ((r + 1, c), (r - 1, c), (r, c + 1), (r, c - 1)):
+            if 0 <= nr < R and 0 <= nc < C:
+                ne = e + abs(h[nr][nc] - h[r][c])
+                if ne < d[nr][nc]:
+                    d[nr][nc] = ne
+                    heapq.heappush(heap, (ne, nr, nc))
+    return d[R - 1][C - 1]
+```
+
+```python
+min_effort([[1, 2, 2], [3, 8, 2], [5, 3, 5]]) ==> 2
+min_effort([[1, 2, 3], [3, 8, 4], [5, 3, 5]]) ==> 1
+min_effort([[1, 2, 1, 1, 1], [1, 2, 1, 2, 1], [1, 2, 1, 2, 1], [1, 2, 1, 2, 1], [1, 1, 1, 2, 1]]) ==> 0
+min_effort([[7]]) ==> 0
+min_effort([[1, 10, 6, 7, 9, 10, 4, 9]]) ==> 9
+```
+
+<details>
+<summary>Solution</summary>
+
+Dijkstra still works when a path's cost is the *maximum* step instead of the sum, because extending a path never lowers its cost. Combine with `max(e, step)` instead of `e + step`. The starter adds the steps up, which answers a different question.
+
+<Code title="The gentlest route: solution">
+
+```c
+#include <limits.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+int main(void) {
+    int h[3][3] = {{1, 2, 2}, {3, 8, 2}, {5, 3, 5}}, R = 3, C = 3, d[3][3], done[3][3] = {{0}};
+    int dr[] = {1, -1, 0, 0}, dc[] = {0, 0, 1, -1};
+    for (int r = 0; r < R; r++) for (int c = 0; c < C; c++) d[r][c] = INT_MAX;
+    d[0][0] = 0;
+    for (int step = 0; step < R * C; step++) {
+        int br = -1, bc = -1;
+        for (int r = 0; r < R; r++) for (int c = 0; c < C; c++)
+            if (!done[r][c] && d[r][c] != INT_MAX && (br < 0 || d[r][c] < d[br][bc])) { br = r; bc = c; }
+        done[br][bc] = 1;
+        for (int k = 0; k < 4; k++) {
+            int nr = br + dr[k], nc = bc + dc[k];
+            if (nr < 0 || nr >= R || nc < 0 || nc >= C) continue;
+            int climb = abs(h[nr][nc] - h[br][bc]), e = d[br][bc] > climb ? d[br][bc] : climb;
+            if (e < d[nr][nc]) d[nr][nc] = e;
+        }
+    }
+    printf("%d\n", d[R - 1][C - 1]);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <climits>
+#include <cstdio>
+#include <cstdlib>
+#include <functional>
+#include <queue>
+#include <tuple>
+#include <vector>
+using namespace std;
+
+int min_effort(const vector<vector<int>>& h) {
+    int R = h.size(), C = h[0].size(), dr[] = {1, -1, 0, 0}, dc[] = {0, 0, 1, -1};
+    vector<vector<int>> d(R, vector<int>(C, INT_MAX));
+    priority_queue<tuple<int, int, int>, vector<tuple<int, int, int>>, greater<tuple<int, int, int>>> pq;
+    d[0][0] = 0; pq.push({0, 0, 0});
+    while (!pq.empty()) {
+        auto [e, r, c] = pq.top(); pq.pop();
+        if (e > d[r][c]) continue;
+        for (int k = 0; k < 4; k++) {
+            int nr = r + dr[k], nc = c + dc[k];
+            if (nr < 0 || nr >= R || nc < 0 || nc >= C) continue;
+            int ne = max(e, abs(h[nr][nc] - h[r][c]));
+            if (ne < d[nr][nc]) { d[nr][nc] = ne; pq.push({ne, nr, nc}); }
+        }
+    }
+    return d[R - 1][C - 1];
+}
+
+int main() { printf("%d\n", min_effort({{1, 2, 2}, {3, 8, 2}, {5, 3, 5}})); }
+```
+
+```python
+import heapq
+
+
+def min_effort(h):
+    R, C = len(h), len(h[0])
+    INF = float("inf")
+    d = [[INF] * C for _ in range(R)]
+    d[0][0] = 0
+    heap = [(0, 0, 0)]
+    while heap:
+        e, r, c = heapq.heappop(heap)
+        if e > d[r][c]:
+            continue
+        for nr, nc in ((r + 1, c), (r - 1, c), (r, c + 1), (r, c - 1)):
+            if 0 <= nr < R and 0 <= nc < C:
+                ne = max(e, abs(h[nr][nc] - h[r][c]))   # the hardest step so far
+                if ne < d[nr][nc]:
+                    d[nr][nc] = ne
+                    heapq.heappush(heap, (ne, nr, nc))
+    return d[R - 1][C - 1]
+
+
+print(min_effort([[1, 2, 2], [3, 8, 2], [5, 3, 5]]))
+```
+
+```text
+2
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'Which vertex does Dijkstra settle next?', o:['the most recently discovered','the unsettled vertex with the smallest tentative distance','the one with the most edges','any unsettled vertex'], a:1, w:'With non-negative weights it can no longer be improved.'},
+{q:'What does "relaxing" edge (u, v, w) do?', o:['deletes it','lowers dist[v] to dist[u] + w if that is smaller','sets w to 0','marks v as settled'], a:1, w:'It is the basic update of every shortest-path algorithm.'},
+{q:'Why can Dijkstra give wrong answers with negative edges?', o:['the heap cannot store negatives','a settled vertex can later be reached more cheaply through a negative edge','it loops forever','it can, but only on directed graphs'], a:1, w:'The proof relies on paths never getting cheaper as they get longer.'},
+{q:'With a binary heap and lazy deletion, Dijkstra runs in', o:['O(V + E)','O((V + E) log V)','O(V E)','O(V^3)'], a:1, w:'Each edge may push one heap entry, and each push or pop costs O(log V).'},
+{q:'In lazy deletion, what is a stale heap entry?', o:['an entry for a vertex not in the graph','an entry whose distance is larger than the vertex\'s current best','the root of the heap','an entry with weight 0'], a:1, w:'A better distance was pushed later; the old one is skipped when popped.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Count the shortest paths.** How do you count how many different shortest paths lead from *s* to every vertex?
+
+<details>
+<summary>Answer</summary>
+
+Keep ways[v]. When relaxing (*u*, *v*): if dist[u] + w < dist[v], set dist[v] and ways[v] = ways[u]; if it's equal, add ways[u] to ways[v]. Because Dijkstra settles vertices in distance order, ways[u] is final when *u* is popped.
+
+</details>
+
+**2. Dense graphs.** For a complete graph with 5,000 vertices (about 12.5 million edges), which version of Dijkstra would you choose and why?
+
+<details>
+<summary>Answer</summary>
+
+The O(*V*²) array version: 25 million simple steps, no heap. The heap version does O(*E* log *V*), about 150 million heap operations, each slower than a plain scan step.
+
+</details>
+
+**3. Shortest path with a budget.** Each road has a length and a toll, and you may spend at most *B* on tolls. How can Dijkstra be adapted?
+
+<details>
+<summary>Answer</summary>
+
+Make the state (vertex, toll spent so far), with *B* + 1 copies of each vertex, and run Dijkstra on lengths over that state graph. It costs a factor of *B* more, which is fine when *B* is small. In general the problem is NP-hard, so no fast algorithm exists for large budgets.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+Some graphs do have negative weights: refunds, energy gained going downhill, exchange rates turned into costs. The next stop's Bellman-Ford algorithm handles them by relaxing every edge again and again, and it can tell when a negative cycle makes "shortest" meaningless.

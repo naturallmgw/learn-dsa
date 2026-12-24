@@ -87,7 +87,7 @@
       var a = by[e.u], b = by[e.v], r = 21, dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 1;
       var x1 = a.x + dx / d * r, y1 = a.y + dy / d * r, x2 = b.x - dx / d * r, y2 = b.y - dy / d * r;
       s += V.line(x1, y1, x2, y2, o.ecls ? o.ecls(e, k) : '', o.directed);
-      if (e.w !== undefined && e.w !== null) { var mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2, nx = -dy / d * 11, ny = dx / d * 11; s += '<rect x="' + (mx + nx - 11) + '" y="' + (my + ny - 9) + '" width="22" height="17" rx="4" class="v-cell mut"/>' + V.text(mx + nx, my + ny + 4, e.w, 'v-s'); }
+      if (e.w !== undefined && e.w !== null) { var mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2, nx = -dy / d * 11, ny = dx / d * 11; var lw = Math.max(22, String(e.w).length * 7.5 + 6); s += '<rect x="' + (mx + nx - lw / 2) + '" y="' + (my + ny - 9) + '" width="' + lw + '" height="17" rx="4" class="v-cell mut"/>' + V.text(mx + nx, my + ny + 4, e.w, 'v-s'); }
     });
     nodes.forEach(function (n) { s += V.circle(n.x, n.y, 20, o.cls ? o.cls(n) : ''); s += V.text(n.x, n.y + 5, n.label !== undefined ? n.label : n.id); if (o.note) { var t = o.note(n); if (t !== null && t !== undefined && t !== '') s += V.text(n.x, n.y - 26, t, 'v-lab'); } });
     return V.svg(W, H, s);

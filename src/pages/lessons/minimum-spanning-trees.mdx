@@ -1,0 +1,783 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Minimum spanning trees"
+module: f9
+meta: about 50 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "You need to connect every house to the network, or every town by road, and you want to spend as little as possible. The answer is a minimum spanning tree: a set of V − 1 edges that connects all V vertices with the smallest total weight. Two greedy algorithms find it. Kruskal sorts the edges and keeps each one that doesn't make a cycle, using union-find. Prim grows one tree outward from a start vertex, always adding the cheapest edge that leaves it. Both are correct because of one fact, the cut property."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>The cheapest way to connect everything
+
+<Fig name="f9-mst" wide caption="<b>Left:</b> a two-way weighted graph and its minimum spanning tree (orange): 5 edges joining all 6 vertices for a total of 14. <b>Right:</b> the cut property. Split the vertices into any two groups; the cheapest edge crossing between the groups belongs to some minimum spanning tree. Every step of Kruskal and Prim is this rule applied to a particular split." />
+
+Three ideas carry this stop:
+
+1. **A spanning tree has exactly *V* − 1 edges and no cycles.** It connects every vertex, and removing any edge would split it in two. A minimum spanning tree (MST) is one with the smallest total weight. It only exists if the graph is connected; otherwise you get a spanning *forest*, one tree per piece.
+2. **The cut property makes greed safe.** For any split of the vertices into two groups, the cheapest edge crossing the split is in some MST. If a tree used a dearer crossing edge instead, swapping it for the cheap one would give a cheaper (or equal) tree.
+3. **Kruskal works edge by edge; Prim works vertex by vertex.** Kruskal looks at edges from cheapest up and keeps one whenever its ends are in different pieces (union-find answers that fast). Prim keeps one growing tree and adds the cheapest edge leaving it (a heap gives that fast).
+
+## <span class="sec-tag">The idea</span>Two greedy algorithms
+
+```text
+Kruskal                                     Prim (from any start s)
+sort edges by weight                        in_tree = {s};  heap = edges out of s
+for each edge (u, v, w), cheapest first:    while heap not empty:
+    if find(u) != find(v):                      pop the cheapest (w, v)
+        union(u, v); take the edge              if v in in_tree: continue
+    stop once V − 1 edges are taken             add v and its edge; push v's edges
+```
+
+### Why skipping is safe
+
+Kruskal skips an edge when its ends are already connected. That edge would close a cycle, and every other edge on that cycle is cheaper or equal (they were taken first), so dropping it never costs anything. This is the *cycle property*: the most expensive edge on any cycle is never needed.
+
+### Which one to use
+
+Kruskal's cost is mostly the sort, O(*E* log *E*). It's natural when you have an edge list and when the graph might be disconnected. Prim with a heap is O(*E* log *V*), and on a dense graph (every pair connected, like points on a map) a simple O(*V*²) Prim without a heap is the fastest of all, because it never builds the *V*² edges at once.
+
+### Maximum spanning trees
+
+Want the tree with the *largest* total, say, the strongest connections? Sort edges from largest down (or negate the weights) and run the same algorithm. Every greedy argument still works.
+
+<Callout kind="core" title="MST is not shortest paths">
+The MST keeps total wiring cheap, not travel times. In the picture, A reaches F through the tree with cost 3 + 1 + 2 + 2 + 6 = 14, but the shortest path from A to F is A–B–D–F, 4 + 2 + 7 = 13. Use Dijkstra when you need routes; use an MST when you need to connect.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Kruskal and Prim side by side
+
+<Viz kind="kruskal" args="A-B:4 A-C:3 B-C:1 B-D:2 C-D:4 D-E:2 E-F:6 C-E:5 D-F:7" caption="Kruskal takes edges cheapest first. Orange: the edge being checked; red: it would make a cycle; blue: edges already in the tree. Try a disconnected graph like A-B:1 C-D:2." />
+
+<Viz kind="prim" args="A-B:4 A-C:3 B-C:1 B-D:2 C-D:4 D-E:2 E-F:6 C-E:5 D-F:7 start A" caption="Prim grows one tree (orange vertices) from A, always adding the cheapest edge with exactly one end in the tree. Same total, 14, but the edges arrive in a different order." />
+
+## <span class="sec-tag">The code</span>Kruskal, Prim and the dense case
+
+<Code title="1. Kruskal with union-find, and Prim with a heap">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+const char *name = "ABCDEF";
+typedef struct { int u, v, w; } Edge;
+
+int cmp(const void *a, const void *b) {                // by weight, then u, then v: a fixed order
+    const Edge *x = a, *y = b;
+    if (x->w != y->w) return x->w - y->w;
+    if (x->u != y->u) return x->u - y->u;
+    return x->v - y->v;
+}
+int par[6];
+int find(int x) { while (par[x] != x) x = par[x] = par[par[x]]; return x; }
+
+typedef struct { int w, v, from; } Item;              // a tiny binary heap for Prim
+Item heap[64];
+int hn = 0;
+int less(Item a, Item b) { return a.w != b.w ? a.w < b.w : a.v != b.v ? a.v < b.v : a.from < b.from; }
+void push(Item x) {
+    int i = hn++;
+    heap[i] = x;
+    while (i && less(heap[i], heap[(i - 1) / 2])) { Item t = heap[i]; heap[i] = heap[(i - 1) / 2]; heap[(i - 1) / 2] = t; i = (i - 1) / 2; }
+}
+Item pop(void) {
+    Item top = heap[0];
+    heap[0] = heap[--hn];
+    for (int i = 0;;) {
+        int l = 2 * i + 1, r = l + 1, m = i;
+        if (l < hn && less(heap[l], heap[m])) m = l;
+        if (r < hn && less(heap[r], heap[m])) m = r;
+        if (m == i) break;
+        Item t = heap[i]; heap[i] = heap[m]; heap[m] = t; i = m;
+    }
+    return top;
+}
+
+int main(void) {
+    Edge E[] = {{0, 1, 4}, {0, 2, 3}, {1, 2, 1}, {1, 3, 2}, {2, 3, 4}, {3, 4, 2}, {4, 5, 6}, {2, 4, 5}, {3, 5, 7}};
+    int n = 6, m = 9, total = 0, taken = 0;
+
+    Edge S[9];
+    for (int i = 0; i < m; i++) S[i] = E[i];
+    qsort(S, m, sizeof(Edge), cmp);
+    for (int i = 0; i < n; i++) par[i] = i;
+    printf("Kruskal:");
+    for (int i = 0; i < m && taken < n - 1; i++) {
+        int a = find(S[i].u), b = find(S[i].v);
+        if (a == b) continue;                          // already connected: would make a cycle
+        par[a] = b;
+        printf(" %c-%c(%d)", name[S[i].u], name[S[i].v], S[i].w);
+        total += S[i].w;
+        taken++;
+    }
+    printf("  total %d\n", total);
+
+    int in[6] = {0};
+    total = 0;
+    printf("Prim from A:");
+    push((Item){0, 0, -1});
+    while (hn) {
+        Item it = pop();
+        if (in[it.v]) continue;
+        in[it.v] = 1;
+        if (it.from >= 0) { printf(" %c-%c(%d)", name[it.from], name[it.v], it.w); total += it.w; }
+        for (int i = 0; i < m; i++) {                 // push edges leaving the new vertex
+            if (E[i].u == it.v && !in[E[i].v]) push((Item){E[i].w, E[i].v, it.v});
+            if (E[i].v == it.v && !in[E[i].u]) push((Item){E[i].w, E[i].u, it.v});
+        }
+    }
+    printf("  total %d\n", total);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <functional>
+#include <numeric>
+#include <queue>
+#include <string>
+#include <tuple>
+#include <vector>
+using namespace std;
+
+const string name = "ABCDEF";
+
+struct DSU {
+    vector<int> p;
+    DSU(int n) : p(n) { iota(p.begin(), p.end(), 0); }
+    int find(int x) { while (p[x] != x) x = p[x] = p[p[x]]; return x; }
+    bool unite(int a, int b) { a = find(a); b = find(b); if (a == b) return false; p[a] = b; return true; }
+};
+
+int main() {
+    int n = 6;
+    vector<tuple<int, int, int>> E{{0, 1, 4}, {0, 2, 3}, {1, 2, 1}, {1, 3, 2}, {2, 3, 4}, {3, 4, 2}, {4, 5, 6}, {2, 4, 5}, {3, 5, 7}};
+
+    auto S = E;
+    sort(S.begin(), S.end(), [](auto& a, auto& b) { auto [u1, v1, w1] = a; auto [u2, v2, w2] = b; return tie(w1, u1, v1) < tie(w2, u2, v2); });
+    DSU d(n);
+    int total = 0, taken = 0;
+    printf("Kruskal:");
+    for (auto [u, v, w] : S) {
+        if (taken == n - 1) break;
+        if (!d.unite(u, v)) continue;
+        printf(" %c-%c(%d)", name[u], name[v], w);
+        total += w;
+        taken++;
+    }
+    printf("  total %d\n", total);
+
+    vector<vector<pair<int, int>>> adj(n);
+    for (auto [u, v, w] : E) { adj[u].push_back({v, w}); adj[v].push_back({u, w}); }
+    vector<bool> in(n);
+    priority_queue<tuple<int, int, int>, vector<tuple<int, int, int>>, greater<>> pq;   // (weight, vertex, from)
+    pq.push({0, 0, -1});
+    total = 0;
+    printf("Prim from A:");
+    while (!pq.empty()) {
+        auto [w, v, from] = pq.top();
+        pq.pop();
+        if (in[v]) continue;
+        in[v] = true;
+        if (from >= 0) { printf(" %c-%c(%d)", name[from], name[v], w); total += w; }
+        for (auto [x, wx] : adj[v]) if (!in[x]) pq.push({wx, x, v});
+    }
+    printf("  total %d\n", total);
+}
+```
+
+```python
+import heapq
+
+name = "ABCDEF"
+n = 6
+E = [(0, 1, 4), (0, 2, 3), (1, 2, 1), (1, 3, 2), (2, 3, 4), (3, 4, 2), (4, 5, 6), (2, 4, 5), (3, 5, 7)]
+
+par = list(range(n))
+
+
+def find(x):
+    while par[x] != x:
+        par[x] = par[par[x]]
+        x = par[x]
+    return x
+
+
+tree, total = [], 0
+for u, v, w in sorted(E, key=lambda e: (e[2], e[0], e[1])):
+    if len(tree) == n - 1:
+        break
+    a, b = find(u), find(v)
+    if a == b:                            # already connected: would make a cycle
+        continue
+    par[a] = b
+    tree.append(f"{name[u]}-{name[v]}({w})")
+    total += w
+print("Kruskal:", *tree, f" total {total}")
+
+adj = [[] for _ in range(n)]
+for u, v, w in E:
+    adj[u].append((v, w))
+    adj[v].append((u, w))
+in_tree, tree, total = [False] * n, [], 0
+heap = [(0, 0, -1)]                       # (weight, vertex, from)
+while heap:
+    w, v, frm = heapq.heappop(heap)
+    if in_tree[v]:
+        continue
+    in_tree[v] = True
+    if frm >= 0:
+        tree.append(f"{name[frm]}-{name[v]}({w})")
+        total += w
+    for x, wx in adj[v]:
+        if not in_tree[x]:
+            heapq.heappush(heap, (wx, x, v))
+print("Prim from A:", *tree, f" total {total}")
+```
+
+```text
+Kruskal: B-C(1) B-D(2) D-E(2) A-C(3) E-F(6)  total 14
+Prim from A: A-C(3) C-B(1) B-D(2) D-E(2) E-F(6)  total 14
+```
+
+</Code>
+
+Both find total 14, with the same five edges listed in a different order. Prim's heap holds stale entries (vertices already in the tree); skipping them when popped is simpler than updating keys, just as in Dijkstra.
+
+<Code title="2. Dense graphs: O(V²) Prim for points on a map, and a maximum spanning tree">
+
+```c
+#include <limits.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+int dist(int *a, int *b) { return abs(a[0] - b[0]) + abs(a[1] - b[1]); }   // Manhattan distance
+
+int connect_points(int P[][2], int n) {
+    int best[16], used[16] = {0}, total = 0;
+    for (int i = 0; i < n; i++) best[i] = INT_MAX;
+    best[0] = 0;
+    for (int step = 0; step < n; step++) {
+        int u = -1;
+        for (int i = 0; i < n; i++) if (!used[i] && (u < 0 || best[i] < best[u])) u = i;   // nearest point not yet joined
+        used[u] = 1;
+        total += best[u];
+        for (int v = 0; v < n; v++) if (!used[v] && dist(P[u], P[v]) < best[v]) best[v] = dist(P[u], P[v]);
+    }
+    return total;
+}
+
+int par[6];
+int find(int x) { while (par[x] != x) x = par[x] = par[par[x]]; return x; }
+int by_weight_desc(const void *a, const void *b) { return ((const int *)b)[2] - ((const int *)a)[2]; }
+
+int main(void) {
+    int P[][2] = {{0, 0}, {2, 2}, {3, 10}, {5, 2}, {7, 0}};
+    printf("cable to join 5 points: %d\n", connect_points(P, 5));
+    int Q[][2] = {{3, 12}, {-2, 5}, {-4, 1}};
+    printf("cable to join 3 points: %d\n", connect_points(Q, 3));
+
+    int E[][3] = {{0, 1, 4}, {0, 2, 3}, {1, 2, 1}, {1, 3, 2}, {2, 3, 4}, {3, 4, 2}, {4, 5, 6}, {2, 4, 5}, {3, 5, 7}};
+    qsort(E, 9, sizeof E[0], by_weight_desc);          // biggest first (no two equal weights here matter)
+    for (int i = 0; i < 6; i++) par[i] = i;
+    int total = 0;
+    for (int i = 0; i < 9; i++) {
+        int a = find(E[i][0]), b = find(E[i][1]);
+        if (a != b) { par[a] = b; total += E[i][2]; }
+    }
+    printf("maximum spanning tree of the lesson graph: %d\n", total);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <climits>
+#include <cstdio>
+#include <cstdlib>
+#include <numeric>
+#include <vector>
+using namespace std;
+
+int connect_points(const vector<pair<int, int>>& P) {
+    int n = P.size(), total = 0;
+    vector<int> best(n, INT_MAX);
+    vector<bool> used(n);
+    best[0] = 0;
+    for (int step = 0; step < n; step++) {
+        int u = -1;
+        for (int i = 0; i < n; i++) if (!used[i] && (u < 0 || best[i] < best[u])) u = i;
+        used[u] = true;
+        total += best[u];
+        for (int v = 0; v < n; v++)
+            if (!used[v]) best[v] = min(best[v], abs(P[u].first - P[v].first) + abs(P[u].second - P[v].second));
+    }
+    return total;
+}
+
+int main() {
+    printf("cable to join 5 points: %d\n", connect_points({{0, 0}, {2, 2}, {3, 10}, {5, 2}, {7, 0}}));
+    printf("cable to join 3 points: %d\n", connect_points({{3, 12}, {-2, 5}, {-4, 1}}));
+
+    vector<vector<int>> E{{0, 1, 4}, {0, 2, 3}, {1, 2, 1}, {1, 3, 2}, {2, 3, 4}, {3, 4, 2}, {4, 5, 6}, {2, 4, 5}, {3, 5, 7}};
+    sort(E.begin(), E.end(), [](auto& a, auto& b) { return a[2] > b[2]; });
+    vector<int> par(6);
+    iota(par.begin(), par.end(), 0);
+    auto find = [&](int x) { while (par[x] != x) x = par[x] = par[par[x]]; return x; };
+    int total = 0;
+    for (auto& e : E) {
+        int a = find(e[0]), b = find(e[1]);
+        if (a != b) { par[a] = b; total += e[2]; }
+    }
+    printf("maximum spanning tree of the lesson graph: %d\n", total);
+}
+```
+
+```python
+def connect_points(P):
+    n = len(P)
+    best, used, total = [float("inf")] * n, [False] * n, 0
+    best[0] = 0
+    for _ in range(n):
+        u = min((i for i in range(n) if not used[i]), key=lambda i: best[i])   # nearest point not yet joined
+        used[u] = True
+        total += best[u]
+        for v in range(n):
+            if not used[v]:
+                best[v] = min(best[v], abs(P[u][0] - P[v][0]) + abs(P[u][1] - P[v][1]))
+    return total
+
+
+print("cable to join 5 points:", connect_points([(0, 0), (2, 2), (3, 10), (5, 2), (7, 0)]))
+print("cable to join 3 points:", connect_points([(3, 12), (-2, 5), (-4, 1)]))
+
+E = [(0, 1, 4), (0, 2, 3), (1, 2, 1), (1, 3, 2), (2, 3, 4), (3, 4, 2), (4, 5, 6), (2, 4, 5), (3, 5, 7)]
+par = list(range(6))
+
+
+def find(x):
+    while par[x] != x:
+        par[x] = par[par[x]]
+        x = par[x]
+    return x
+
+
+total = 0
+for u, v, w in sorted(E, key=lambda e: -e[2]):    # biggest first
+    a, b = find(u), find(v)
+    if a != b:
+        par[a] = b
+        total += w
+print("maximum spanning tree of the lesson graph:", total)
+```
+
+```text
+cable to join 5 points: 20
+cable to join 3 points: 18
+maximum spanning tree of the lesson graph: 25
+```
+
+</Code>
+
+With *n* points there are *n*(*n* − 1)/2 possible cables. The O(*V*²) Prim never lists them: it just keeps, for each point, the cheapest cable to the growing tree, and updates that array after each step.
+
+## <span class="sec-tag">Costs at a glance</span>Kruskal versus Prim
+
+| Algorithm | Time | Best when |
+|---|---|---|
+| Kruskal + union-find | O(*E* log *E*) for the sort | edge lists, sparse graphs, forests |
+| Prim + binary heap | O(*E* log *V*) | adjacency lists, sparse graphs |
+| Prim with an array | O(*V*²) | dense graphs, points where every pair could connect |
+| Borůvka (not shown) | O(*E* log *V*) | parallel machines |
+
+If all weights are different, the MST is unique. With ties there can be several, all with the same total.
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="Total cost of a minimum spanning tree">
+
+Write `mst_cost(n, edges)` for vertices `0..n−1` and two-way edges `(u, v, w)`. Return the total weight of a minimum spanning tree, or −1 if the graph isn't connected.
+
+```python
+def mst_cost(n, edges):
+    cheapest = sorted(edges, key=lambda e: e[2])[: n - 1]
+    if len(cheapest) < n - 1:
+        return -1
+    return sum(w for _, _, w in cheapest)
+```
+
+```python
+E = [(0, 1, 4), (0, 2, 3), (1, 2, 1), (1, 3, 2), (2, 3, 4), (3, 4, 2), (4, 5, 6), (2, 4, 5), (3, 5, 7)]
+mst_cost(6, E) ==> 14
+mst_cost(4, [(0, 1, 1), (1, 2, 1), (0, 2, 1), (2, 3, 5)]) ==> 7
+mst_cost(3, [(0, 1, 2)]) ==> -1
+mst_cost(1, []) ==> 0
+mst_cost(4, [(0, 1, 1), (0, 1, 3), (1, 2, 2), (2, 3, 4), (3, 0, 4)]) ==> 7
+```
+
+<details>
+<summary>Solution</summary>
+
+Kruskal with union-find: keep an edge only when its ends are in different pieces, and check at the end that you took *n* − 1 edges. The starter takes the *n* − 1 cheapest edges blindly, so it happily takes all three edges of the 0–1–2 triangle.
+
+<Code title="Total cost of a minimum spanning tree: solution">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+int par[16];
+int find(int x) { while (par[x] != x) x = par[x] = par[par[x]]; return x; }
+int cmp(const void *a, const void *b) { return ((const int *)a)[2] - ((const int *)b)[2]; }
+
+int mst_cost(int n, int E[][3], int m) {
+    qsort(E, m, sizeof E[0], cmp);
+    for (int i = 0; i < n; i++) par[i] = i;
+    int total = 0, taken = 0;
+    for (int i = 0; i < m; i++) {
+        int a = find(E[i][0]), b = find(E[i][1]);
+        if (a != b) { par[a] = b; total += E[i][2]; taken++; }
+    }
+    return taken == n - 1 ? total : -1;
+}
+
+int main(void) {
+    int E[][3] = {{0, 1, 1}, {1, 2, 1}, {0, 2, 1}, {2, 3, 5}};
+    printf("%d\n", mst_cost(4, E, 4));
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <numeric>
+#include <vector>
+using namespace std;
+
+int mst_cost(int n, vector<vector<int>> E) {
+    sort(E.begin(), E.end(), [](auto& a, auto& b) { return a[2] < b[2]; });
+    vector<int> p(n);
+    iota(p.begin(), p.end(), 0);
+    auto find = [&](int x) { while (p[x] != x) x = p[x] = p[p[x]]; return x; };
+    int total = 0, taken = 0;
+    for (auto& e : E) {
+        int a = find(e[0]), b = find(e[1]);
+        if (a != b) { p[a] = b; total += e[2]; taken++; }
+    }
+    return taken == n - 1 ? total : -1;
+}
+
+int main() { printf("%d\n", mst_cost(4, {{0, 1, 1}, {1, 2, 1}, {0, 2, 1}, {2, 3, 5}})); }
+```
+
+```python
+def mst_cost(n, edges):
+    par = list(range(n))
+
+    def find(x):
+        while par[x] != x:
+            par[x] = par[par[x]]
+            x = par[x]
+        return x
+
+    total = taken = 0
+    for u, v, w in sorted(edges, key=lambda e: e[2]):
+        a, b = find(u), find(v)
+        if a != b:
+            par[a] = b
+            total += w
+            taken += 1
+    return total if taken == n - 1 else -1
+
+
+print(mst_cost(4, [(0, 1, 1), (1, 2, 1), (0, 2, 1), (2, 3, 5)]))
+```
+
+```text
+7
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="Connect all points">
+
+`points` is a list of `(x, y)` pairs. Joining two points costs their Manhattan distance |x₁ − x₂| + |y₁ − y₂|. Write `connect_all(points)` returning the minimum total cost to connect every point (directly or through others).
+
+```python
+def connect_all(points):
+    n = len(points)
+    if n < 2:
+        return 0
+    total = 0
+    for i, (x, y) in enumerate(points):
+        total += min(abs(x - a) + abs(y - b) for j, (a, b) in enumerate(points) if j != i)
+    return total
+```
+
+```python
+connect_all([(0, 0), (2, 2), (3, 10), (5, 2), (7, 0)]) ==> 20
+connect_all([(3, 12), (-2, 5), (-4, 1)]) ==> 18
+connect_all([(0, 0)]) ==> 0
+connect_all([(0, 0), (1, 0), (10, 0), (11, 0)]) ==> 11
+connect_all([(0, 0), (1, 1), (1, 0), (-1, 1)]) ==> 4
+```
+
+<details>
+<summary>Solution</summary>
+
+This is an MST on the complete graph, so use the O(*n*²) array version of Prim. The starter links every point to its nearest neighbour, which counts some links twice and never links the pair at 0 and 1 to the pair at 10 and 11.
+
+<Code title="Connect all points: solution">
+
+```c
+#include <limits.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+int main(void) {
+    int P[][2] = {{0, 0}, {1, 0}, {10, 0}, {11, 0}}, n = 4, best[4], used[4] = {0}, total = 0;
+    for (int i = 0; i < n; i++) best[i] = INT_MAX;
+    best[0] = 0;
+    for (int s = 0; s < n; s++) {
+        int u = -1;
+        for (int i = 0; i < n; i++) if (!used[i] && (u < 0 || best[i] < best[u])) u = i;
+        used[u] = 1;
+        total += best[u];
+        for (int v = 0; v < n; v++) {
+            int d = abs(P[u][0] - P[v][0]) + abs(P[u][1] - P[v][1]);
+            if (!used[v] && d < best[v]) best[v] = d;
+        }
+    }
+    printf("%d\n", total);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <climits>
+#include <cstdio>
+#include <cstdlib>
+#include <vector>
+using namespace std;
+
+int connect_all(const vector<pair<int, int>>& P) {
+    int n = P.size(), total = 0;
+    vector<int> best(n, INT_MAX);
+    vector<bool> used(n);
+    if (n) best[0] = 0;
+    for (int s = 0; s < n; s++) {
+        int u = -1;
+        for (int i = 0; i < n; i++) if (!used[i] && (u < 0 || best[i] < best[u])) u = i;
+        used[u] = true;
+        total += best[u];
+        for (int v = 0; v < n; v++)
+            if (!used[v]) best[v] = min(best[v], abs(P[u].first - P[v].first) + abs(P[u].second - P[v].second));
+    }
+    return total;
+}
+
+int main() { printf("%d\n", connect_all({{0, 0}, {1, 0}, {10, 0}, {11, 0}})); }
+```
+
+```python
+def connect_all(points):
+    n = len(points)
+    best, used, total = [float("inf")] * n, [False] * n, 0
+    if n:
+        best[0] = 0
+    for _ in range(n):
+        u = min((i for i in range(n) if not used[i]), key=lambda i: best[i])
+        used[u] = True
+        total += best[u]
+        ux, uy = points[u]
+        for v in range(n):
+            if not used[v]:
+                best[v] = min(best[v], abs(ux - points[v][0]) + abs(uy - points[v][1]))
+    return total
+
+
+print(connect_all([(0, 0), (1, 0), (10, 0), (11, 0)]))
+```
+
+```text
+11
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Water for every house">
+
+There are `n` houses. Digging a well at house `i` costs `well[i]`; laying a pipe `(u, v, c)` connects two houses for cost c. Every house needs water, either from its own well or through pipes from a house that has one. Write `water(n, well, pipes)` returning the minimum total cost.
+
+```python
+def water(n, well, pipes):
+    par = list(range(n))
+
+    def find(x):
+        while par[x] != x:
+            x = par[x]
+        return x
+
+    total = 0
+    for u, v, c in sorted(pipes, key=lambda p: p[2]):
+        if find(u) != find(v):
+            par[find(u)] = find(v)
+            total += c
+    return total + min(well)
+```
+
+```python
+water(3, [1, 2, 2], [(0, 1, 1), (1, 2, 1)]) ==> 3
+water(2, [1, 1], [(0, 1, 1)]) ==> 2
+water(4, [5, 5, 5, 5], [(0, 1, 1), (2, 3, 1)]) ==> 12
+water(3, [10, 1, 10], [(0, 1, 2), (1, 2, 20), (0, 2, 3)]) ==> 6
+water(3, [1, 10, 10], [(1, 2, 1)]) ==> 12
+```
+
+<details>
+<summary>Solution</summary>
+
+Add an imaginary "water source" vertex *n* and an edge from it to every house with weight `well[i]`. Digging a well is just connecting to the source. Now the answer is the MST of the bigger graph. The starter assumes one well is always enough, which fails when the pipes leave houses in separate groups, or when a pipe costs more than a second well.
+
+<Code title="Water for every house: solution">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+int par[16];
+int find(int x) { while (par[x] != x) x = par[x] = par[par[x]]; return x; }
+int cmp(const void *a, const void *b) { return ((const int *)a)[2] - ((const int *)b)[2]; }
+
+int main(void) {
+    int n = 4, well[] = {5, 5, 5, 5}, P[][3] = {{0, 1, 1}, {2, 3, 1}}, m = 2;
+    int E[16][3], k = 0;
+    for (int i = 0; i < n; i++) { E[k][0] = n; E[k][1] = i; E[k][2] = well[i]; k++; }   // the source is vertex n
+    for (int i = 0; i < m; i++) { E[k][0] = P[i][0]; E[k][1] = P[i][1]; E[k][2] = P[i][2]; k++; }
+    qsort(E, k, sizeof E[0], cmp);
+    for (int i = 0; i <= n; i++) par[i] = i;
+    int total = 0;
+    for (int i = 0; i < k; i++) {
+        int a = find(E[i][0]), b = find(E[i][1]);
+        if (a != b) { par[a] = b; total += E[i][2]; }
+    }
+    printf("%d\n", total);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <numeric>
+#include <vector>
+using namespace std;
+
+int water(int n, const vector<int>& well, vector<vector<int>> E) {
+    for (int i = 0; i < n; i++) E.push_back({n, i, well[i]});
+    sort(E.begin(), E.end(), [](auto& a, auto& b) { return a[2] < b[2]; });
+    vector<int> p(n + 1);
+    iota(p.begin(), p.end(), 0);
+    auto find = [&](int x) { while (p[x] != x) x = p[x] = p[p[x]]; return x; };
+    int total = 0;
+    for (auto& e : E) {
+        int a = find(e[0]), b = find(e[1]);
+        if (a != b) { p[a] = b; total += e[2]; }
+    }
+    return total;
+}
+
+int main() { printf("%d\n", water(4, {5, 5, 5, 5}, {{0, 1, 1}, {2, 3, 1}})); }
+```
+
+```python
+def water(n, well, pipes):
+    edges = [(n, i, c) for i, c in enumerate(well)] + list(pipes)   # vertex n is the water source
+    par = list(range(n + 1))
+
+    def find(x):
+        while par[x] != x:
+            par[x] = par[par[x]]
+            x = par[x]
+        return x
+
+    total = 0
+    for u, v, c in sorted(edges, key=lambda e: e[2]):
+        a, b = find(u), find(v)
+        if a != b:
+            par[a] = b
+            total += c
+    return total
+
+
+print(water(4, [5, 5, 5, 5], [(0, 1, 1), (2, 3, 1)]))
+```
+
+```text
+12
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'How many edges does a spanning tree of a connected graph with V vertices have?', o:['V','V − 1','E','V + 1'], a:1, w:'Every tree on V vertices has V − 1 edges.'},
+{q:'Kruskal skips an edge when', o:['it is the heaviest so far','its two ends are already in the same piece','it touches a visited vertex','the heap is empty'], a:1, w:'Taking it would make a cycle.'},
+{q:'The cut property says that for any split of the vertices', o:['every crossing edge is in the MST','the cheapest crossing edge is in some MST','the MST crosses it exactly twice','the split must be even'], a:1, w:'Swapping any dearer crossing edge for the cheapest one never makes the tree worse.'},
+{q:'For 2000 points where any two can be joined, the fastest method here is', o:['Kruskal on all pairs','Prim with a heap','Prim with an array, O(V²)','Floyd-Warshall'], a:2, w:'There are about 2 million edges; the array version never builds them.'},
+{q:'The MST path between two vertices is always their shortest path.', o:['true','false'], a:1, w:'The MST minimises total wiring, not individual routes.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Negative weights.** Do Kruskal and Prim still work if some edge weights are negative? What about adding the same constant to every weight?
+
+<details>
+<summary>Answer</summary>
+
+Yes to both. They only ever compare weights, never add them up along a path, so negative values cause no trouble. Adding a constant to every edge changes every spanning tree's total by the same amount (*V* − 1 times the constant), so the minimum tree stays the same. (Contrast Dijkstra, which really breaks on negative edges.)
+
+</details>
+
+**2. The bottleneck route.** Between two towns, you want the route whose *longest* single road is as short as possible. Why does the MST answer this for every pair?
+
+<details>
+<summary>Answer</summary>
+
+The path between two vertices inside the MST minimises the largest edge on the route (a "minimax" path). If some other route had a smaller maximum, its edges would cross the MST's cut at the MST's big edge more cheaply, contradicting the cut property. So build the MST once and read each answer off its tree path.
+
+</details>
+
+**3. Clustering.** You want to split points into *k* groups so that the closest two points in different groups are as far apart as possible. How does Kruskal help?
+
+<details>
+<summary>Answer</summary>
+
+Run Kruskal but stop when there are *k* pieces left (after *n* − *k* successful unions). Those pieces are the clusters, and the next edge Kruskal would take is the gap between them, as large as it can be. This is "single-linkage clustering".
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+The next stop returns to one-way graphs and asks which vertices can all reach each other. Those groups, the strongly connected components, come from two clever DFS algorithms (Kosaraju's and Tarjan's), and they unlock problems like 2-SAT.

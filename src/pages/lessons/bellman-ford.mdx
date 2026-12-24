@@ -1,0 +1,747 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Bellman-Ford and negative weights"
+module: f7
+meta: about 55 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "Bellman-Ford is the patient shortest-path algorithm: it relaxes every edge, then does it again, and again, V − 1 times in all. It is slower than Dijkstra, O(V E), but it has two powers Dijkstra lacks. It handles negative edge weights, and it notices a negative cycle, a loop you could go round forever to make a path cheaper without limit. Limiting the number of rounds also answers \"cheapest route with at most k stops\", and logarithms turn currency arbitrage into a negative cycle."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>Round after round of relaxation
+
+<Fig name="f7-rounds" wide caption="<b>Left:</b> a graph with negative edges (A→D is −4, B→C is −3, C→A is −2). <b>Right:</b> the distance table after each full round over all edges. After round k, every vertex has at least its shortest distance among paths of at most k edges (in-place updates can get further). Here nothing changes in round 3, so the algorithm stops early; with 5 vertices it would never need more than 4 rounds." />
+
+Three ideas carry this stop:
+
+1. **After *k* rounds, every path of up to *k* edges has been accounted for.** A shortest path without cycles has at most *V* − 1 edges, so *V* − 1 rounds of relaxing every edge are enough, whatever the weights and whatever order the edges are in. If a round changes nothing, you can stop early.
+2. **A *V*-th round that still improves something proves a negative cycle.** Shortest distances would be final after *V* − 1 rounds; only a cycle with negative total weight can keep lowering them. Vertices reachable from such a cycle have no shortest distance at all (−∞).
+3. **Rounds count edges.** Run exactly *k* + 1 rounds, each reading only the previous round's distances, and you get the cheapest route using at most *k* + 1 edges, that is, at most *k* stops. That's a question Dijkstra can't answer directly.
+
+## <span class="sec-tag">The idea</span>The algorithm and its uses
+
+```text
+dist = [∞] * V;  dist[s] = 0
+repeat V − 1 times:
+    for each edge (u, v, w):
+        if dist[u] + w < dist[v]: dist[v] = dist[u] + w;  parent[v] = u
+for each edge (u, v, w):
+    if dist[u] + w < dist[v]: a negative cycle is reachable
+```
+
+### Finding the cycle itself
+
+Take any vertex *v* improved in the extra round and follow parent pointers back *V* times: you are now certainly inside the cycle. Keep following parents until you return to that vertex, and you have its edges in reverse.
+
+### At most k stops
+
+```text
+dist = [∞] * V;  dist[s] = 0
+repeat k + 1 times:
+    new = copy of dist
+    for each edge (u, v, w): new[v] = min(new[v], dist[u] + w)    # read the OLD round
+    dist = new
+```
+
+The copy matters: updating in place lets one round chain several edges together, so a route could sneak in more stops than allowed.
+
+### Arbitrage
+
+If 1 dollar buys 0.9 euros and so on, a loop of exchanges whose rates multiply to more than 1 makes money. Taking −log of every rate turns "product > 1" into "sum of weights < 0": an arbitrage opportunity is exactly a negative cycle.
+
+### SPFA
+
+The "shortest path faster algorithm" only relaxes edges out of vertices whose distance just changed, using a queue. It's often much faster in practice, but its worst case is still O(*V E*).
+
+<Callout kind="core" title="Choosing a shortest-path algorithm">
+Unweighted: BFS. Non-negative weights: Dijkstra. A DAG, any weights: topological order DP. Negative weights in general, or a limit on the number of edges, or you need to detect negative cycles: Bellman-Ford. All pairs on a small graph: Floyd-Warshall (next stop).
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Distances settling over rounds
+
+<Viz kind="bellman-ford" args="S>A:6 S>B:7 A>C:5 A>D:-4 B>C:-3 B>D:9 C>A:-2 D>S:2 D>C:7 start S" caption="Each frame relaxes one edge (orange); numbers above vertices are current distances. Blue edges are the current parent links. Watch the extra round at the end check for negative cycles. Try adding C>E:1 E>C:-2 to create one." />
+
+## <span class="sec-tag">The code</span>Bellman-Ford and its variants
+
+<Code title="1. Bellman-Ford with early stopping, and finding a negative cycle">
+
+```c
+#include <limits.h>
+#include <stdio.h>
+
+#define INF INT_MAX
+const char *name = "SABCDE";
+
+int bellman_ford(int n, int E[][3], int m, int s, int dist[], int parent[], int *rounds) {
+    for (int i = 0; i < n; i++) { dist[i] = INF; parent[i] = -1; }
+    dist[s] = 0;
+    *rounds = 0;
+    for (int r = 0; r < n - 1; r++) {
+        int changed = 0;
+        (*rounds)++;
+        for (int i = 0; i < m; i++) {
+            int u = E[i][0], v = E[i][1], w = E[i][2];
+            if (dist[u] != INF && dist[u] + w < dist[v]) { dist[v] = dist[u] + w; parent[v] = u; changed = 1; }
+        }
+        if (!changed) break;                         // nothing moved: distances are final
+    }
+    for (int i = 0; i < m; i++) {                    // one more round: any improvement means a negative cycle
+        int u = E[i][0], v = E[i][1], w = E[i][2];
+        if (dist[u] != INF && dist[u] + w < dist[v]) { parent[v] = u; return v; }
+    }
+    return -1;
+}
+
+int main(void) {
+    int E[][3] = {{0, 1, 6}, {0, 2, 7}, {1, 3, 5}, {1, 4, -4}, {2, 3, -3}, {2, 4, 9}, {3, 1, -2}, {4, 0, 2}, {4, 3, 7},
+                  {3, 5, 1}, {5, 3, -2}};
+    int dist[6], parent[6], rounds;
+    int bad = bellman_ford(5, E, 9, 0, dist, parent, &rounds);
+    printf("five vertices: %d rounds, negative cycle: %s\n", rounds, bad < 0 ? "no" : "yes");
+    for (int v = 0; v < 5; v++) {
+        char path[6]; int n = 0;
+        for (int x = v; x != -1; x = parent[x]) path[n++] = name[x];
+        printf("  %c: %3d via", name[v], dist[v]);
+        while (n) printf(" %c", path[--n]);
+        printf("\n");
+    }
+
+    bad = bellman_ford(6, E, 11, 0, dist, parent, &rounds);   // adds E: C -> E -> C costs 1 - 2 = -1
+    printf("with E added: %d rounds, negative cycle: %s\n", rounds, bad < 0 ? "no" : "yes");
+    int x = bad;
+    for (int i = 0; i < 6; i++) x = parent[x];      // V steps back lands inside the cycle
+    int cyc[6], n = 0, y = x;
+    do { cyc[n++] = y; y = parent[y]; } while (y != x);
+    printf("  the cycle: %c", name[x]);           // parents run backwards, so print in reverse
+    while (n > 1) printf(" %c", name[cyc[--n]]);
+    printf(" %c\n", name[x]);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <climits>
+#include <cstdio>
+#include <string>
+#include <tuple>
+#include <vector>
+using namespace std;
+
+const string name = "SABCDE";
+using Edges = vector<tuple<int, int, int>>;
+
+int bellman_ford(int n, const Edges& E, int s, vector<int>& dist, vector<int>& parent, int& rounds) {
+    dist.assign(n, INT_MAX);
+    parent.assign(n, -1);
+    dist[s] = 0;
+    rounds = 0;
+    for (int r = 0; r < n - 1; r++) {
+        bool changed = false;
+        rounds++;
+        for (auto [u, v, w] : E)
+            if (dist[u] != INT_MAX && dist[u] + w < dist[v]) { dist[v] = dist[u] + w; parent[v] = u; changed = true; }
+        if (!changed) break;
+    }
+    for (auto [u, v, w] : E)
+        if (dist[u] != INT_MAX && dist[u] + w < dist[v]) { parent[v] = u; return v; }
+    return -1;
+}
+
+int main() {
+    Edges E{{0, 1, 6}, {0, 2, 7}, {1, 3, 5}, {1, 4, -4}, {2, 3, -3}, {2, 4, 9}, {3, 1, -2}, {4, 0, 2}, {4, 3, 7}};
+    vector<int> dist, parent;
+    int rounds;
+    int bad = bellman_ford(5, E, 0, dist, parent, rounds);
+    printf("five vertices: %d rounds, negative cycle: %s\n", rounds, bad < 0 ? "no" : "yes");
+    for (int v = 0; v < 5; v++) {
+        string path;
+        for (int x = v; x != -1; x = parent[x]) path = name[x] + path;
+        printf("  %c: %3d via", name[v], dist[v]);
+        for (char c : path) printf(" %c", c);
+        printf("\n");
+    }
+    E.push_back({3, 5, 1});
+    E.push_back({5, 3, -2});
+    bad = bellman_ford(6, E, 0, dist, parent, rounds);
+    printf("with E added: %d rounds, negative cycle: %s\n", rounds, bad < 0 ? "no" : "yes");
+    int x = bad;
+    for (int i = 0; i < 6; i++) x = parent[x];
+    vector<int> cyc;
+    int y = x;
+    do { cyc.push_back(y); y = parent[y]; } while (y != x);
+    reverse(cyc.begin() + 1, cyc.end());           // parents run backwards
+    printf("  the cycle:");
+    for (int c : cyc) printf(" %c", name[c]);
+    printf(" %c\n", name[x]);
+}
+```
+
+```python
+name = "SABCDE"
+INF = float("inf")
+
+
+def bellman_ford(n, edges, s):
+    dist, parent = [INF] * n, [-1] * n
+    dist[s] = 0
+    rounds = 0
+    for _ in range(n - 1):
+        rounds += 1
+        changed = False
+        for u, v, w in edges:
+            if dist[u] + w < dist[v]:
+                dist[v], parent[v] = dist[u] + w, u
+                changed = True
+        if not changed:                   # nothing moved: distances are final
+            break
+    for u, v, w in edges:                 # one more round
+        if dist[u] + w < dist[v]:
+            parent[v] = u
+            return dist, parent, rounds, v
+    return dist, parent, rounds, -1
+
+
+E = [(0, 1, 6), (0, 2, 7), (1, 3, 5), (1, 4, -4), (2, 3, -3), (2, 4, 9), (3, 1, -2), (4, 0, 2), (4, 3, 7)]
+dist, parent, rounds, bad = bellman_ford(5, E, 0)
+print(f"five vertices: {rounds} rounds, negative cycle: {'no' if bad < 0 else 'yes'}")
+for v in range(5):
+    path, x = [], v
+    while x != -1:
+        path.append(name[x])
+        x = parent[x]
+    print(f"  {name[v]}: {dist[v]:3d} via", *reversed(path))
+
+E += [(3, 5, 1), (5, 3, -2)]              # C -> E -> C costs 1 - 2 = -1
+dist, parent, rounds, bad = bellman_ford(6, E, 0)
+print(f"with E added: {rounds} rounds, negative cycle: {'no' if bad < 0 else 'yes'}")
+x = bad
+for _ in range(6):                        # V steps back lands inside the cycle
+    x = parent[x]
+cyc, y = [x], parent[x]
+while y != x:
+    cyc.append(y)
+    y = parent[y]
+print("  the cycle:", name[x], *(name[c] for c in reversed(cyc[1:])), name[x])   # parents run backwards
+```
+
+```text
+five vertices: 3 rounds, negative cycle: no
+  S:   0 via S
+  A:   2 via S B C A
+  B:   7 via S B
+  C:   4 via S B C
+  D:  -2 via S B C A D
+with E added: 5 rounds, negative cycle: yes
+  the cycle: C E C
+```
+
+</Code>
+
+Notice the order of the cycle check: once a negative cycle exists, the "distances" printed by the main loop are meaningless, so the program only reports the cycle.
+
+<Code title="2. Cheapest flights with at most k stops, and detecting arbitrage">
+
+```c
+#include <limits.h>
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+#define INF INT_MAX
+
+int cheapest(int n, int F[][3], int m, int src, int dst, int k) {
+    int dist[16], next[16];
+    for (int i = 0; i < n; i++) dist[i] = INF;
+    dist[src] = 0;
+    for (int round = 0; round <= k; round++) {       // k stops means up to k + 1 flights
+        memcpy(next, dist, sizeof(int) * n);
+        for (int i = 0; i < m; i++) {
+            int u = F[i][0], v = F[i][1], w = F[i][2];
+            if (dist[u] != INF && dist[u] + w < next[v]) next[v] = dist[u] + w;   // read the old round only
+        }
+        memcpy(dist, next, sizeof(int) * n);
+    }
+    return dist[dst] == INF ? -1 : dist[dst];
+}
+
+int arbitrage(int n, double rate[][4]) {
+    double d[4] = {0};                               // start everywhere at 0: finds a cycle anywhere
+    for (int r = 0; r < n; r++)
+        for (int u = 0; u < n; u++)
+            for (int v = 0; v < n; v++)
+                if (u != v && rate[u][v] > 0 && d[u] - log(rate[u][v]) < d[v] - 1e-12) {
+                    if (r == n - 1) return 1;        // still improving in round n: a negative cycle
+                    d[v] = d[u] - log(rate[u][v]);
+                }
+    return 0;
+}
+
+int main(void) {
+    int F[][3] = {{0, 1, 100}, {1, 2, 100}, {2, 3, 100}, {0, 2, 500}, {1, 3, 600}};
+    for (int k = 0; k <= 2; k++) printf("city 0 to 3 with at most %d stops: %d\n", k, cheapest(4, F, 5, 0, 3, k));
+
+    double rates[4][4] = {{1, 0.9, 0, 150}, {1.1, 1, 0.8, 0}, {1.4, 1.2, 1, 0}, {0.0066, 0, 0, 1}};
+    printf("USD EUR GBP JPY rates: arbitrage %s\n", arbitrage(4, rates) ? "possible" : "impossible");
+    double fair[4][4] = {{1, 0.9, 0, 0}, {1.11, 1, 0.85, 0}, {0, 1.17, 1, 0}, {0, 0, 0, 1}};
+    printf("fairer rates: arbitrage %s\n", arbitrage(4, fair) ? "possible" : "impossible");
+    return 0;
+}
+```
+
+```cpp
+#include <climits>
+#include <cmath>
+#include <cstdio>
+#include <tuple>
+#include <vector>
+using namespace std;
+
+int cheapest(int n, const vector<tuple<int, int, int>>& flights, int src, int dst, int k) {
+    vector<int> dist(n, INT_MAX);
+    dist[src] = 0;
+    for (int round = 0; round <= k; round++) {
+        vector<int> next = dist;
+        for (auto [u, v, w] : flights)
+            if (dist[u] != INT_MAX && dist[u] + w < next[v]) next[v] = dist[u] + w;
+        dist = next;
+    }
+    return dist[dst] == INT_MAX ? -1 : dist[dst];
+}
+
+bool arbitrage(const vector<vector<double>>& rate) {
+    int n = rate.size();
+    vector<double> d(n, 0.0);
+    for (int r = 0; r < n; r++)
+        for (int u = 0; u < n; u++)
+            for (int v = 0; v < n; v++)
+                if (u != v && rate[u][v] > 0 && d[u] - log(rate[u][v]) < d[v] - 1e-12) {
+                    if (r == n - 1) return true;
+                    d[v] = d[u] - log(rate[u][v]);
+                }
+    return false;
+}
+
+int main() {
+    vector<tuple<int, int, int>> F{{0, 1, 100}, {1, 2, 100}, {2, 3, 100}, {0, 2, 500}, {1, 3, 600}};
+    for (int k = 0; k <= 2; k++) printf("city 0 to 3 with at most %d stops: %d\n", k, cheapest(4, F, 0, 3, k));
+    printf("USD EUR GBP JPY rates: arbitrage %s\n", arbitrage({{1, 0.9, 0, 150}, {1.1, 1, 0.8, 0}, {1.4, 1.2, 1, 0}, {0.0066, 0, 0, 1}}) ? "possible" : "impossible");
+    printf("fairer rates: arbitrage %s\n", arbitrage({{1, 0.9, 0, 0}, {1.11, 1, 0.85, 0}, {0, 1.17, 1, 0}, {0, 0, 0, 1}}) ? "possible" : "impossible");
+}
+```
+
+```python
+import math
+
+INF = float("inf")
+
+
+def cheapest(n, flights, src, dst, k):
+    dist = [INF] * n
+    dist[src] = 0
+    for _ in range(k + 1):                # k stops means up to k + 1 flights
+        nxt = dist[:]
+        for u, v, w in flights:
+            if dist[u] + w < nxt[v]:      # read the old round only
+                nxt[v] = dist[u] + w
+        dist = nxt
+    return -1 if dist[dst] == INF else dist[dst]
+
+
+def arbitrage(rate):
+    n = len(rate)
+    d = [0.0] * n                         # every currency starts at 0: finds a loop anywhere
+    for r in range(n):
+        for u in range(n):
+            for v in range(n):
+                if u != v and rate[u][v] > 0 and d[u] - math.log(rate[u][v]) < d[v] - 1e-12:
+                    if r == n - 1:
+                        return True
+                    d[v] = d[u] - math.log(rate[u][v])
+    return False
+
+
+F = [(0, 1, 100), (1, 2, 100), (2, 3, 100), (0, 2, 500), (1, 3, 600)]
+for k in range(3):
+    print(f"city 0 to 3 with at most {k} stops: {cheapest(4, F, 0, 3, k)}")
+rates = [[1, 0.9, 0, 150], [1.1, 1, 0.8, 0], [1.4, 1.2, 1, 0], [0.0066, 0, 0, 1]]
+print(f"USD EUR GBP JPY rates: arbitrage {'possible' if arbitrage(rates) else 'impossible'}")
+fair = [[1, 0.9, 0, 0], [1.11, 1, 0.85, 0], [0, 1.17, 1, 0], [0, 0, 0, 1]]
+print(f"fairer rates: arbitrage {'possible' if arbitrage(fair) else 'impossible'}")
+```
+
+```text
+city 0 to 3 with at most 0 stops: -1
+city 0 to 3 with at most 1 stops: 600
+city 0 to 3 with at most 2 stops: 300
+USD EUR GBP JPY rates: arbitrage possible
+fairer rates: arbitrage impossible
+```
+
+</Code>
+
+With the first rates, USD → EUR → GBP → USD turns 1 dollar into 0.9 × 0.8 × 1.4 = 1.008 dollars, and repeating the loop keeps adding 0.8%. The small tolerance (10⁻¹²) stops rounding noise in the logarithms from looking like a cycle.
+
+## <span class="sec-tag">Costs at a glance</span>Slower, but more general
+
+| Algorithm | Time | Negative edges | Notes |
+|---|---|---|---|
+| Bellman-Ford | O(*V E*) | yes | detects negative cycles |
+| with early stop | often far fewer rounds | yes | worst case unchanged |
+| SPFA (queue) | O(*V E*) worst, fast on average | yes | can be slow on adversarial inputs |
+| k-stop variant | O(*k E*) | yes | needs the copy per round |
+| Dijkstra, for comparison | O((*V* + *E*) log *V*) | no | |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="Shortest paths with negative edges">
+
+Write `shortest(n, edges, s)` for a directed graph with vertices `0..n−1` and edges `(u, v, w)` where `w` may be negative. Return the list of distances from `s` (with `None` for unreachable vertices), or `None` if a negative cycle is reachable from `s`.
+
+```python
+import heapq
+
+def shortest(n, edges, s):
+    adj = [[] for _ in range(n)]
+    for u, v, w in edges:
+        adj[u].append((v, w))
+    dist, done = [None] * n, [False] * n
+    dist[s] = 0
+    heap = [(0, s)]
+    while heap:
+        d, u = heapq.heappop(heap)
+        if done[u]:
+            continue
+        done[u] = True
+        for v, w in adj[u]:
+            if not done[v] and (dist[v] is None or d + w < dist[v]):
+                dist[v] = d + w
+                heapq.heappush(heap, (dist[v], v))
+    return dist
+```
+
+```python
+E = [(0, 1, 6), (0, 2, 7), (1, 3, 5), (1, 4, -4), (2, 3, -3), (2, 4, 9), (3, 1, -2), (4, 0, 2), (4, 3, 7)]
+shortest(5, E, 0) ==> [0, 2, 7, 4, -2]
+shortest(3, [(0, 1, 1), (0, 2, 5), (2, 1, -10)], 0) ==> [0, -5, 5]
+shortest(3, [(0, 1, 2)], 0) ==> [0, 2, None]
+shortest(3, [(0, 1, 1), (1, 2, -3), (2, 1, 1)], 0) ==> None
+shortest(4, [(0, 1, 1), (2, 3, -5), (3, 2, 1)], 0) ==> [0, 1, None, None]
+```
+
+<details>
+<summary>Solution</summary>
+
+Bellman-Ford: *n* − 1 rounds over all edges, skipping edges whose start is still unreachable, then one more round to look for improvements. The starter is Dijkstra, which settles vertex 1 at distance 1 before discovering the −10 edge. Note the last test: a negative cycle that *s* can't reach doesn't matter.
+
+<Code title="Shortest paths with negative edges: solution">
+
+```c
+#include <limits.h>
+#include <stdio.h>
+
+int main(void) {
+    int E[][3] = {{0, 1, 1}, {0, 2, 5}, {2, 1, -10}}, m = 3, n = 3, d[3];
+    for (int i = 0; i < n; i++) d[i] = INT_MAX;
+    d[0] = 0;
+    for (int r = 0; r < n - 1; r++)
+        for (int i = 0; i < m; i++)
+            if (d[E[i][0]] != INT_MAX && d[E[i][0]] + E[i][2] < d[E[i][1]]) d[E[i][1]] = d[E[i][0]] + E[i][2];
+    for (int i = 0; i < m; i++)
+        if (d[E[i][0]] != INT_MAX && d[E[i][0]] + E[i][2] < d[E[i][1]]) { printf("negative cycle\n"); return 0; }
+    for (int v = 0; v < n; v++) printf("%d ", d[v]);
+    printf("\n");
+    return 0;
+}
+```
+
+```cpp
+#include <climits>
+#include <cstdio>
+#include <optional>
+#include <tuple>
+#include <vector>
+using namespace std;
+
+optional<vector<long>> shortest(int n, const vector<tuple<int, int, int>>& E, int s) {
+    vector<long> d(n, LONG_MAX);
+    d[s] = 0;
+    for (int r = 0; r < n - 1; r++)
+        for (auto [u, v, w] : E) if (d[u] != LONG_MAX && d[u] + w < d[v]) d[v] = d[u] + w;
+    for (auto [u, v, w] : E) if (d[u] != LONG_MAX && d[u] + w < d[v]) return nullopt;
+    return d;
+}
+
+int main() {
+    auto d = shortest(3, {{0, 1, 1}, {0, 2, 5}, {2, 1, -10}}, 0);
+    if (!d) printf("negative cycle\n");
+    else { for (long x : *d) printf("%ld ", x); printf("\n"); }
+}
+```
+
+```python
+def shortest(n, edges, s):
+    INF = float("inf")
+    d = [INF] * n
+    d[s] = 0
+    for _ in range(n - 1):
+        for u, v, w in edges:
+            if d[u] + w < d[v]:
+                d[v] = d[u] + w
+    if any(d[u] + w < d[v] for u, v, w in edges):
+        return None
+    return [None if x == INF else x for x in d]
+
+
+print(*shortest(3, [(0, 1, 1), (0, 2, 5), (2, 1, -10)], 0), "")
+```
+
+```text
+0 -5 5 
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="Cheapest flights within k stops">
+
+Cities are `0..n−1`; `flights` holds `(from, to, price)`. Write `cheapest_within(n, flights, src, dst, k)` returning the lowest total price from `src` to `dst` using at most `k` stops in between (so at most `k + 1` flights), or −1.
+
+```python
+def cheapest_within(n, flights, src, dst, k):
+    INF = float("inf")
+    dist = [INF] * n
+    dist[src] = 0
+    for _ in range(k + 1):
+        for u, v, w in flights:
+            if dist[u] + w < dist[v]:
+                dist[v] = dist[u] + w
+    return -1 if dist[dst] == INF else dist[dst]
+```
+
+```python
+F = [(0, 1, 100), (1, 2, 100), (2, 3, 100), (0, 2, 500), (1, 3, 600)]
+cheapest_within(4, F, 0, 3, 0) ==> -1
+cheapest_within(4, F, 0, 3, 1) ==> 600
+cheapest_within(4, F, 0, 3, 2) ==> 300
+cheapest_within(3, [(0, 1, 100), (1, 2, 100), (0, 2, 500)], 0, 2, 0) ==> 500
+cheapest_within(3, [(0, 1, 100), (1, 2, 100), (0, 2, 500)], 0, 2, 1) ==> 200
+```
+
+<details>
+<summary>Solution</summary>
+
+Each round must read only the previous round's prices. The starter updates in place, so within one round the price can travel along several flights in a row (0 → 1 → 2 → 3 in "one" round), breaking the stop limit.
+
+<Code title="Cheapest flights within k stops: solution">
+
+```c
+#include <limits.h>
+#include <stdio.h>
+#include <string.h>
+
+int main(void) {
+    int F[][3] = {{0, 1, 100}, {1, 2, 100}, {2, 3, 100}, {0, 2, 500}, {1, 3, 600}}, m = 5, n = 4, k = 1;
+    int d[4], nd[4];
+    for (int i = 0; i < n; i++) d[i] = INT_MAX;
+    d[0] = 0;
+    for (int r = 0; r <= k; r++) {
+        memcpy(nd, d, sizeof d);
+        for (int i = 0; i < m; i++) if (d[F[i][0]] != INT_MAX && d[F[i][0]] + F[i][2] < nd[F[i][1]]) nd[F[i][1]] = d[F[i][0]] + F[i][2];
+        memcpy(d, nd, sizeof d);
+    }
+    printf("%d\n", d[3] == INT_MAX ? -1 : d[3]);
+    return 0;
+}
+```
+
+```cpp
+#include <climits>
+#include <cstdio>
+#include <tuple>
+#include <vector>
+using namespace std;
+
+int cheapest_within(int n, const vector<tuple<int, int, int>>& F, int src, int dst, int k) {
+    vector<int> d(n, INT_MAX);
+    d[src] = 0;
+    for (int r = 0; r <= k; r++) {
+        auto nd = d;
+        for (auto [u, v, w] : F) if (d[u] != INT_MAX && d[u] + w < nd[v]) nd[v] = d[u] + w;
+        d = nd;
+    }
+    return d[dst] == INT_MAX ? -1 : d[dst];
+}
+
+int main() { printf("%d\n", cheapest_within(4, {{0, 1, 100}, {1, 2, 100}, {2, 3, 100}, {0, 2, 500}, {1, 3, 600}}, 0, 3, 1)); }
+```
+
+```python
+def cheapest_within(n, flights, src, dst, k):
+    INF = float("inf")
+    dist = [INF] * n
+    dist[src] = 0
+    for _ in range(k + 1):
+        nxt = dist[:]
+        for u, v, w in flights:
+            if dist[u] + w < nxt[v]:
+                nxt[v] = dist[u] + w
+        dist = nxt
+    return -1 if dist[dst] == INF else dist[dst]
+
+
+print(cheapest_within(4, [(0, 1, 100), (1, 2, 100), (2, 3, 100), (0, 2, 500), (1, 3, 600)], 0, 3, 1))
+```
+
+```text
+600
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Is there an arbitrage loop?">
+
+`rate[i][j]` is how many units of currency j one unit of currency i buys (0 means no direct exchange; `rate[i][i]` is 1). Write `has_arbitrage(rate)` returning whether some loop of exchanges turns one unit of a currency into more than one unit of itself.
+
+```python
+def has_arbitrage(rate):
+    n = len(rate)
+    return any(rate[i][j] * rate[j][i] > 1 for i in range(n) for j in range(n) if i != j)
+```
+
+```python
+has_arbitrage([[1, 0.9, 0, 150], [1.1, 1, 0.8, 0], [1.4, 1.2, 1, 0], [0.0066, 0, 0, 1]]) ==> True
+has_arbitrage([[1, 0.9, 0, 0], [1.11, 1, 0.85, 0], [0, 1.17, 1, 0], [0, 0, 0, 1]]) ==> False
+has_arbitrage([[1, 0.5], [2, 1]]) ==> False
+has_arbitrage([[1, 2, 0], [0, 1, 2], [0.26, 0, 1]]) ==> True
+has_arbitrage([[1, 2, 0], [0, 1, 2], [0.24, 0, 1]]) ==> False
+```
+
+<details>
+<summary>Solution</summary>
+
+Weights −log(rate) turn the product test into a sum test; a negative cycle is an arbitrage loop. Start every currency at distance 0 so a cycle anywhere is found. The starter only checks there-and-back pairs, so it misses the three-currency loop 2 × 2 × 0.26 = 1.04.
+
+<Code title="Is there an arbitrage loop: solution">
+
+```c
+#include <math.h>
+#include <stdio.h>
+
+int main(void) {
+    double r[3][3] = {{1, 2, 0}, {0, 1, 2}, {0.26, 0, 1}}, d[3] = {0};
+    int n = 3, found = 0;
+    for (int round = 0; round < n && !found; round++)
+        for (int u = 0; u < n; u++)
+            for (int v = 0; v < n; v++)
+                if (u != v && r[u][v] > 0 && d[u] - log(r[u][v]) < d[v] - 1e-12) {
+                    if (round == n - 1) found = 1;
+                    d[v] = d[u] - log(r[u][v]);
+                }
+    printf("%d\n", found);
+    return 0;
+}
+```
+
+```cpp
+#include <cmath>
+#include <cstdio>
+#include <vector>
+
+bool has_arbitrage(const std::vector<std::vector<double>>& r) {
+    int n = r.size();
+    std::vector<double> d(n, 0.0);
+    for (int round = 0; round < n; round++)
+        for (int u = 0; u < n; u++)
+            for (int v = 0; v < n; v++)
+                if (u != v && r[u][v] > 0 && d[u] - std::log(r[u][v]) < d[v] - 1e-12) {
+                    if (round == n - 1) return true;
+                    d[v] = d[u] - std::log(r[u][v]);
+                }
+    return false;
+}
+
+int main() { printf("%d\n", has_arbitrage({{1, 2, 0}, {0, 1, 2}, {0.26, 0, 1}})); }
+```
+
+```python
+import math
+
+
+def has_arbitrage(rate):
+    n = len(rate)
+    edges = [(i, j, -math.log(rate[i][j])) for i in range(n) for j in range(n) if i != j and rate[i][j] > 0]
+    d = [0.0] * n
+    for _ in range(n - 1):
+        for u, v, w in edges:
+            if d[u] + w < d[v] - 1e-12:
+                d[v] = d[u] + w
+    return any(d[u] + w < d[v] - 1e-12 for u, v, w in edges)
+
+
+print(int(has_arbitrage([[1, 2, 0], [0, 1, 2], [0.26, 0, 1]])))
+```
+
+```text
+1
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'Why are V − 1 rounds enough for Bellman-Ford without negative cycles?', o:['V − 1 is always enough for any algorithm','a shortest path visits each vertex at most once, so it has at most V − 1 edges','each round settles one vertex','the heap guarantees it'], a:1, w:'After k rounds every path of up to k edges is accounted for.'},
+{q:'A V-th round still lowers some distance. This means', o:['a bug','a negative cycle is reachable from the start','the graph is disconnected','more rounds are needed'], a:1, w:'Without a negative cycle, distances are final after V − 1 rounds.'},
+{q:'Bellman-Ford\'s running time is', o:['O(V + E)','O(E log V)','O(V E)','O(V^3)'], a:2, w:'V − 1 rounds, each relaxing all E edges.'},
+{q:'In the "at most k stops" variant, why copy the distances before each round?', o:['to save memory','so each round adds at most one more flight to any route','to sort them','it is not needed'], a:1, w:'In-place updates can chain several edges within one round.'},
+{q:'Arbitrage detection uses weights of −log(rate) because', o:['logs are faster','a product of rates above 1 becomes a sum of weights below 0','negative weights are required','rates can be 0'], a:1, w:'log turns multiplication into addition.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Which vertices are −∞?** After finding that a negative cycle exists, how do you list every vertex whose shortest distance is −∞?
+
+<details>
+<summary>Answer</summary>
+
+Mark every vertex improved in the extra round (and repeat the extra round *V* times, or) then run BFS/DFS from all marked vertices: everything reachable from a negative cycle can be made arbitrarily cheap. All other vertices keep their computed distances.
+
+</details>
+
+**2. Edge order matters for speed.** Show that relaxing edges in topological order (for a DAG) makes Bellman-Ford finish in one round.
+
+<details>
+<summary>Answer</summary>
+
+In topological order, every edge into *v* is relaxed after all edges into *v*'s predecessors, whose distances are already final. So one pass settles everything: it is exactly the DAG shortest-path DP from stop 4. On general graphs a good order (e.g. BFS order from the start) also speeds things up, though the worst case stays O(*V E*).
+
+</details>
+
+**3. Difference constraints.** A set of rules like "x₂ − x₁ ≤ 3" and "x₁ − x₃ ≤ −2": how can Bellman-Ford decide whether some numbers satisfy them all?
+
+<details>
+<summary>Answer</summary>
+
+Make a vertex per variable and, for each rule *x*ⱼ − *x*ᵢ ≤ *c*, an edge *i* → *j* of weight *c*. Add a source with 0-weight edges to all vertices and run Bellman-Ford. A negative cycle means the rules contradict each other; otherwise the distances themselves are a solution. Schedulers and layout engines use this.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+Bellman-Ford and Dijkstra answer "from one start to everywhere". The next stop answers "from everywhere to everywhere" with Floyd-Warshall: three nested loops that build all-pairs shortest paths one intermediate vertex at a time.

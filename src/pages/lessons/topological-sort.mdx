@@ -1,0 +1,724 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Topological sort"
+module: f4
+meta: about 55 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "Some things must happen before others: a course before the one that builds on it, a library before the program that links it, pouring the foundations before raising the walls. Drawn as arrows, those rules form a directed graph, and if it has no cycles (a DAG) its vertices can be lined up so every arrow points forward. That line-up is a topological order. This stop builds it two ways, uses it to detect impossible schedules, and runs dynamic programming along it to find a project's critical path."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>Every arrow points forward
+
+<Fig name="f4-topo" wide caption="<b>Top:</b> seven courses and their prerequisites (an arrow from A to B means take A before B). <b>Bottom:</b> the same graph laid out in a topological order produced by Kahn's algorithm: every arrow now points to the right. The numbers are in-degrees, how many prerequisites each course had at the start." />
+
+Three ideas carry this stop:
+
+1. **A topological order exists exactly when the graph has no directed cycle.** In a DAG some vertex always has no incoming edges (otherwise you could walk backwards forever and would have to repeat a vertex). Put it first, remove it, repeat.
+2. **Two algorithms.** *Kahn's*: keep a queue of vertices whose in-degree is 0; take one, output it, and lower the in-degree of everything it points to, queueing any that reach 0. If fewer than *V* vertices come out, there's a cycle. *DFS*: list vertices by decreasing exit time (reverse postorder). Both O(*V* + *E*).
+3. **DAGs make path problems easy.** Processing vertices in topological order, every predecessor of a vertex is finished before the vertex itself. Shortest paths, longest paths (impossible in general graphs!) and counting paths all become one pass of dynamic programming. The longest path in a task graph weighted by durations is the **critical path**: the project's minimum length.
+
+## <span class="sec-tag">The idea</span>Kahn, DFS and DP on a DAG
+
+### Kahn's algorithm
+
+```text
+indeg[v] = number of edges into v
+queue = all v with indeg 0
+while queue: u = pop; output u
+             for v in out(u): indeg[v] −= 1; if indeg[v] == 0: push v
+if output has fewer than V vertices: the rest sit on cycles
+```
+
+Using a min-heap instead of a queue gives the lexicographically smallest order, often asked for when many orders are valid.
+
+### DFS order
+
+Run DFS from every unvisited vertex; append each vertex to a list when you **leave** it; reverse the list. A vertex is left only after everything reachable from it, so it ends up before all of them. With the three-colour check from the last stop, the same pass also reports a cycle.
+
+### Paths in a DAG
+
+```text
+for u in topological order:
+    for (v, w) in out(u):
+        best[v] = better(best[v], best[u] + w)     # min for shortest, max for longest
+```
+
+For a project, put each task's duration on its outgoing edges (or add it when a task finishes): `start[v] = max(start[u] + duration[u])` over prerequisites *u*. The latest finishing time is the minimum project length, and following the "max" choices backwards gives the critical path: the chain of tasks where any delay delays everything.
+
+<Callout kind="core" title="Where you meet it">
+Build systems (make, Bazel, Cargo), package managers, spreadsheet recalculation, course planners, compilers ordering declarations, and data pipelines all topologically sort a dependency graph. "Cycle detected" errors in those tools are Kahn's algorithm finding vertices that never reach in-degree 0.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Kahn's algorithm peeling off sources
+
+<Viz kind="kahn" args="0>1 1>2 0>3 1>4 2>5 4>5 3>6 5>6" caption="The numbers above vertices are current in-degrees. Each step takes a vertex with in-degree 0 (orange), appends it to the order and removes its outgoing edges. Try 0>1 1>2 2>0 2>3, which contains a cycle: the vertices on it never reach 0." />
+
+## <span class="sec-tag">The code</span>Ordering and scheduling
+
+<Code title="1. Course order with Kahn's algorithm and with DFS, and cycle detection">
+
+```c
+#include <stdio.h>
+
+#define N 7
+const char *names[N] = {"intro", "data", "algo", "web", "db", "ml", "capstone"};
+int adj[N][N], deg[N];
+
+int kahn(int indeg[], int order[]) {
+    int queue[N], head = 0, tail = 0, n = 0;
+    for (int u = 0; u < N; u++) if (indeg[u] == 0) queue[tail++] = u;
+    while (head < tail) {
+        int u = queue[head++];
+        order[n++] = u;
+        for (int k = 0; k < deg[u]; k++) if (--indeg[adj[u][k]] == 0) queue[tail++] = adj[u][k];
+    }
+    return n;                                       // fewer than N means a cycle
+}
+
+int seen[N], post[N], np;
+void dfs(int u) { seen[u] = 1; for (int k = 0; k < deg[u]; k++) if (!seen[adj[u][k]]) dfs(adj[u][k]); post[np++] = u; }
+
+int main(void) {
+    int pre[][2] = {{0, 1}, {1, 2}, {0, 3}, {1, 4}, {2, 5}, {4, 5}, {3, 6}, {5, 6}}, m = 8, indeg[N] = {0}, order[N];
+    for (int i = 0; i < m; i++) { adj[pre[i][0]][deg[pre[i][0]]++] = pre[i][1]; indeg[pre[i][1]]++; }
+    int n = kahn(indeg, order);
+    printf("Kahn:");
+    for (int i = 0; i < n; i++) printf(" %s", names[order[i]]);
+    printf("\n");
+    for (int s = 0; s < N; s++) if (!seen[s]) dfs(s);
+    printf("DFS: ");
+    for (int i = N - 1; i >= 0; i--) printf(" %s", names[post[i]]);
+    printf("\n");
+
+    adj[5][deg[5]++] = 1;                           // add "ml before data": now data -> db -> ml -> data is a loop
+    for (int u = 0; u < N; u++) indeg[u] = 0;
+    for (int u = 0; u < N; u++) for (int k = 0; k < deg[u]; k++) indeg[adj[u][k]]++;
+    n = kahn(indeg, order);
+    printf("with ml -> data added: only %d of %d courses can be ordered; stuck:", n, N);
+    for (int u = 0; u < N; u++) if (indeg[u] > 0) printf(" %s", names[u]);
+    printf("\n");
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <functional>
+#include <queue>
+#include <string>
+#include <utility>
+#include <vector>
+using namespace std;
+
+const vector<string> names{"intro", "data", "algo", "web", "db", "ml", "capstone"};
+
+vector<int> kahn(const vector<vector<int>>& adj, vector<int>& indeg) {
+    queue<int> q;
+    for (size_t u = 0; u < adj.size(); u++) if (indeg[u] == 0) q.push(u);
+    vector<int> order;
+    while (!q.empty()) {
+        int u = q.front(); q.pop();
+        order.push_back(u);
+        for (int v : adj[u]) if (--indeg[v] == 0) q.push(v);
+    }
+    return order;
+}
+
+int main() {
+    const int N = names.size();
+    vector<pair<int, int>> pre{{0, 1}, {1, 2}, {0, 3}, {1, 4}, {2, 5}, {4, 5}, {3, 6}, {5, 6}};
+    vector<vector<int>> adj(N);
+    for (auto [a, b] : pre) adj[a].push_back(b);
+    auto indegrees = [&]() { vector<int> d(N, 0); for (auto& out : adj) for (int v : out) d[v]++; return d; };
+
+    auto indeg = indegrees();
+    printf("Kahn:");
+    for (int u : kahn(adj, indeg)) printf(" %s", names[u].c_str());
+    printf("\n");
+
+    vector<bool> seen(N, false);
+    vector<int> post;
+    function<void(int)> dfs = [&](int u) { seen[u] = true; for (int v : adj[u]) if (!seen[v]) dfs(v); post.push_back(u); };
+    for (int s = 0; s < N; s++) if (!seen[s]) dfs(s);
+    reverse(post.begin(), post.end());
+    printf("DFS: ");
+    for (int u : post) printf(" %s", names[u].c_str());
+    printf("\n");
+
+    adj[5].push_back(1);
+    indeg = indegrees();
+    auto order = kahn(adj, indeg);
+    printf("with ml -> data added: only %zu of %d courses can be ordered; stuck:", order.size(), N);
+    for (int u = 0; u < N; u++) if (indeg[u] > 0) printf(" %s", names[u].c_str());
+    printf("\n");
+}
+```
+
+```python
+from collections import deque
+
+names = ["intro", "data", "algo", "web", "db", "ml", "capstone"]
+N = len(names)
+pre = [(0, 1), (1, 2), (0, 3), (1, 4), (2, 5), (4, 5), (3, 6), (5, 6)]
+adj = [[] for _ in range(N)]
+for a, b in pre:
+    adj[a].append(b)
+
+
+def indegrees():
+    d = [0] * N
+    for out in adj:
+        for v in out:
+            d[v] += 1
+    return d
+
+
+def kahn(indeg):
+    q = deque(u for u in range(N) if indeg[u] == 0)
+    order = []
+    while q:
+        u = q.popleft()
+        order.append(u)
+        for v in adj[u]:
+            indeg[v] -= 1
+            if indeg[v] == 0:
+                q.append(v)
+    return order
+
+
+print("Kahn:", *(names[u] for u in kahn(indegrees())))
+
+seen, post = [False] * N, []
+def dfs(u):
+    seen[u] = True
+    for v in adj[u]:
+        if not seen[v]:
+            dfs(v)
+    post.append(u)                        # appended when we leave u
+for s in range(N):
+    if not seen[s]:
+        dfs(s)
+print("DFS: ", *(names[u] for u in reversed(post)))
+
+adj[5].append(1)                          # ml before data: data -> db -> ml -> data
+indeg = indegrees()
+order = kahn(indeg)
+print(f"with ml -> data added: only {len(order)} of {N} courses can be ordered; stuck:", *(names[u] for u in range(N) if indeg[u] > 0))
+```
+
+```text
+Kahn: intro data web algo db ml capstone
+DFS:  intro web data db algo ml capstone
+with ml -> data added: only 2 of 7 courses can be ordered; stuck: data algo db ml capstone
+```
+
+</Code>
+
+The two methods give different, equally valid orders: "web" can go anywhere after "intro" and before "capstone". With the extra edge, data, db and ml wait on each other forever, and everything after them (algo needs data; capstone needs ml) is stuck too.
+
+<Code title="2. The critical path of a project">
+
+```c
+#include <stdio.h>
+
+#define N 6
+
+int main(void) {
+    const char *task = "ABCDEF";
+    int dur[N] = {3, 2, 4, 2, 3, 1};
+    int deps[][2] = {{0, 2}, {1, 2}, {0, 3}, {2, 4}, {3, 4}, {4, 5}, {1, 3}}, m = 7;   // A before C, ...
+    int adj[N][N], deg[N] = {0}, indeg[N] = {0};
+    for (int i = 0; i < m; i++) { adj[deps[i][0]][deg[deps[i][0]]++] = deps[i][1]; indeg[deps[i][1]]++; }
+
+    int queue[N], head = 0, tail = 0, start[N] = {0}, via[N];
+    for (int u = 0; u < N; u++) { via[u] = -1; if (indeg[u] == 0) queue[tail++] = u; }
+    while (head < tail) {                           // Kahn's order doubles as the DP order
+        int u = queue[head++];
+        for (int k = 0; k < deg[u]; k++) {
+            int v = adj[u][k];
+            if (start[u] + dur[u] > start[v]) { start[v] = start[u] + dur[u]; via[v] = u; }
+            if (--indeg[v] == 0) queue[tail++] = v;
+        }
+    }
+    int last = 0;
+    for (int u = 0; u < N; u++) {
+        printf("task %c: duration %d, earliest start %2d, finish %2d\n", task[u], dur[u], start[u], start[u] + dur[u]);
+        if (start[u] + dur[u] > start[last] + dur[last]) last = u;
+    }
+    printf("whole project: %d days\n", start[last] + dur[last]);
+    char path[N]; int n = 0;
+    for (int u = last; u != -1; u = via[u]) path[n++] = task[u];
+    printf("critical path:");
+    while (n) printf(" %c", path[--n]);
+    printf("\n");
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <queue>
+#include <string>
+#include <utility>
+#include <vector>
+using namespace std;
+
+int main() {
+    string task = "ABCDEF";
+    vector<int> dur{3, 2, 4, 2, 3, 1};
+    vector<pair<int, int>> deps{{0, 2}, {1, 2}, {0, 3}, {2, 4}, {3, 4}, {4, 5}, {1, 3}};
+    int N = dur.size();
+    vector<vector<int>> adj(N);
+    vector<int> indeg(N, 0), start(N, 0), via(N, -1);
+    for (auto [a, b] : deps) { adj[a].push_back(b); indeg[b]++; }
+    queue<int> q;
+    for (int u = 0; u < N; u++) if (indeg[u] == 0) q.push(u);
+    while (!q.empty()) {
+        int u = q.front(); q.pop();
+        for (int v : adj[u]) {
+            if (start[u] + dur[u] > start[v]) { start[v] = start[u] + dur[u]; via[v] = u; }
+            if (--indeg[v] == 0) q.push(v);
+        }
+    }
+    int last = 0;
+    for (int u = 0; u < N; u++) {
+        printf("task %c: duration %d, earliest start %2d, finish %2d\n", task[u], dur[u], start[u], start[u] + dur[u]);
+        if (start[u] + dur[u] > start[last] + dur[last]) last = u;
+    }
+    printf("whole project: %d days\n", start[last] + dur[last]);
+    string path;
+    for (int u = last; u != -1; u = via[u]) path += task[u];
+    reverse(path.begin(), path.end());
+    printf("critical path:");
+    for (char c : path) printf(" %c", c);
+    printf("\n");
+}
+```
+
+```python
+from collections import deque
+
+task = "ABCDEF"
+dur = [3, 2, 4, 2, 3, 1]
+deps = [(0, 2), (1, 2), (0, 3), (2, 4), (3, 4), (4, 5), (1, 3)]
+N = len(dur)
+adj, indeg = [[] for _ in range(N)], [0] * N
+for a, b in deps:
+    adj[a].append(b)
+    indeg[b] += 1
+start, via = [0] * N, [-1] * N
+q = deque(u for u in range(N) if indeg[u] == 0)
+while q:                                  # every prerequisite of v is final before v leaves the queue
+    u = q.popleft()
+    for v in adj[u]:
+        if start[u] + dur[u] > start[v]:
+            start[v], via[v] = start[u] + dur[u], u
+        indeg[v] -= 1
+        if indeg[v] == 0:
+            q.append(v)
+last = 0
+for u in range(N):
+    print(f"task {task[u]}: duration {dur[u]}, earliest start {start[u]:2d}, finish {start[u] + dur[u]:2d}")
+    if start[u] + dur[u] > start[last] + dur[last]:
+        last = u
+print(f"whole project: {start[last] + dur[last]} days")
+path, u = [], last
+while u != -1:
+    path.append(task[u])
+    u = via[u]
+print("critical path:", *reversed(path))
+```
+
+```text
+task A: duration 3, earliest start  0, finish  3
+task B: duration 2, earliest start  0, finish  2
+task C: duration 4, earliest start  3, finish  7
+task D: duration 2, earliest start  3, finish  5
+task E: duration 3, earliest start  7, finish 10
+task F: duration 1, earliest start 10, finish 11
+whole project: 11 days
+critical path: A C E F
+```
+
+</Code>
+
+Task D can slip by 2 days without delaying anything (it finishes at 5 but E can't start before 7): that slack is why D isn't on the critical path. Shorten A, C, E or F and the project gets shorter; shorten B or D and nothing changes.
+
+## <span class="sec-tag">Costs at a glance</span>Linear again
+
+| Task | Time | Notes |
+|---|---|---|
+| Kahn's algorithm | O(*V* + *E*) | also detects cycles |
+| DFS reverse postorder | O(*V* + *E*) | three colours to detect cycles |
+| smallest-label order | O(*V* log *V* + *E*) | Kahn with a min-heap |
+| shortest/longest paths in a DAG | O(*V* + *E*) | negative weights are fine |
+| counting paths in a DAG | O(*V* + *E*) | counts can grow huge: use big numbers or a modulus |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="An order for the courses">
+
+There are `n` courses, `0..n−1`, and `prereqs` holds pairs `(a, b)` meaning a must come before b. Write `course_order(n, prereqs)` returning any order of all `n` courses that respects every pair, or `[]` if none exists.
+
+```python
+def course_order(n, prereqs):
+    return list(range(n))
+```
+
+```python
+ok = lambda n, pre, order: sorted(order) == list(range(n)) and all(order.index(a) < order.index(b) for a, b in pre)
+P = [(0, 1), (1, 2), (0, 3), (1, 4), (2, 5), (4, 5), (3, 6), (5, 6)]
+ok(7, P, course_order(7, P)) ==> True
+ok(3, [(2, 1), (1, 0)], course_order(3, [(2, 1), (1, 0)])) ==> True
+course_order(2, [(0, 1), (1, 0)]) ==> []
+ok(4, [], course_order(4, [])) ==> True
+course_order(3, [(0, 1), (1, 2), (2, 0)]) ==> []
+```
+
+<details>
+<summary>Solution</summary>
+
+Kahn's algorithm; if fewer than *n* courses come out, return an empty list. The starter ignores the prerequisites entirely.
+
+<Code title="An order for the courses: solution">
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    int n = 3, pre[][2] = {{2, 1}, {1, 0}}, m = 2, adj[8][8], deg[8] = {0}, indeg[8] = {0};
+    for (int i = 0; i < m; i++) { adj[pre[i][0]][deg[pre[i][0]]++] = pre[i][1]; indeg[pre[i][1]]++; }
+    int q[8], head = 0, tail = 0;
+    for (int u = 0; u < n; u++) if (!indeg[u]) q[tail++] = u;
+    while (head < tail) { int u = q[head++]; for (int k = 0; k < deg[u]; k++) if (--indeg[adj[u][k]] == 0) q[tail++] = adj[u][k]; }
+    if (tail < n) printf("impossible\n");
+    else { for (int i = 0; i < n; i++) printf("%d ", q[i]); printf("\n"); }   // the queue array is the order
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <queue>
+#include <utility>
+#include <vector>
+using namespace std;
+
+vector<int> course_order(int n, const vector<pair<int, int>>& pre) {
+    vector<vector<int>> adj(n);
+    vector<int> indeg(n, 0), order;
+    for (auto [a, b] : pre) { adj[a].push_back(b); indeg[b]++; }
+    queue<int> q;
+    for (int u = 0; u < n; u++) if (!indeg[u]) q.push(u);
+    while (!q.empty()) {
+        int u = q.front(); q.pop();
+        order.push_back(u);
+        for (int v : adj[u]) if (--indeg[v] == 0) q.push(v);
+    }
+    if ((int)order.size() < n) order.clear();
+    return order;
+}
+
+int main() {
+    for (int u : course_order(3, {{2, 1}, {1, 0}})) printf("%d ", u);
+    printf("\n");
+}
+```
+
+```python
+from collections import deque
+
+
+def course_order(n, prereqs):
+    adj, indeg = [[] for _ in range(n)], [0] * n
+    for a, b in prereqs:
+        adj[a].append(b)
+        indeg[b] += 1
+    q = deque(u for u in range(n) if indeg[u] == 0)
+    order = []
+    while q:
+        u = q.popleft()
+        order.append(u)
+        for v in adj[u]:
+            indeg[v] -= 1
+            if indeg[v] == 0:
+                q.append(v)
+    return order if len(order) == n else []
+
+
+print(*course_order(3, [(2, 1), (1, 0)]), "")
+```
+
+```text
+2 1 0 
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="Can every course be finished?">
+
+Write `can_finish(n, prereqs)` returning whether some order satisfies all the prerequisite pairs, that is, whether the directed graph has no cycle.
+
+```python
+def can_finish(n, prereqs):
+    pairs = set(prereqs)
+    return not any((b, a) in pairs for a, b in prereqs)
+```
+
+```python
+can_finish(2, [(0, 1)]) ==> True
+can_finish(2, [(0, 1), (1, 0)]) ==> False
+can_finish(3, [(0, 1), (1, 2), (2, 0)]) ==> False
+can_finish(4, [(0, 1), (0, 2), (1, 3), (2, 3)]) ==> True
+can_finish(1, [(0, 0)]) ==> False
+can_finish(5, [(0, 1), (1, 2), (2, 3), (3, 4), (4, 1)]) ==> False
+```
+
+<details>
+<summary>Solution</summary>
+
+Count how many vertices Kahn's algorithm can output; all *n* means no cycle. The starter only notices cycles of length 2.
+
+<Code title="Can every course be finished: solution">
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    int n = 5, pre[][2] = {{0, 1}, {1, 2}, {2, 3}, {3, 4}, {4, 1}}, m = 5, adj[8][8], deg[8] = {0}, indeg[8] = {0};
+    for (int i = 0; i < m; i++) { adj[pre[i][0]][deg[pre[i][0]]++] = pre[i][1]; indeg[pre[i][1]]++; }
+    int q[8], head = 0, tail = 0;
+    for (int u = 0; u < n; u++) if (!indeg[u]) q[tail++] = u;
+    while (head < tail) { int u = q[head++]; for (int k = 0; k < deg[u]; k++) if (--indeg[adj[u][k]] == 0) q[tail++] = adj[u][k]; }
+    printf("%d\n", tail == n);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <queue>
+#include <utility>
+#include <vector>
+using namespace std;
+
+bool can_finish(int n, const vector<pair<int, int>>& pre) {
+    vector<vector<int>> adj(n);
+    vector<int> indeg(n, 0);
+    for (auto [a, b] : pre) { adj[a].push_back(b); indeg[b]++; }
+    queue<int> q;
+    for (int u = 0; u < n; u++) if (!indeg[u]) q.push(u);
+    int out = 0;
+    while (!q.empty()) {
+        int u = q.front(); q.pop();
+        out++;
+        for (int v : adj[u]) if (--indeg[v] == 0) q.push(v);
+    }
+    return out == n;
+}
+
+int main() { printf("%d\n", can_finish(5, {{0, 1}, {1, 2}, {2, 3}, {3, 4}, {4, 1}})); }
+```
+
+```python
+from collections import deque
+
+
+def can_finish(n, prereqs):
+    adj, indeg = [[] for _ in range(n)], [0] * n
+    for a, b in prereqs:
+        adj[a].append(b)
+        indeg[b] += 1
+    q = deque(u for u in range(n) if indeg[u] == 0)
+    out = 0
+    while q:
+        u = q.popleft()
+        out += 1
+        for v in adj[u]:
+            indeg[v] -= 1
+            if indeg[v] == 0:
+                q.append(v)
+    return out == n
+
+
+print(int(can_finish(5, [(0, 1), (1, 2), (2, 3), (3, 4), (4, 1)])))
+```
+
+```text
+0
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="How long will the project take?">
+
+Task *i* takes `durations[i]` days. A pair `(a, b)` in `deps` means b can start only after a finishes. Any number of tasks can run at the same time. Write `project_time(durations, deps)` returning the fewest days to finish everything, or −1 if the dependencies contain a cycle.
+
+```python
+def project_time(durations, deps):
+    best = 0
+    for t in range(len(durations)):
+        before = [durations[a] for a, b in deps if b == t]
+        best = max(best, durations[t] + (max(before) if before else 0))
+    return best
+```
+
+```python
+project_time([3, 2, 4, 2, 3, 1], [(0, 2), (1, 2), (0, 3), (2, 4), (3, 4), (4, 5), (1, 3)]) ==> 11
+project_time([5], []) ==> 5
+project_time([1, 2, 3], [(0, 1), (1, 2)]) ==> 6
+project_time([2, 2], [(0, 1), (1, 0)]) ==> -1
+project_time([1, 1, 1, 1], []) ==> 1
+```
+
+<details>
+<summary>Solution</summary>
+
+Earliest start times along a topological order: `start[v] = max(start[u] + durations[u])` over its prerequisites; the answer is the largest `start + duration`. The starter looks only one level back, so in a chain of three tasks it never adds the first task's time to the third's.
+
+<Code title="How long will the project take: solution">
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    int d[] = {1, 2, 3}, n = 3, deps[][2] = {{0, 1}, {1, 2}}, m = 2;
+    int adj[8][8], deg[8] = {0}, indeg[8] = {0}, start[8] = {0}, q[8], head = 0, tail = 0, best = 0;
+    for (int i = 0; i < m; i++) { adj[deps[i][0]][deg[deps[i][0]]++] = deps[i][1]; indeg[deps[i][1]]++; }
+    for (int u = 0; u < n; u++) if (!indeg[u]) q[tail++] = u;
+    while (head < tail) {
+        int u = q[head++];
+        if (start[u] + d[u] > best) best = start[u] + d[u];
+        for (int k = 0; k < deg[u]; k++) {
+            int v = adj[u][k];
+            if (start[u] + d[u] > start[v]) start[v] = start[u] + d[u];
+            if (--indeg[v] == 0) q[tail++] = v;
+        }
+    }
+    printf("%d\n", tail == n ? best : -1);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <queue>
+#include <utility>
+#include <vector>
+using namespace std;
+
+int project_time(const vector<int>& d, const vector<pair<int, int>>& deps) {
+    int n = d.size(), done = 0, best = 0;
+    vector<vector<int>> adj(n);
+    vector<int> indeg(n, 0), start(n, 0);
+    for (auto [a, b] : deps) { adj[a].push_back(b); indeg[b]++; }
+    queue<int> q;
+    for (int u = 0; u < n; u++) if (!indeg[u]) q.push(u);
+    while (!q.empty()) {
+        int u = q.front(); q.pop();
+        done++;
+        best = max(best, start[u] + d[u]);
+        for (int v : adj[u]) { start[v] = max(start[v], start[u] + d[u]); if (--indeg[v] == 0) q.push(v); }
+    }
+    return done == n ? best : -1;
+}
+
+int main() { printf("%d\n", project_time({1, 2, 3}, {{0, 1}, {1, 2}})); }
+```
+
+```python
+from collections import deque
+
+
+def project_time(durations, deps):
+    n = len(durations)
+    adj, indeg = [[] for _ in range(n)], [0] * n
+    for a, b in deps:
+        adj[a].append(b)
+        indeg[b] += 1
+    start = [0] * n
+    q = deque(u for u in range(n) if indeg[u] == 0)
+    done = best = 0
+    while q:
+        u = q.popleft()
+        done += 1
+        best = max(best, start[u] + durations[u])
+        for v in adj[u]:
+            start[v] = max(start[v], start[u] + durations[u])
+            indeg[v] -= 1
+            if indeg[v] == 0:
+                q.append(v)
+    return best if done == n else -1
+
+
+print(project_time([1, 2, 3], [(0, 1), (1, 2)]))
+```
+
+```text
+6
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'Which graphs have a topological order?', o:['all directed graphs','exactly the directed acyclic graphs','trees only','undirected graphs'], a:1, w:'A cycle would need each of its vertices to come before the next, all the way round.'},
+{q:'In Kahn\'s algorithm, what does it mean if some vertices never reach in-degree 0?', o:['they are isolated','they are on a cycle or depend on one','the graph is too big','they are sources'], a:1, w:'They wait on each other forever.'},
+{q:'The DFS method lists vertices by', o:['increasing entry time','decreasing exit time','degree','label'], a:1, w:'A vertex is exited only after everything reachable from it, so it belongs before them.'},
+{q:'Why can longest paths be found quickly in a DAG but not in general graphs?', o:['DAGs are smaller','with no cycles, a topological order lets each vertex be settled once from its predecessors','longest paths do not exist in DAGs','they use Dijkstra'], a:1, w:'In general graphs the longest simple path problem is NP-hard.'},
+{q:'A task on the critical path is delayed by one day. The project', o:['is unaffected','is delayed by one day','is delayed by the task\'s duration','cannot finish'], a:1, w:'Critical tasks have no slack.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Is the order unique?** How can Kahn's algorithm tell you whether a DAG has exactly one topological order?
+
+<details>
+<summary>Answer</summary>
+
+The order is unique exactly when the queue never holds more than one vertex at a time. If two vertices are ever ready together, either could go first. (Equivalently, consecutive vertices in the order must be joined by an edge: the order is a Hamiltonian path.)
+
+</details>
+
+**2. Alien dictionary.** You're given a list of words sorted in an unknown alphabet. How do you recover the letter order?
+
+<details>
+<summary>Answer</summary>
+
+Compare each pair of neighbouring words; at the first position where they differ, letter *x* in the first word comes before letter *y* in the second: an edge *x* → *y*. Topologically sort the letters. A cycle means the list is inconsistent; a longer word before its own prefix ("abc" before "ab") is invalid too.
+
+</details>
+
+**3. Counting paths.** How many different paths lead from the source to the sink of a DAG? Give an O(*V* + *E*) method.
+
+<details>
+<summary>Answer</summary>
+
+Set ways[source] = 1, then in topological order add ways[u] to ways[v] for every edge *u* → *v*. ways[sink] is the answer. The numbers grow exponentially in the worst case, so problems usually ask for the count modulo some prime.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+The next stop introduces a small data structure with a big reach: union-find keeps track of which items belong to the same group as groups merge, in almost constant time per operation. It answers connectivity questions without any traversal at all, and it's the engine inside Kruskal's minimum spanning tree.

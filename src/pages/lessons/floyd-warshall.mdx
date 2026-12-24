@@ -1,0 +1,672 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Floyd-Warshall and all-pairs paths"
+module: f8
+meta: about 45 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "Sometimes you want the shortest distance between every pair of vertices: a table of travel times, or \"which city is closest to everything\". Floyd-Warshall builds that whole table with three nested loops and no queue at all. The idea is dynamic programming: first allow no stops in the middle, then allow vertex A, then A and B, and so on, improving the table each time. It is O(V³), fine for a few hundred vertices, and it handles negative edges too."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>One middle vertex at a time
+
+<Fig name="f8-matrix" wide caption="<b>Left:</b> a one-way graph. <b>Right:</b> the distance table (rows are “from”, columns are “to”) as more vertices are allowed in the middle of a path. Allowing A lets C reach B through A (5 + 3 = 8); allowing C later shortens B to A from 8 to 7, and allowing D shortens it again to 5 (B → C → D → A)." />
+
+Three ideas carry this stop:
+
+1. **The table after step *k* holds the shortest paths whose middle vertices all come from the first *k* vertices.** Before any step only direct edges count. After the last step every vertex may sit in the middle, so the table is final.
+2. **Step *k* asks one question for every pair: is going through *k* better?** `d[i][j] = min(d[i][j], d[i][k] + d[k][j])`. Both halves only use the earlier middle vertices, so they are already correct. That's why *k* must be the outer loop.
+3. **The diagonal reports negative cycles.** `d[i][i]` starts at 0. If it ever drops below 0, there's a loop through *i* with negative total weight, and every distance touching that loop is meaningless.
+
+## <span class="sec-tag">The idea</span>Three loops and a little bookkeeping
+
+```text
+d[i][j] = 0 if i == j, w if there's an edge i → j, ∞ otherwise
+for k in vertices:              # k MUST be the outer loop
+    for i in vertices:
+        for j in vertices:
+            if d[i][k] + d[k][j] < d[i][j]:
+                d[i][j] = d[i][k] + d[k][j]
+                next[i][j] = next[i][k]     # first step on the way from i to j
+```
+
+### Getting the path back
+
+Keep `next[i][j]`, the first vertex after *i* on the best path to *j*. Start it at *j* for every edge. When going through *k* wins, the first step becomes the first step towards *k*. To print a path, start at *i* and keep jumping to `next[current][j]`.
+
+### Transitive closure
+
+Swap numbers for true/false: `reach[i][j] = reach[i][j] or (reach[i][k] and reach[k][j])`. Now the table answers "can *i* get to *j* at all?", which is Warshall's original algorithm. With bitsets, each row becomes one machine word or a few, making it very fast.
+
+### When the graph is big and sparse: Johnson's algorithm
+
+For thousands of vertices but few edges, V³ is too slow. Johnson's idea: add a new vertex with 0-weight edges to everyone, run Bellman-Ford from it to get a "height" *h*(*v*), and reweight each edge to *w* + *h*(*u*) − *h*(*v*), which is never negative. Then run Dijkstra from every vertex. Total O(*V E* log *V*).
+
+<Callout kind="core" title="Why k outside?">
+If you put k on the inside, you'd compute d[i][j] once using d[i][k] and d[k][j] values that haven't been improved yet, and never come back to it. With k outside, by the time you use d[i][k], it already allows every earlier middle vertex.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>The table filling in
+
+<Viz kind="floyd-warshall" args="A>B:3 A>D:7 B>A:8 B>C:2 C>A:5 C>D:1 D>A:2" caption="Each frame allows one more vertex (orange) in the middle of paths; green vertices were allowed earlier. Orange cells just got shorter; blue cells are the row and column of the new middle vertex, the only values each update reads. Try two-way edges like 0-1:4 1-2:1 0-2:7, or a negative loop A>B:1 B>C:-1 C>A:-1." />
+
+## <span class="sec-tag">The code</span>All pairs, paths, reachability
+
+<Code title="1. Floyd-Warshall with path reconstruction">
+
+```c
+#include <stdio.h>
+
+#define N 4
+#define INF 1000000000
+const char *name = "ABCD";
+
+int d[N][N], nxt[N][N];
+
+int main(void) {
+    int E[][3] = {{0, 1, 3}, {0, 3, 7}, {1, 0, 8}, {1, 2, 2}, {2, 0, 5}, {2, 3, 1}, {3, 0, 2}};
+    for (int i = 0; i < N; i++)
+        for (int j = 0; j < N; j++) { d[i][j] = i == j ? 0 : INF; nxt[i][j] = i == j ? j : -1; }
+    for (int e = 0; e < 7; e++) { d[E[e][0]][E[e][1]] = E[e][2]; nxt[E[e][0]][E[e][1]] = E[e][1]; }
+
+    for (int k = 0; k < N; k++)                      // allow vertex k in the middle
+        for (int i = 0; i < N; i++)
+            for (int j = 0; j < N; j++)
+                if (d[i][k] < INF && d[k][j] < INF && d[i][k] + d[k][j] < d[i][j]) {
+                    d[i][j] = d[i][k] + d[k][j];
+                    nxt[i][j] = nxt[i][k];           // first step: the same as towards k
+                }
+
+    printf("shortest distances (row = from, column = to):\n    ");
+    for (int j = 0; j < N; j++) printf("%3c", name[j]);
+    printf("\n");
+    for (int i = 0; i < N; i++) {
+        printf("  %c ", name[i]);
+        for (int j = 0; j < N; j++) printf("%3d", d[i][j]);
+        printf("\n");
+    }
+    int Q[][2] = {{1, 0}, {0, 3}, {3, 2}};
+    for (int q = 0; q < 3; q++) {
+        int i = Q[q][0], j = Q[q][1];
+        printf("%c to %c:", name[i], name[j]);
+        for (int x = i; ; x = nxt[x][j]) { printf(" %c", name[x]); if (x == j) break; }
+        printf(" (%d)\n", d[i][j]);
+    }
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <string>
+#include <vector>
+using namespace std;
+
+const int INF = 1000000000;
+const string name = "ABCD";
+
+int main() {
+    int n = 4;
+    vector<vector<int>> d(n, vector<int>(n, INF)), nxt(n, vector<int>(n, -1));
+    for (int i = 0; i < n; i++) { d[i][i] = 0; nxt[i][i] = i; }
+    int E[][3] = {{0, 1, 3}, {0, 3, 7}, {1, 0, 8}, {1, 2, 2}, {2, 0, 5}, {2, 3, 1}, {3, 0, 2}};
+    for (auto& e : E) { d[e[0]][e[1]] = e[2]; nxt[e[0]][e[1]] = e[1]; }
+
+    for (int k = 0; k < n; k++)
+        for (int i = 0; i < n; i++)
+            for (int j = 0; j < n; j++)
+                if (d[i][k] < INF && d[k][j] < INF && d[i][k] + d[k][j] < d[i][j]) {
+                    d[i][j] = d[i][k] + d[k][j];
+                    nxt[i][j] = nxt[i][k];
+                }
+
+    printf("shortest distances (row = from, column = to):\n    ");
+    for (char c : name) printf("%3c", c);
+    printf("\n");
+    for (int i = 0; i < n; i++) {
+        printf("  %c ", name[i]);
+        for (int j = 0; j < n; j++) printf("%3d", d[i][j]);
+        printf("\n");
+    }
+    for (auto [i, j] : vector<pair<int, int>>{{1, 0}, {0, 3}, {3, 2}}) {
+        printf("%c to %c:", name[i], name[j]);
+        for (int x = i;; x = nxt[x][j]) { printf(" %c", name[x]); if (x == j) break; }
+        printf(" (%d)\n", d[i][j]);
+    }
+}
+```
+
+```python
+INF = float("inf")
+name = "ABCD"
+n = 4
+E = [(0, 1, 3), (0, 3, 7), (1, 0, 8), (1, 2, 2), (2, 0, 5), (2, 3, 1), (3, 0, 2)]
+
+d = [[0 if i == j else INF for j in range(n)] for i in range(n)]
+nxt = [[j if i == j else -1 for j in range(n)] for i in range(n)]
+for u, v, w in E:
+    d[u][v], nxt[u][v] = w, v
+
+for k in range(n):                        # allow vertex k in the middle
+    for i in range(n):
+        for j in range(n):
+            if d[i][k] + d[k][j] < d[i][j]:
+                d[i][j] = d[i][k] + d[k][j]
+                nxt[i][j] = nxt[i][k]     # first step: the same as towards k
+
+print("shortest distances (row = from, column = to):")
+print("    " + "".join(f"{c:>3}" for c in name))
+for i in range(n):
+    print(f"  {name[i]} " + "".join(f"{x:3d}" for x in d[i]))
+for i, j in [(1, 0), (0, 3), (3, 2)]:
+    path, x = [name[i]], i
+    while x != j:
+        x = nxt[x][j]
+        path.append(name[x])
+    print(f"{name[i]} to {name[j]}:", *path, f"({d[i][j]})")
+```
+
+```text
+shortest distances (row = from, column = to):
+      A  B  C  D
+  A   0  3  5  6
+  B   5  0  2  3
+  C   3  6  0  1
+  D   2  5  7  0
+B to A: B C D A (5)
+A to D: A B C D (6)
+D to C: D A B C (7)
+```
+
+</Code>
+
+In C and C++ the `d[i][k] < INF && d[k][j] < INF` test stops "infinity plus something" from overflowing; Python's `float("inf")` doesn't need it.
+
+<Code title="2. Transitive closure and spotting a negative cycle">
+
+```c
+#include <stdio.h>
+
+#define INF 1000000000
+
+int main(void) {
+    int n = 5, reach[5][5] = {0};
+    int R[][2] = {{0, 1}, {1, 2}, {2, 0}, {2, 3}, {4, 3}};
+    for (int i = 0; i < n; i++) reach[i][i] = 1;
+    for (int e = 0; e < 5; e++) reach[R[e][0]][R[e][1]] = 1;
+    for (int k = 0; k < n; k++)
+        for (int i = 0; i < n; i++)
+            for (int j = 0; j < n; j++)
+                if (reach[i][k] && reach[k][j]) reach[i][j] = 1;
+    printf("who can reach whom:\n");
+    for (int i = 0; i < n; i++) {
+        printf("  %d:", i);
+        for (int j = 0; j < n; j++) printf(" %d", reach[i][j]);
+        printf("\n");
+    }
+
+    int m = 4, d[4][4];
+    int E[][3] = {{0, 1, 1}, {1, 2, -1}, {2, 0, -1}, {2, 3, 2}};
+    for (int i = 0; i < m; i++) for (int j = 0; j < m; j++) d[i][j] = i == j ? 0 : INF;
+    for (int e = 0; e < 4; e++) d[E[e][0]][E[e][1]] = E[e][2];
+    for (int k = 0; k < m; k++)
+        for (int i = 0; i < m; i++)
+            for (int j = 0; j < m; j++)
+                if (d[i][k] < INF && d[k][j] < INF && d[i][k] + d[k][j] < d[i][j]) d[i][j] = d[i][k] + d[k][j];
+    printf("diagonal:");
+    for (int i = 0; i < m; i++) printf(" %d", d[i][i]);
+    printf("\non a negative cycle:");
+    for (int i = 0; i < m; i++) if (d[i][i] < 0) printf(" %d", i);
+    printf("\n");
+    return 0;
+}
+```
+
+```cpp
+#include <bitset>
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+const int INF = 1000000000;
+
+int main() {
+    int n = 5;
+    vector<bitset<8>> reach(n);                      // a row is a bitset: OR a whole row in one step
+    for (int i = 0; i < n; i++) reach[i][i] = 1;
+    for (auto [u, v] : vector<pair<int, int>>{{0, 1}, {1, 2}, {2, 0}, {2, 3}, {4, 3}}) reach[u][v] = 1;
+    for (int k = 0; k < n; k++)
+        for (int i = 0; i < n; i++)
+            if (reach[i][k]) reach[i] |= reach[k];
+    printf("who can reach whom:\n");
+    for (int i = 0; i < n; i++) {
+        printf("  %d:", i);
+        for (int j = 0; j < n; j++) printf(" %d", (int)reach[i][j]);
+        printf("\n");
+    }
+
+    int m = 4;
+    vector<vector<int>> d(m, vector<int>(m, INF));
+    for (int i = 0; i < m; i++) d[i][i] = 0;
+    int E[][3] = {{0, 1, 1}, {1, 2, -1}, {2, 0, -1}, {2, 3, 2}};
+    for (auto& e : E) d[e[0]][e[1]] = e[2];
+    for (int k = 0; k < m; k++)
+        for (int i = 0; i < m; i++)
+            for (int j = 0; j < m; j++)
+                if (d[i][k] < INF && d[k][j] < INF && d[i][k] + d[k][j] < d[i][j]) d[i][j] = d[i][k] + d[k][j];
+    printf("diagonal:");
+    for (int i = 0; i < m; i++) printf(" %d", d[i][i]);
+    printf("\non a negative cycle:");
+    for (int i = 0; i < m; i++) if (d[i][i] < 0) printf(" %d", i);
+    printf("\n");
+}
+```
+
+```python
+n = 5
+reach = [1 << i for i in range(n)]       # row i as bits: bit j set means i can reach j
+for u, v in [(0, 1), (1, 2), (2, 0), (2, 3), (4, 3)]:
+    reach[u] |= 1 << v
+for k in range(n):
+    for i in range(n):
+        if reach[i] >> k & 1:
+            reach[i] |= reach[k]          # everything k reaches, i reaches too
+print("who can reach whom:")
+for i in range(n):
+    print(f"  {i}:", *(reach[i] >> j & 1 for j in range(n)))
+
+INF = float("inf")
+m = 4
+d = [[0 if i == j else INF for j in range(m)] for i in range(m)]
+for u, v, w in [(0, 1, 1), (1, 2, -1), (2, 0, -1), (2, 3, 2)]:
+    d[u][v] = w
+for k in range(m):
+    for i in range(m):
+        for j in range(m):
+            if d[i][k] + d[k][j] < d[i][j]:
+                d[i][j] = d[i][k] + d[k][j]
+print("diagonal:", *(d[i][i] for i in range(m)))
+print("on a negative cycle:", *(i for i in range(m) if d[i][i] < 0))
+```
+
+```text
+who can reach whom:
+  0: 1 1 1 1 0
+  1: 1 1 1 1 0
+  2: 1 1 1 1 0
+  3: 0 0 0 1 0
+  4: 0 0 0 1 1
+diagonal: -1 -1 -2 0
+on a negative cycle: 0 1 2
+```
+
+</Code>
+
+0, 1 and 2 form a loop, so each reaches all of them and also 3; 3 reaches only itself; 4 reaches 3. In the second graph the loop 0 → 1 → 2 → 0 costs 1 − 1 − 1 = −1, and the diagonal shows it.
+
+## <span class="sec-tag">Costs at a glance</span>When all-pairs is worth it
+
+| Approach | Time | Good for |
+|---|---|---|
+| Floyd-Warshall | O(*V*³) | dense graphs, *V* up to a few hundred, negative edges allowed |
+| Dijkstra from every vertex | O(*V* (*V* + *E*) log *V*) | sparse graphs, no negative edges |
+| Johnson | O(*V E* log *V*) | sparse graphs with negative edges |
+| BFS from every vertex | O(*V* (*V* + *E*)) | unweighted graphs |
+| Closure with bitsets | O(*V*³ / 64) | reachability only |
+
+Memory is O(*V*²) for the table, and another O(*V*²) for `next` if you want paths.
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="All-pairs distances">
+
+Write `all_pairs(n, edges)` for one-way edges `(u, v, w)` (weights may be negative, but there are no negative cycles). Return an n × n list of lists of distances, with `None` where there's no path.
+
+```python
+def all_pairs(n, edges):
+    INF = float("inf")
+    d = [[0 if i == j else INF for j in range(n)] for i in range(n)]
+    for u, v, w in edges:
+        d[u][v] = min(d[u][v], w)
+    for i in range(n):
+        for j in range(n):
+            for k in range(n):
+                if d[i][k] + d[k][j] < d[i][j]:
+                    d[i][j] = d[i][k] + d[k][j]
+    return [[None if x == INF else x for x in row] for row in d]
+```
+
+```python
+E = [(0, 1, 3), (0, 3, 7), (1, 0, 8), (1, 2, 2), (2, 0, 5), (2, 3, 1), (3, 0, 2)]
+all_pairs(4, E) ==> [[0, 3, 5, 6], [5, 0, 2, 3], [3, 6, 0, 1], [2, 5, 7, 0]]
+all_pairs(3, [(0, 1, 4), (1, 2, -2)]) ==> [[0, 4, 2], [None, 0, -2], [None, None, 0]]
+all_pairs(2, [(0, 1, 5), (0, 1, 3)]) ==> [[0, 3], [None, 0]]
+all_pairs(1, []) ==> [[0]]
+```
+
+<details>
+<summary>Solution</summary>
+
+Move *k* to the outer loop. The starter has *k* innermost, so when it settles B → A it hasn't yet improved B → D, and is left with 7 instead of 5. Keeping the smallest of repeated edges matters too.
+
+<Code title="All-pairs distances: solution">
+
+```c
+#include <stdio.h>
+
+#define INF 1000000000
+
+int main(void) {
+    int n = 3, d[3][3], E[][3] = {{0, 1, 4}, {1, 2, -2}};
+    for (int i = 0; i < n; i++) for (int j = 0; j < n; j++) d[i][j] = i == j ? 0 : INF;
+    for (int e = 0; e < 2; e++) if (E[e][2] < d[E[e][0]][E[e][1]]) d[E[e][0]][E[e][1]] = E[e][2];
+    for (int k = 0; k < n; k++)
+        for (int i = 0; i < n; i++)
+            for (int j = 0; j < n; j++)
+                if (d[i][k] < INF && d[k][j] < INF && d[i][k] + d[k][j] < d[i][j]) d[i][j] = d[i][k] + d[k][j];
+    for (int i = 0; i < n; i++) {
+        for (int j = 0; j < n; j++) d[i][j] == INF ? printf(" -") : printf(" %d", d[i][j]);
+        printf("\n");
+    }
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+int main() {
+    const int INF = 1000000000;
+    int n = 3;
+    vector<vector<int>> d(n, vector<int>(n, INF));
+    for (int i = 0; i < n; i++) d[i][i] = 0;
+    for (auto& e : vector<vector<int>>{{0, 1, 4}, {1, 2, -2}}) d[e[0]][e[1]] = min(d[e[0]][e[1]], e[2]);
+    for (int k = 0; k < n; k++)
+        for (int i = 0; i < n; i++)
+            for (int j = 0; j < n; j++)
+                if (d[i][k] < INF && d[k][j] < INF) d[i][j] = min(d[i][j], d[i][k] + d[k][j]);
+    for (auto& row : d) {
+        for (int x : row) x == INF ? printf(" -") : printf(" %d", x);
+        printf("\n");
+    }
+}
+```
+
+```python
+def all_pairs(n, edges):
+    INF = float("inf")
+    d = [[0 if i == j else INF for j in range(n)] for i in range(n)]
+    for u, v, w in edges:
+        d[u][v] = min(d[u][v], w)
+    for k in range(n):
+        for i in range(n):
+            for j in range(n):
+                if d[i][k] + d[k][j] < d[i][j]:
+                    d[i][j] = d[i][k] + d[k][j]
+    return [[None if x == INF else x for x in row] for row in d]
+
+
+for row in all_pairs(3, [(0, 1, 4), (1, 2, -2)]):
+    print("", *("-" if x is None else x for x in row))
+```
+
+```text
+ 0 4 2
+ - 0 -2
+ - - 0
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="The city with the fewest neighbours">
+
+Roads are two-way: `(u, v, length)`. A city's "neighbours" are the other cities within total distance `threshold`. Write `find_city(n, roads, threshold)` returning the city with the fewest neighbours; on a tie, the one with the largest number.
+
+```python
+def find_city(n, roads, threshold):
+    count = [0] * n
+    for u, v, w in roads:
+        if w <= threshold:
+            count[u] += 1
+            count[v] += 1
+    best = 0
+    for i in range(n):
+        if count[i] <= count[best]:
+            best = i
+    return best
+```
+
+```python
+find_city(4, [(0, 1, 3), (1, 2, 1), (1, 3, 4), (2, 3, 1)], 4) ==> 3
+find_city(5, [(0, 1, 2), (0, 4, 8), (1, 2, 3), (1, 4, 2), (2, 3, 1), (3, 4, 1)], 2) ==> 0
+find_city(3, [(0, 1, 5)], 4) ==> 2
+find_city(6, [(0, 1, 1), (1, 2, 1), (2, 3, 1), (3, 4, 1), (4, 5, 1)], 2) ==> 5
+```
+
+<details>
+<summary>Solution</summary>
+
+Run Floyd-Warshall on the two-way graph, then count, for each city, how many others are within the threshold. The starter only counts direct roads, so it misses cities reachable in several short hops.
+
+<Code title="The city with the fewest neighbours: solution">
+
+```c
+#include <stdio.h>
+
+#define INF 1000000000
+
+int main(void) {
+    int n = 4, t = 4, d[4][4], R[][3] = {{0, 1, 3}, {1, 2, 1}, {1, 3, 4}, {2, 3, 1}};
+    for (int i = 0; i < n; i++) for (int j = 0; j < n; j++) d[i][j] = i == j ? 0 : INF;
+    for (int e = 0; e < 4; e++) d[R[e][0]][R[e][1]] = d[R[e][1]][R[e][0]] = R[e][2];
+    for (int k = 0; k < n; k++)
+        for (int i = 0; i < n; i++)
+            for (int j = 0; j < n; j++)
+                if (d[i][k] < INF && d[k][j] < INF && d[i][k] + d[k][j] < d[i][j]) d[i][j] = d[i][k] + d[k][j];
+    int best = -1, bestc = n + 1;
+    for (int i = 0; i < n; i++) {
+        int c = 0;
+        for (int j = 0; j < n; j++) if (j != i && d[i][j] <= t) c++;
+        if (c <= bestc) { bestc = c; best = i; }
+    }
+    printf("%d\n", best);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+int find_city(int n, const vector<vector<int>>& roads, int t) {
+    const int INF = 1000000000;
+    vector<vector<int>> d(n, vector<int>(n, INF));
+    for (int i = 0; i < n; i++) d[i][i] = 0;
+    for (auto& r : roads) d[r[0]][r[1]] = d[r[1]][r[0]] = min(d[r[0]][r[1]], r[2]);
+    for (int k = 0; k < n; k++)
+        for (int i = 0; i < n; i++)
+            for (int j = 0; j < n; j++)
+                if (d[i][k] < INF && d[k][j] < INF) d[i][j] = min(d[i][j], d[i][k] + d[k][j]);
+    int best = -1, bestc = n + 1;
+    for (int i = 0; i < n; i++) {
+        int c = count_if(d[i].begin(), d[i].end(), [&](int x) { return x <= t; }) - 1;
+        if (c <= bestc) { bestc = c; best = i; }
+    }
+    return best;
+}
+
+int main() { printf("%d\n", find_city(4, {{0, 1, 3}, {1, 2, 1}, {1, 3, 4}, {2, 3, 1}}, 4)); }
+```
+
+```python
+def find_city(n, roads, threshold):
+    INF = float("inf")
+    d = [[0 if i == j else INF for j in range(n)] for i in range(n)]
+    for u, v, w in roads:
+        d[u][v] = d[v][u] = min(d[u][v], w)
+    for k in range(n):
+        for i in range(n):
+            for j in range(n):
+                if d[i][k] + d[k][j] < d[i][j]:
+                    d[i][j] = d[i][k] + d[k][j]
+    best, best_count = -1, n + 1
+    for i in range(n):
+        c = sum(1 for j in range(n) if j != i and d[i][j] <= threshold)
+        if c <= best_count:               # <= so a later city wins ties
+            best, best_count = i, c
+    return best
+
+
+print(find_city(4, [(0, 1, 3), (1, 2, 1), (1, 3, 4), (2, 3, 1)], 4))
+```
+
+```text
+3
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Prerequisite questions">
+
+Courses are numbered `0..n−1`. Each pair `(a, b)` in `prereqs` means a must be taken before b. Write `answer(n, prereqs, queries)`: for each query `(x, y)`, is x a prerequisite of y, directly or through a chain? Return a list of booleans.
+
+```python
+def answer(n, prereqs, queries):
+    direct = set(prereqs)
+    return [(x, y) in direct for x, y in queries]
+```
+
+```python
+answer(4, [(0, 1), (1, 2), (2, 3)], [(0, 3), (3, 0), (1, 3), (2, 1)]) ==> [True, False, True, False]
+answer(3, [(1, 0), (2, 0)], [(0, 1), (1, 0), (2, 0)]) ==> [False, True, True]
+answer(5, [(0, 1), (2, 3), (3, 4)], [(0, 4), (2, 4), (1, 0)]) ==> [False, True, False]
+```
+
+<details>
+<summary>Solution</summary>
+
+This is transitive closure: one Floyd-Warshall pass with "and/or" instead of "+/min", then every query is a table lookup. The starter only knows direct prerequisites.
+
+<Code title="Prerequisite questions: solution">
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    int n = 4, r[4][4] = {{0}}, P[][2] = {{0, 1}, {1, 2}, {2, 3}}, Q[][2] = {{0, 3}, {3, 0}, {1, 3}, {2, 1}};
+    for (int e = 0; e < 3; e++) r[P[e][0]][P[e][1]] = 1;
+    for (int k = 0; k < n; k++)
+        for (int i = 0; i < n; i++)
+            for (int j = 0; j < n; j++)
+                if (r[i][k] && r[k][j]) r[i][j] = 1;
+    for (int q = 0; q < 4; q++) printf("%s ", r[Q[q][0]][Q[q][1]] ? "yes" : "no");
+    printf("\n");
+    return 0;
+}
+```
+
+```cpp
+#include <bitset>
+#include <cstdio>
+#include <utility>
+#include <vector>
+using namespace std;
+
+int main() {
+    int n = 4;
+    vector<bitset<100>> r(n);
+    for (auto [a, b] : vector<pair<int, int>>{{0, 1}, {1, 2}, {2, 3}}) r[a][b] = 1;
+    for (int k = 0; k < n; k++)
+        for (int i = 0; i < n; i++)
+            if (r[i][k]) r[i] |= r[k];
+    for (auto [x, y] : vector<pair<int, int>>{{0, 3}, {3, 0}, {1, 3}, {2, 1}}) printf("%s ", r[x][y] ? "yes" : "no");
+    printf("\n");
+}
+```
+
+```python
+def answer(n, prereqs, queries):
+    r = [[False] * n for _ in range(n)]
+    for a, b in prereqs:
+        r[a][b] = True
+    for k in range(n):
+        for i in range(n):
+            if r[i][k]:
+                for j in range(n):
+                    if r[k][j]:
+                        r[i][j] = True
+    return [r[x][y] for x, y in queries]
+
+
+print(*("yes" if a else "no" for a in answer(4, [(0, 1), (1, 2), (2, 3)], [(0, 3), (3, 0), (1, 3), (2, 1)])), "")
+```
+
+```text
+yes no yes no 
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'After the step for k, d[i][j] is the shortest path that', o:['uses at most k edges','uses only the first k vertices (up to and including k) as middle stops','passes through k','starts at k'], a:1, w:'Each step allows one more vertex in the middle.'},
+{q:'Which loop must be outermost?', o:['i','j','k, the middle vertex','any order works'], a:2, w:'With k inside, d[i][j] is decided before its halves are improved.'},
+{q:'Floyd-Warshall\'s running time is', o:['O(V²)','O(V E)','O(V³)','O(E log V)'], a:2, w:'Three nested loops over the vertices.'},
+{q:'A negative cycle shows up as', o:['an ∞ in the table','a negative number on the diagonal','a row of zeros','an overflow'], a:1, w:'d[i][i] starts at 0 and drops only if a loop through i has negative total weight.'},
+{q:'For a sparse graph with 10 000 vertices and negative edges, the best all-pairs method is', o:['Floyd-Warshall','Johnson\'s algorithm','BFS from every vertex','Bellman-Ford once'], a:1, w:'V³ = 10¹² is too slow; Johnson reweights and runs Dijkstra V times.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Smallest cycle.** How can Floyd-Warshall find the length of the shortest cycle in a one-way graph with positive weights?
+
+<details>
+<summary>Answer</summary>
+
+Start the diagonal at ∞ instead of 0 and run the same loops. Then `d[i][i]` becomes the shortest way to leave *i* and come back, and the smallest diagonal entry is the shortest cycle. (For two-way graphs this trick doesn't work directly, because u → v → u counts as a cycle.)
+
+</details>
+
+**2. One new road.** You have the full table and a new road (*a*, *b*, *w*) opens. How do you update all pairs in O(*V*²)?
+
+<details>
+<summary>Answer</summary>
+
+Every improved path uses the new road once, so for every *i*, *j*: `d[i][j] = min(d[i][j], d[i][a] + w + d[b][j])` (and the other direction for a two-way road). That's one pass over the table instead of rerunning everything.
+
+</details>
+
+**3. Widest path.** Each pipe has a capacity, and a route's capacity is its narrowest pipe. Adapt Floyd-Warshall to find, for every pair, the route with the largest capacity.
+
+<details>
+<summary>Answer</summary>
+
+Same loops, different operations: `cap[i][j] = max(cap[i][j], min(cap[i][k], cap[k][j]))`. Floyd-Warshall works for any pair of operations that behave like "+" and "min" here; this flexibility is a big part of why it's worth knowing.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+So far we've looked for short paths. The next stop asks a different question: what's the cheapest set of edges that connects every vertex? That's a minimum spanning tree, built greedily by Kruskal (with union-find from stop 5) or Prim (with a heap, much like Dijkstra).

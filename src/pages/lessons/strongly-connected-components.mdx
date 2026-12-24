@@ -1,0 +1,918 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Strongly connected components"
+module: f10
+meta: about 55 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "In a one-way graph, two vertices are strongly connected when each can reach the other. Those groups, the strongly connected components (SCCs), are the cycles of the graph gathered together: functions that call each other, web pages that link in a loop, states a machine can bounce between. Squash each component into one point and what's left is always a DAG. Two linear-time DFS algorithms find them, Kosaraju's (two passes) and Tarjan's (one pass with low-links), and with them you can solve 2-SAT, a logic puzzle that looks much harder than it is."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>Loops inside a one-way graph
+
+<Fig name="f10-scc" wide caption="<b>Left:</b> eight vertices with one-way edges. 0, 1 and 2 can all reach each other, so can 3, 4 and 5, and so can 6 and 7: three strongly connected components. <b>Right:</b> replace each component with a single box. The red edges between components can't form a cycle, or the components would have merged, so the result, the condensation, is a DAG." />
+
+Three ideas carry this stop:
+
+1. **SCCs split every one-way graph into pieces with no cycles between them.** Every vertex belongs to exactly one component (a vertex on no cycle is a component by itself). The condensation is a DAG, so all the DAG tools from stop 4, such as topological order, apply to it.
+2. **Kosaraju: finish order, then the reversed graph.** A first DFS records when each vertex finishes. The vertex that finishes last sits in a "source" component. Searching from it in the *reversed* graph can't leak into other components, so it collects exactly its own. Repeat in decreasing finish order.
+3. **Tarjan: one DFS with low-links.** Each vertex gets a discovery number and a *low-link*, the smallest discovery number it can reach while staying inside the search's current stack. A vertex whose low-link equals its own number is the root of a component; pop the stack down to it.
+
+## <span class="sec-tag">The idea</span>Two algorithms, both O(V + E)
+
+```text
+Kosaraju                                   Tarjan
+1. DFS the graph; push each vertex         dfs(u): num[u] = low[u] = time++; push u
+   on a list when it finishes                  for v in out(u):
+2. reverse every edge                              if v unseen: dfs(v); low[u] = min(low[u], low[v])
+3. for u in the list, last first:                  elif v on stack: low[u] = min(low[u], num[v])
+       if u has no component yet:              if low[u] == num[u]:
+           DFS from u in the reversed graph        pop vertices down to u: one component
+           everything reached is one SCC
+```
+
+Kosaraju is easier to remember and to get right. Tarjan does one pass, needs no reversed copy, and finds the components in *reverse* topological order (sink components first), which some problems want.
+
+### 2-SAT
+
+A 2-SAT formula is a list of clauses like "x₁ or not x₃", each with two parts, that must all be true. Turn every clause (*a* or *b*) into two implications: "not *a* ⇒ *b*" and "not *b* ⇒ *a*". Build a graph on the 2*n* literals with those as edges. The formula is impossible exactly when some *x* and not *x* land in the same SCC (each forces the other). Otherwise, set *x* true when its component comes later in topological order than not *x*'s.
+
+<Callout kind="core" title="SCCs in the wild">
+Compilers find SCCs of the call graph to spot mutual recursion. Package managers find cycles of dependencies. Model checkers find SCCs of a state machine to see which states can repeat forever. Web search once used them to study the shape of the link graph.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Kosaraju's two passes
+
+<Viz kind="kosaraju" args="0>1 1>2 2>0 2>3 3>4 4>5 5>3 6>5 6>7 7>6" caption="Pass 1 numbers vertices as they finish (#1, #2, …). Pass 2 reverses the edges and searches from the highest number down; each search paints one component. Try a single loop like a>b b>c c>a, or a chain a>b b>c." />
+
+## <span class="sec-tag">The code</span>Finding components, and solving 2-SAT
+
+<Code title="1. Kosaraju and Tarjan on the same graph, plus the condensation">
+
+```c
+#include <stdio.h>
+
+#define N 8
+#define M 10
+int E[M][2] = {{0, 1}, {1, 2}, {2, 0}, {2, 3}, {3, 4}, {4, 5}, {5, 3}, {6, 5}, {6, 7}, {7, 6}};
+
+int seen[N], order[N], on = 0, comp[N];
+void pass1(int u) {
+    seen[u] = 1;
+    for (int i = 0; i < M; i++) if (E[i][0] == u && !seen[E[i][1]]) pass1(E[i][1]);
+    order[on++] = u;                                  // record the finish
+}
+void pass2(int u, int c) {                            // walk edges backwards
+    comp[u] = c;
+    for (int i = 0; i < M; i++) if (E[i][1] == u && comp[E[i][0]] < 0) pass2(E[i][0], c);
+}
+
+int num[N], low[N], onstack[N], stack[N], sp = 0, timer = 0;
+void print_comp(int *mark, int c) {                   // members in increasing order
+    printf(" [");
+    int first = 1;
+    for (int v = 0; v < N; v++) if (mark[v] == c) { printf(first ? "%d" : " %d", v); first = 0; }
+    printf("]");
+}
+int tcomp[N], tc = 0;
+void tarjan(int u) {
+    num[u] = low[u] = timer++;
+    stack[sp++] = u;
+    onstack[u] = 1;
+    for (int i = 0; i < M; i++) {
+        if (E[i][0] != u) continue;
+        int v = E[i][1];
+        if (num[v] < 0) { tarjan(v); if (low[v] < low[u]) low[u] = low[v]; }
+        else if (onstack[v] && num[v] < low[u]) low[u] = num[v];
+    }
+    if (low[u] == num[u]) {                           // u is the root of a component
+        int x;
+        do { x = stack[--sp]; onstack[x] = 0; tcomp[x] = tc; } while (x != u);
+        print_comp(tcomp, tc++);
+    }
+}
+
+int main(void) {
+    for (int u = 0; u < N; u++) { comp[u] = -1; num[u] = -1; tcomp[u] = -1; }
+    for (int u = 0; u < N; u++) if (!seen[u]) pass1(u);
+    int c = 0;
+    for (int i = N - 1; i >= 0; i--) if (comp[order[i]] < 0) pass2(order[i], c++);
+    printf("Kosaraju finds:");
+    for (int k = 0; k < c; k++) print_comp(comp, k);
+    printf("\nTarjan finds:  ");
+    for (int u = 0; u < N; u++) if (num[u] < 0) tarjan(u);
+    printf("\ncondensation edges:\n");
+    int has[N][N] = {{0}};
+    for (int i = 0; i < M; i++) if (comp[E[i][0]] != comp[E[i][1]]) has[comp[E[i][0]]][comp[E[i][1]]] = 1;
+    for (int a = 0; a < c; a++)
+        for (int b = 0; b < c; b++)
+            if (has[a][b]) { print_comp(comp, a); printf(" ->"); print_comp(comp, b); printf("\n"); }
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <functional>
+#include <set>
+#include <vector>
+using namespace std;
+
+void show(const vector<int>& c) {
+    printf(" [");
+    for (size_t i = 0; i < c.size(); i++) printf(i ? " %d" : "%d", c[i]);
+    printf("]");
+}
+
+int main() {
+    int n = 8;
+    vector<pair<int, int>> E{{0, 1}, {1, 2}, {2, 0}, {2, 3}, {3, 4}, {4, 5}, {5, 3}, {6, 5}, {6, 7}, {7, 6}};
+    vector<vector<int>> adj(n), radj(n);
+    for (auto [u, v] : E) { adj[u].push_back(v); radj[v].push_back(u); }
+
+    // Kosaraju
+    vector<bool> seen(n);
+    vector<int> order, comp(n, -1);
+    function<void(int)> pass1 = [&](int u) {
+        seen[u] = true;
+        for (int v : adj[u]) if (!seen[v]) pass1(v);
+        order.push_back(u);
+    };
+    for (int u = 0; u < n; u++) if (!seen[u]) pass1(u);
+    vector<vector<int>> comps;
+    function<void(int)> pass2 = [&](int u) {
+        comp[u] = comps.size() - 1;
+        comps.back().push_back(u);
+        for (int v : radj[u]) if (comp[v] < 0) pass2(v);
+    };
+    for (int i = n - 1; i >= 0; i--) if (comp[order[i]] < 0) { comps.push_back({}); pass2(order[i]); }
+    printf("Kosaraju finds:");
+    for (auto& c : comps) { sort(c.begin(), c.end()); show(c); }
+
+    // Tarjan
+    vector<int> num(n, -1), low(n), st;
+    vector<bool> on(n);
+    int timer = 0;
+    function<void(int)> tarjan = [&](int u) {
+        num[u] = low[u] = timer++;
+        st.push_back(u);
+        on[u] = true;
+        for (int v : adj[u]) {
+            if (num[v] < 0) { tarjan(v); low[u] = min(low[u], low[v]); }
+            else if (on[v]) low[u] = min(low[u], num[v]);
+        }
+        if (low[u] == num[u]) {
+            vector<int> c;
+            int x;
+            do { x = st.back(); st.pop_back(); on[x] = false; c.push_back(x); } while (x != u);
+            sort(c.begin(), c.end());
+            show(c);
+        }
+    };
+    printf("\nTarjan finds:  ");
+    for (int u = 0; u < n; u++) if (num[u] < 0) tarjan(u);
+
+    printf("\ncondensation edges:\n");
+    set<pair<int, int>> dag;
+    for (auto [u, v] : E) if (comp[u] != comp[v]) dag.insert({comp[u], comp[v]});
+    for (auto [a, b] : dag) { show(comps[a]); printf(" ->"); show(comps[b]); printf("\n"); }
+}
+```
+
+```python
+import sys
+
+sys.setrecursionlimit(10000)
+n = 8
+E = [(0, 1), (1, 2), (2, 0), (2, 3), (3, 4), (4, 5), (5, 3), (6, 5), (6, 7), (7, 6)]
+adj, radj = [[] for _ in range(n)], [[] for _ in range(n)]
+for u, v in E:
+    adj[u].append(v)
+    radj[v].append(u)
+
+
+def show(c):
+    return "[" + " ".join(map(str, c)) + "]"
+
+
+# Kosaraju
+seen, order = [False] * n, []
+
+
+def pass1(u):
+    seen[u] = True
+    for v in adj[u]:
+        if not seen[v]:
+            pass1(v)
+    order.append(u)                       # record the finish
+
+
+for u in range(n):
+    if not seen[u]:
+        pass1(u)
+comp, comps = [-1] * n, []
+
+
+def pass2(u):
+    comp[u] = len(comps) - 1
+    comps[-1].append(u)
+    for v in radj[u]:                     # walk edges backwards
+        if comp[v] < 0:
+            pass2(v)
+
+
+for u in reversed(order):
+    if comp[u] < 0:
+        comps.append([])
+        pass2(u)
+print("Kosaraju finds:", *(show(sorted(c)) for c in comps))
+
+# Tarjan
+num, low, on, st, found = [-1] * n, [0] * n, [False] * n, [], []
+timer = 0
+
+
+def tarjan(u):
+    global timer
+    num[u] = low[u] = timer
+    timer += 1
+    st.append(u)
+    on[u] = True
+    for v in adj[u]:
+        if num[v] < 0:
+            tarjan(v)
+            low[u] = min(low[u], low[v])
+        elif on[v]:
+            low[u] = min(low[u], num[v])
+    if low[u] == num[u]:                  # u is the root of a component
+        c = []
+        while True:
+            x = st.pop()
+            on[x] = False
+            c.append(x)
+            if x == u:
+                break
+        found.append(show(sorted(c)))
+
+
+for u in range(n):
+    if num[u] < 0:
+        tarjan(u)
+print("Tarjan finds:  ", *found)
+
+print("condensation edges:")
+for a, b in sorted({(comp[u], comp[v]) for u, v in E if comp[u] != comp[v]}):
+    print("", show(sorted(comps[a])), "->", show(sorted(comps[b])))
+```
+
+```text
+Kosaraju finds: [6 7] [0 1 2] [3 4 5]
+Tarjan finds:   [3 4 5] [0 1 2] [6 7]
+condensation edges:
+ [6 7] -> [3 4 5]
+ [0 1 2] -> [3 4 5]
+```
+
+</Code>
+
+Kosaraju finds the components in topological order of the condensation ([6 7] and [0 1 2] before [3 4 5]); Tarjan finds them in reverse, sink first.
+
+<Code title="2. A 2-SAT solver built on SCCs">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+#define MAXV 20
+int n, m, E[80][2], seen[MAXV], order[MAXV], on, comp[MAXV];
+
+int node(int lit) { return 2 * (abs(lit) - 1) + (lit < 0); }   // x_i is 2(i-1), not x_i is 2(i-1)+1
+void pass1(int u) {
+    seen[u] = 1;
+    for (int i = 0; i < m; i++) if (E[i][0] == u && !seen[E[i][1]]) pass1(E[i][1]);
+    order[on++] = u;
+}
+void pass2(int u, int c) {
+    comp[u] = c;
+    for (int i = 0; i < m; i++) if (E[i][1] == u && comp[E[i][0]] < 0) pass2(E[i][0], c);
+}
+
+void solve(int vars, int cl[][2], int k) {
+    n = 2 * vars; m = 0; on = 0;
+    for (int i = 0; i < k; i++) {                     // (a or b) gives  not a => b  and  not b => a
+        E[m][0] = node(-cl[i][0]); E[m][1] = node(cl[i][1]); m++;
+        E[m][0] = node(-cl[i][1]); E[m][1] = node(cl[i][0]); m++;
+    }
+    for (int u = 0; u < n; u++) { seen[u] = 0; comp[u] = -1; }
+    for (int u = 0; u < n; u++) if (!seen[u]) pass1(u);
+    int c = 0;
+    for (int i = n - 1; i >= 0; i--) if (comp[order[i]] < 0) pass2(order[i], c++);
+    for (int i = 0; i < k; i++)
+        printf("%s(%sx%d or %sx%d)", i ? " and " : "", cl[i][0] < 0 ? "not " : "", abs(cl[i][0]), cl[i][1] < 0 ? "not " : "", abs(cl[i][1]));
+    printf(":\n  ");
+    for (int x = 0; x < vars; x++)
+        if (comp[2 * x] == comp[2 * x + 1]) { printf("impossible: x%d and not x%d force each other\n", x + 1, x + 1); return; }
+    for (int x = 0; x < vars; x++) printf("x%d=%s ", x + 1, comp[2 * x] > comp[2 * x + 1] ? "true" : "false");   // later component wins
+    printf("\n");
+}
+
+int main(void) {
+    int a[][2] = {{1, 2}, {-1, 3}, {-2, -3}};
+    solve(3, a, 3);
+    int b[][2] = {{1, 2}, {-1, 2}, {1, -2}, {-1, -2}};
+    solve(2, b, 4);
+    int c[][2] = {{1, -2}, {-1, 2}, {2, 3}, {-2, -3}};
+    solve(3, c, 4);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <cstdlib>
+#include <functional>
+#include <utility>
+#include <vector>
+using namespace std;
+
+void solve(int vars, const vector<pair<int, int>>& cl) {
+    int n = 2 * vars;
+    auto node = [](int lit) { return 2 * (abs(lit) - 1) + (lit < 0); };
+    vector<vector<int>> adj(n), radj(n);
+    auto add = [&](int u, int v) { adj[u].push_back(v); radj[v].push_back(u); };
+    for (auto [a, b] : cl) { add(node(-a), node(b)); add(node(-b), node(a)); }
+    vector<bool> seen(n);
+    vector<int> order, comp(n, -1);
+    function<void(int)> p1 = [&](int u) { seen[u] = true; for (int v : adj[u]) if (!seen[v]) p1(v); order.push_back(u); };
+    for (int u = 0; u < n; u++) if (!seen[u]) p1(u);
+    int c = 0;
+    function<void(int)> p2 = [&](int u) { comp[u] = c; for (int v : radj[u]) if (comp[v] < 0) p2(v); };
+    for (int i = n - 1; i >= 0; i--) if (comp[order[i]] < 0) { p2(order[i]); c++; }
+
+    for (size_t i = 0; i < cl.size(); i++)
+        printf("%s(%sx%d or %sx%d)", i ? " and " : "", cl[i].first < 0 ? "not " : "", abs(cl[i].first), cl[i].second < 0 ? "not " : "", abs(cl[i].second));
+    printf(":\n  ");
+    for (int x = 0; x < vars; x++)
+        if (comp[2 * x] == comp[2 * x + 1]) { printf("impossible: x%d and not x%d force each other\n", x + 1, x + 1); return; }
+    for (int x = 0; x < vars; x++) printf("x%d=%s ", x + 1, comp[2 * x] > comp[2 * x + 1] ? "true" : "false");
+    printf("\n");
+}
+
+int main() {
+    solve(3, {{1, 2}, {-1, 3}, {-2, -3}});
+    solve(2, {{1, 2}, {-1, 2}, {1, -2}, {-1, -2}});
+    solve(3, {{1, -2}, {-1, 2}, {2, 3}, {-2, -3}});
+}
+```
+
+```python
+import sys
+
+sys.setrecursionlimit(10000)
+
+
+def node(lit):                            # x_i is 2(i-1), not x_i is 2(i-1)+1
+    return 2 * (abs(lit) - 1) + (lit < 0)
+
+
+def solve(vars_, clauses):
+    n = 2 * vars_
+    adj, radj = [[] for _ in range(n)], [[] for _ in range(n)]
+    for a, b in clauses:                  # (a or b) gives  not a => b  and  not b => a
+        for u, v in ((node(-a), node(b)), (node(-b), node(a))):
+            adj[u].append(v)
+            radj[v].append(u)
+    seen, order, comp = [False] * n, [], [-1] * n
+
+    def p1(u):
+        seen[u] = True
+        for v in adj[u]:
+            if not seen[v]:
+                p1(v)
+        order.append(u)
+
+    def p2(u, c):
+        comp[u] = c
+        for v in radj[u]:
+            if comp[v] < 0:
+                p2(v, c)
+
+    for u in range(n):
+        if not seen[u]:
+            p1(u)
+    c = 0
+    for u in reversed(order):
+        if comp[u] < 0:
+            p2(u, c)
+            c += 1
+
+    lit = lambda x: ("not " if x < 0 else "") + f"x{abs(x)}"
+    print(" and ".join(f"({lit(a)} or {lit(b)})" for a, b in clauses) + ":")
+    for x in range(vars_):
+        if comp[2 * x] == comp[2 * x + 1]:
+            print(f"  impossible: x{x + 1} and not x{x + 1} force each other")
+            return
+    print(" ", *(f"x{x + 1}={'true' if comp[2 * x] > comp[2 * x + 1] else 'false'}" for x in range(vars_)), "")
+
+
+solve(3, [(1, 2), (-1, 3), (-2, -3)])
+solve(2, [(1, 2), (-1, 2), (1, -2), (-1, -2)])
+solve(3, [(1, -2), (-1, 2), (2, 3), (-2, -3)])
+```
+
+```text
+(x1 or x2) and (not x1 or x3) and (not x2 or not x3):
+  x1=true x2=false x3=true 
+(x1 or x2) and (not x1 or x2) and (x1 or not x2) and (not x1 or not x2):
+  impossible: x1 and not x1 force each other
+(x1 or not x2) and (not x1 or x2) and (x2 or x3) and (not x2 or not x3):
+  x1=true x2=true x3=false
+```
+
+</Code>
+
+Why does "later component wins" give a valid answer? If not *x* ⇒ … ⇒ *x* is possible, then *x*'s component comes after not *x*'s in topological order, and making *x* true respects every implication. The full proof checks that no clause is left false; it always works out.
+
+## <span class="sec-tag">Costs at a glance</span>Both linear
+
+| Algorithm | Time | Extra memory | Output order |
+|---|---|---|---|
+| Kosaraju | O(*V* + *E*) | reversed graph + finish list | topological |
+| Tarjan | O(*V* + *E*) | stack + two numbers per vertex | reverse topological |
+| 2-SAT via SCCs | O(*n* + clauses) | graph on 2*n* literals | gives an assignment |
+| 3-SAT | no fast method known | | NP-complete |
+
+On big graphs, write the DFS with an explicit stack: Python's default recursion limit is 1000, and C stacks can overflow around a million levels.
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="Count the components">
+
+Write `count_scc(n, edges)` for vertices `0..n−1` and one-way edges `(u, v)`. Return the number of strongly connected components.
+
+```python
+def count_scc(n, edges):
+    par = list(range(n))
+
+    def find(x):
+        while par[x] != x:
+            x = par[x]
+        return x
+
+    for u, v in edges:
+        par[find(u)] = find(v)
+    return len({find(i) for i in range(n)})
+```
+
+```python
+E = [(0, 1), (1, 2), (2, 0), (2, 3), (3, 4), (4, 5), (5, 3), (6, 5), (6, 7), (7, 6)]
+count_scc(8, E) ==> 3
+count_scc(3, [(0, 1), (1, 2)]) ==> 3
+count_scc(4, []) ==> 4
+count_scc(5, [(0, 1), (1, 0), (1, 2), (2, 3), (3, 1), (4, 4)]) ==> 2
+count_scc(4, [(0, 1), (1, 2), (2, 3), (3, 0)]) ==> 1
+```
+
+<details>
+<summary>Solution</summary>
+
+Kosaraju or Tarjan, counting components. The starter treats the edges as two-way (union-find), so it finds *weakly* connected pieces: a one-way chain 0 → 1 → 2 counts as one instead of three.
+
+<Code title="Count the components: solution">
+
+```c
+#include <stdio.h>
+
+int n = 3, m = 2, E[][2] = {{0, 1}, {1, 2}}, seen[8], order[8], on, comp[8];
+void p1(int u) { seen[u] = 1; for (int i = 0; i < m; i++) if (E[i][0] == u && !seen[E[i][1]]) p1(E[i][1]); order[on++] = u; }
+void p2(int u, int c) { comp[u] = c; for (int i = 0; i < m; i++) if (E[i][1] == u && comp[E[i][0]] < 0) p2(E[i][0], c); }
+
+int main(void) {
+    for (int u = 0; u < n; u++) comp[u] = -1;
+    for (int u = 0; u < n; u++) if (!seen[u]) p1(u);
+    int c = 0;
+    for (int i = n - 1; i >= 0; i--) if (comp[order[i]] < 0) p2(order[i], c++);
+    printf("%d\n", c);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <functional>
+#include <utility>
+#include <vector>
+using namespace std;
+
+int count_scc(int n, const vector<pair<int, int>>& E) {
+    vector<vector<int>> adj(n), radj(n);
+    for (auto [u, v] : E) { adj[u].push_back(v); radj[v].push_back(u); }
+    vector<bool> seen(n);
+    vector<int> order, comp(n, -1);
+    function<void(int)> p1 = [&](int u) { seen[u] = true; for (int v : adj[u]) if (!seen[v]) p1(v); order.push_back(u); };
+    for (int u = 0; u < n; u++) if (!seen[u]) p1(u);
+    int c = 0;
+    function<void(int)> p2 = [&](int u) { comp[u] = c; for (int v : radj[u]) if (comp[v] < 0) p2(v); };
+    for (int i = n - 1; i >= 0; i--) if (comp[order[i]] < 0) { p2(order[i]); c++; }
+    return c;
+}
+
+int main() { printf("%d\n", count_scc(3, {{0, 1}, {1, 2}})); }
+```
+
+```python
+import sys
+
+sys.setrecursionlimit(10000)
+
+
+def count_scc(n, edges):
+    adj, radj = [[] for _ in range(n)], [[] for _ in range(n)]
+    for u, v in edges:
+        adj[u].append(v)
+        radj[v].append(u)
+    seen, order, comp = [False] * n, [], [-1] * n
+
+    def p1(u):
+        seen[u] = True
+        for v in adj[u]:
+            if not seen[v]:
+                p1(v)
+        order.append(u)
+
+    def p2(u, c):
+        comp[u] = c
+        for v in radj[u]:
+            if comp[v] < 0:
+                p2(v, c)
+
+    for u in range(n):
+        if not seen[u]:
+            p1(u)
+    c = 0
+    for u in reversed(order):
+        if comp[u] < 0:
+            p2(u, c)
+            c += 1
+    return c
+
+
+print(count_scc(3, [(0, 1), (1, 2)]))
+```
+
+```text
+3
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="Make it strongly connected">
+
+Write `edges_needed(n, edges)`: the fewest one-way edges you must add so that every vertex can reach every other.
+
+```python
+def edges_needed(n, edges):
+    import sys
+    sys.setrecursionlimit(10000)
+    adj, radj = [[] for _ in range(n)], [[] for _ in range(n)]
+    for u, v in edges:
+        adj[u].append(v)
+        radj[v].append(u)
+    seen, order, comp = [False] * n, [], [-1] * n
+
+    def p1(u):
+        seen[u] = True
+        for v in adj[u]:
+            if not seen[v]:
+                p1(v)
+        order.append(u)
+
+    def p2(u, c):
+        comp[u] = c
+        for v in radj[u]:
+            if comp[v] < 0:
+                p2(v, c)
+
+    for u in range(n):
+        if not seen[u]:
+            p1(u)
+    c = 0
+    for u in reversed(order):
+        if comp[u] < 0:
+            p2(u, c)
+            c += 1
+    return c - 1
+```
+
+```python
+E = [(0, 1), (1, 2), (2, 0), (2, 3), (3, 4), (4, 5), (5, 3), (6, 5), (6, 7), (7, 6)]
+edges_needed(8, E) ==> 2
+edges_needed(3, [(0, 1), (1, 2)]) ==> 1
+edges_needed(4, []) ==> 4
+edges_needed(4, [(0, 1), (1, 2), (2, 3), (3, 0)]) ==> 0
+edges_needed(4, [(0, 1), (0, 2), (0, 3)]) ==> 3
+edges_needed(3, [(0, 1), (1, 0)]) ==> 2
+```
+
+<details>
+<summary>Solution</summary>
+
+Work on the condensation. If it's a single component, the answer is 0. Otherwise count the components with no incoming edge (sources) and with no outgoing edge (sinks): the answer is the larger count, because each source needs some edge in and each sink some edge out, and a clever pairing always achieves that many. The starter's "components minus one" is wrong both ways: a chain 0 → 1 → 2 needs only one edge back (2 → 0), not two, while four separate vertices need four edges, not three.
+
+<Code title="Make it strongly connected: solution">
+
+```c
+#include <stdio.h>
+
+int n = 4, m = 3, E[][2] = {{0, 1}, {0, 2}, {0, 3}}, seen[8], order[8], on, comp[8];
+void p1(int u) { seen[u] = 1; for (int i = 0; i < m; i++) if (E[i][0] == u && !seen[E[i][1]]) p1(E[i][1]); order[on++] = u; }
+void p2(int u, int c) { comp[u] = c; for (int i = 0; i < m; i++) if (E[i][1] == u && comp[E[i][0]] < 0) p2(E[i][0], c); }
+
+int main(void) {
+    for (int u = 0; u < n; u++) comp[u] = -1;
+    for (int u = 0; u < n; u++) if (!seen[u]) p1(u);
+    int c = 0;
+    for (int i = n - 1; i >= 0; i--) if (comp[order[i]] < 0) p2(order[i], c++);
+    if (c == 1) { printf("0\n"); return 0; }
+    int in[8] = {0}, out[8] = {0}, src = 0, snk = 0;
+    for (int i = 0; i < m; i++) if (comp[E[i][0]] != comp[E[i][1]]) { out[comp[E[i][0]]] = 1; in[comp[E[i][1]]] = 1; }
+    for (int k = 0; k < c; k++) { src += !in[k]; snk += !out[k]; }
+    printf("%d\n", src > snk ? src : snk);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <functional>
+#include <utility>
+#include <vector>
+using namespace std;
+
+int edges_needed(int n, const vector<pair<int, int>>& E) {
+    vector<vector<int>> adj(n), radj(n);
+    for (auto [u, v] : E) { adj[u].push_back(v); radj[v].push_back(u); }
+    vector<bool> seen(n);
+    vector<int> order, comp(n, -1);
+    function<void(int)> p1 = [&](int u) { seen[u] = true; for (int v : adj[u]) if (!seen[v]) p1(v); order.push_back(u); };
+    for (int u = 0; u < n; u++) if (!seen[u]) p1(u);
+    int c = 0;
+    function<void(int)> p2 = [&](int u) { comp[u] = c; for (int v : radj[u]) if (comp[v] < 0) p2(v); };
+    for (int i = n - 1; i >= 0; i--) if (comp[order[i]] < 0) { p2(order[i]); c++; }
+    if (c == 1) return 0;
+    vector<bool> in(c), out(c);
+    for (auto [u, v] : E) if (comp[u] != comp[v]) { out[comp[u]] = true; in[comp[v]] = true; }
+    return max(count(in.begin(), in.end(), false), count(out.begin(), out.end(), false));
+}
+
+int main() { printf("%d\n", edges_needed(4, {{0, 1}, {0, 2}, {0, 3}})); }
+```
+
+```python
+import sys
+
+sys.setrecursionlimit(10000)
+
+
+def edges_needed(n, edges):
+    adj, radj = [[] for _ in range(n)], [[] for _ in range(n)]
+    for u, v in edges:
+        adj[u].append(v)
+        radj[v].append(u)
+    seen, order, comp = [False] * n, [], [-1] * n
+
+    def p1(u):
+        seen[u] = True
+        for v in adj[u]:
+            if not seen[v]:
+                p1(v)
+        order.append(u)
+
+    def p2(u, c):
+        comp[u] = c
+        for v in radj[u]:
+            if comp[v] < 0:
+                p2(v, c)
+
+    for u in range(n):
+        if not seen[u]:
+            p1(u)
+    c = 0
+    for u in reversed(order):
+        if comp[u] < 0:
+            p2(u, c)
+            c += 1
+    if c == 1:
+        return 0
+    has_in, has_out = [False] * c, [False] * c
+    for u, v in edges:
+        if comp[u] != comp[v]:
+            has_out[comp[u]] = has_in[comp[v]] = True
+    return max(has_in.count(False), has_out.count(False))
+
+
+print(edges_needed(4, [(0, 1), (0, 2), (0, 3)]))
+```
+
+```text
+3
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Is the 2-SAT formula satisfiable?">
+
+Variables are numbered 1 to `n`. Each clause is a pair `(a, b)` of literals: a positive number *i* means "x*i*", a negative number −*i* means "not x*i*". Write `satisfiable(n, clauses)` returning whether some true/false assignment makes every clause true.
+
+```python
+def satisfiable(n, clauses):
+    def holds(value):
+        return all(value(a) or value(b) for a, b in clauses)
+
+    all_true = holds(lambda lit: lit > 0)
+    all_false = holds(lambda lit: lit < 0)
+    return all_true or all_false
+```
+
+```python
+satisfiable(3, [(1, 2), (-1, 3), (-2, -3)]) ==> True
+satisfiable(2, [(1, 1), (-1, -1)]) ==> False
+satisfiable(2, [(1, 2), (-1, 2), (1, -2), (-1, -2)]) ==> False
+satisfiable(3, [(1, -2), (-1, 2), (2, 3), (-2, -3)]) ==> True
+satisfiable(2, [(1, -2), (-1, -2)]) ==> True
+satisfiable(4, [(1, 2), (-1, -2), (3, 4), (-3, -4), (1, 3), (-2, -4)]) ==> True
+```
+
+<details>
+<summary>Solution</summary>
+
+Build the implication graph and check that no variable shares a component with its own negation. The starter only tries "everything true" and "everything false", which misses mixed answers like x1 = true, x2 = false, x3 = true.
+
+<Code title="Is the 2-SAT formula satisfiable: solution">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+int n, m, E[40][2], seen[20], order[20], on, comp[20];
+int node(int l) { return 2 * (abs(l) - 1) + (l < 0); }
+void p1(int u) { seen[u] = 1; for (int i = 0; i < m; i++) if (E[i][0] == u && !seen[E[i][1]]) p1(E[i][1]); order[on++] = u; }
+void p2(int u, int c) { comp[u] = c; for (int i = 0; i < m; i++) if (E[i][1] == u && comp[E[i][0]] < 0) p2(E[i][0], c); }
+
+int main(void) {
+    int vars = 3, cl[][2] = {{1, 2}, {-1, 3}, {-2, -3}}, k = 3;
+    n = 2 * vars;
+    for (int i = 0; i < k; i++) {
+        E[m][0] = node(-cl[i][0]); E[m][1] = node(cl[i][1]); m++;
+        E[m][0] = node(-cl[i][1]); E[m][1] = node(cl[i][0]); m++;
+    }
+    for (int u = 0; u < n; u++) comp[u] = -1;
+    for (int u = 0; u < n; u++) if (!seen[u]) p1(u);
+    int c = 0;
+    for (int i = n - 1; i >= 0; i--) if (comp[order[i]] < 0) p2(order[i], c++);
+    int ok = 1;
+    for (int x = 0; x < vars; x++) if (comp[2 * x] == comp[2 * x + 1]) ok = 0;
+    printf("%s\n", ok ? "True" : "False");
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <cstdlib>
+#include <functional>
+#include <utility>
+#include <vector>
+using namespace std;
+
+bool satisfiable(int vars, const vector<pair<int, int>>& cl) {
+    int n = 2 * vars;
+    auto node = [](int l) { return 2 * (abs(l) - 1) + (l < 0); };
+    vector<vector<int>> adj(n), radj(n);
+    for (auto [a, b] : cl) {
+        adj[node(-a)].push_back(node(b)); radj[node(b)].push_back(node(-a));
+        adj[node(-b)].push_back(node(a)); radj[node(a)].push_back(node(-b));
+    }
+    vector<bool> seen(n);
+    vector<int> order, comp(n, -1);
+    function<void(int)> p1 = [&](int u) { seen[u] = true; for (int v : adj[u]) if (!seen[v]) p1(v); order.push_back(u); };
+    for (int u = 0; u < n; u++) if (!seen[u]) p1(u);
+    int c = 0;
+    function<void(int)> p2 = [&](int u) { comp[u] = c; for (int v : radj[u]) if (comp[v] < 0) p2(v); };
+    for (int i = n - 1; i >= 0; i--) if (comp[order[i]] < 0) { p2(order[i]); c++; }
+    for (int x = 0; x < vars; x++) if (comp[2 * x] == comp[2 * x + 1]) return false;
+    return true;
+}
+
+int main() { printf("%s\n", satisfiable(3, {{1, 2}, {-1, 3}, {-2, -3}}) ? "True" : "False"); }
+```
+
+```python
+import sys
+
+sys.setrecursionlimit(10000)
+
+
+def satisfiable(n, clauses):
+    N = 2 * n
+    node = lambda lit: 2 * (abs(lit) - 1) + (lit < 0)
+    adj, radj = [[] for _ in range(N)], [[] for _ in range(N)]
+    for a, b in clauses:
+        for u, v in ((node(-a), node(b)), (node(-b), node(a))):
+            adj[u].append(v)
+            radj[v].append(u)
+    seen, order, comp = [False] * N, [], [-1] * N
+
+    def p1(u):
+        seen[u] = True
+        for v in adj[u]:
+            if not seen[v]:
+                p1(v)
+        order.append(u)
+
+    def p2(u, c):
+        comp[u] = c
+        for v in radj[u]:
+            if comp[v] < 0:
+                p2(v, c)
+
+    for u in range(N):
+        if not seen[u]:
+            p1(u)
+    c = 0
+    for u in reversed(order):
+        if comp[u] < 0:
+            p2(u, c)
+            c += 1
+    return all(comp[2 * x] != comp[2 * x + 1] for x in range(n))
+
+
+print(satisfiable(3, [(1, 2), (-1, 3), (-2, -3)]))
+```
+
+```text
+True
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'Two vertices are in the same strongly connected component when', o:['there is an edge between them','each can reach the other','they have the same degree','they are both reachable from vertex 0'], a:1, w:'Strong connectivity needs paths in both directions.'},
+{q:'The condensation of any one-way graph is', o:['a tree','a DAG','a single cycle','strongly connected'], a:1, w:'A cycle between components would merge them into one.'},
+{q:'In Kosaraju\'s second pass, why search the reversed graph?', o:['it is faster','so a search from the last-finished vertex cannot leak into other components','to sort the vertices','to find bridges'], a:1, w:'Reversed, the source component has no way out.'},
+{q:'In Tarjan\'s algorithm, a vertex u starts a new component when', o:['it has no edges','low[u] equals its own discovery number','it is first visited','low[u] is 0'], a:1, w:'Nothing below u on the stack can reach above it.'},
+{q:'A 2-SAT formula has no solution exactly when', o:['some clause contains a negation','x and not x are in the same component for some x','the graph has a cycle','there are more clauses than variables'], a:1, w:'Then x forces not x and not x forces x.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Who can reach everyone?** In a one-way graph, how do you find all vertices that can reach every other vertex?
+
+<details>
+<summary>Answer</summary>
+
+Find the SCCs and the condensation. If exactly one component has no incoming edge (one source), and everything is reachable from it, every vertex in that component reaches all others; otherwise no vertex does. The same idea, reversed, finds vertices that everyone can reach (a single sink).
+
+</details>
+
+**2. Without recursion.** Rewrite Kosaraju's first pass with an explicit stack. What do you need to remember for each vertex on the stack?
+
+<details>
+<summary>Answer</summary>
+
+Store pairs (vertex, index of the next neighbour to try). Look at the top: if it has neighbours left, advance its index and push the next unvisited one; otherwise pop it and append it to the finish list. This gives exactly the recursive finish order, without any risk of stack overflow.
+
+</details>
+
+**3. Equations.** You're given equations like "a == b" and "b != c" between variables. Which tool from this line decides whether they can all hold, and is SCC the right one?
+
+<details>
+<summary>Answer</summary>
+
+Union-find (stop 5) is enough: merge every "==" pair, then check that no "!=" pair ended up in the same set. SCCs are for one-way implications; equality is two-way, so the simpler tool wins. Picking the lightest tool that fits is a skill in itself.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+The next stop stays with DFS and low-links but turns to two-way graphs: which single edge or vertex, if removed, would cut the network in two? Those are bridges and articulation points, and they show where a network is fragile.

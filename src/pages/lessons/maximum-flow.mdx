@@ -1,0 +1,868 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Maximum flow"
+module: f12
+meta: about 60 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "Water runs from a source to a sink through pipes, each with a capacity. How much can flow per second? The answer comes from repeatedly finding a route that still has room and pushing as much as it allows, with one crucial twist: you may also push flow backwards along a pipe to undo an earlier choice. When no route with room is left, the flow is maximal, and the full pipes that block you form the cheapest way to cut the source off from the sink. That equality, max-flow min-cut, is one of the most useful facts in algorithms."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>Flow, and the cut that limits it
+
+<Fig name="f12-flow" wide caption="A flow network from S to T. Each pipe shows flow / capacity. Every vertex except S and T passes on exactly what comes in. The total, 17, is the maximum: S, A and B (orange) can still be reached through pipes with room, and every pipe from that side to the other (red) is full. Those two pipes are a minimum cut, and their capacities add up to 17 too." />
+
+Three ideas carry this stop:
+
+1. **The residual graph shows where more flow can go.** A pipe u → v with capacity *c* carrying *f* offers *c* − *f* more forwards, and also *f* backwards (v → u), because you can cancel flow already sent. An *augmenting path* is any route from source to sink in this residual graph.
+2. **Ford-Fulkerson: augment until no path is left.** Find an augmenting path, push its bottleneck (smallest residual capacity), repeat. Without the backward moves, greedy choices get stuck below the maximum; with them, the method always reaches it.
+3. **Max flow = min cut.** When no augmenting path exists, the vertices reachable from the source form one side of a cut whose pipes are all full. No flow can exceed any cut's capacity, so this flow is maximal and this cut is minimal.
+
+## <span class="sec-tag">The idea</span>Augmenting paths, chosen well
+
+```text
+flow = 0
+while BFS finds a path s → t in the residual graph:     # Edmonds-Karp: shortest path first
+    b = smallest residual capacity on the path
+    for each step u → v on the path:
+        residual[u][v] -= b
+        residual[v][u] += b                            # the undo option
+    flow += b
+min cut: the vertices BFS can still reach from s, versus the rest
+```
+
+### Why backward edges matter
+
+Take pipes s → a, s → b, a → b, a → t, b → t, all of capacity 1. A greedy search might send s → a → b → t first. Now s → b and a → t remain, but no forward route joins them. The backward step b → a lets the second path go s → b → a → t, cancelling the flow on a → b. Total: 2, which is correct.
+
+### Choosing the path
+
+- **Ford-Fulkerson with any path (DFS):** O(*E* × max flow) with whole-number capacities; slow if capacities are huge.
+- **Edmonds-Karp (shortest path by BFS):** O(*V E*²) whatever the capacities.
+- **Dinic:** BFS builds levels (distance from s), then DFS pushes many paths at once using only edges that go one level deeper; repeat. O(*V*² *E*) in general and much faster in practice, about O(*E* √*V*) on unit-capacity graphs like matchings.
+
+<Callout kind="core" title="Modelling is the real skill">
+Many problems become max flow with the right network. Vertex capacities? Split each vertex into "in" and "out" joined by a pipe. Several sources or sinks? Add a super-source and a super-sink. Two-way roads? A pipe each way. Then call the same algorithm.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Augmenting paths one by one
+
+<Viz kind="max-flow" args="S>A:10 S>B:8 A>B:5 A>C:7 B>D:10 C>B:3 C>T:8 D>C:4 D>T:9 from S to T" caption="Each frame pushes flow along the shortest path that still has room (orange). The last frame shows the minimum cut. Try the trap from the text: s>a:1 s>b:1 a>b:1 a>t:1 b>t:1 from s to t." />
+
+## <span class="sec-tag">The code</span>Edmonds-Karp and Dinic
+
+<Code title="1. Edmonds-Karp, printing each augmenting path and the minimum cut">
+
+```c
+#include <stdio.h>
+
+#define N 6
+const char *name = "SABCDT";
+int cap[N][N], orig[N][N];
+
+int main(void) {
+    int E[][3] = {{0, 1, 10}, {0, 2, 8}, {1, 2, 5}, {1, 3, 7}, {2, 4, 10}, {3, 2, 3}, {3, 5, 8}, {4, 3, 4}, {4, 5, 9}};
+    for (int i = 0; i < 9; i++) cap[E[i][0]][E[i][1]] += E[i][2];
+    for (int u = 0; u < N; u++) for (int v = 0; v < N; v++) orig[u][v] = cap[u][v];
+    int s = 0, t = 5, flow = 0;
+    for (;;) {
+        int par[N], q[N], head = 0, tail = 0;
+        for (int i = 0; i < N; i++) par[i] = -1;
+        par[s] = s;
+        q[tail++] = s;
+        while (head < tail) {                               // BFS over pipes with room left
+            int u = q[head++];
+            for (int v = 0; v < N; v++)
+                if (par[v] < 0 && cap[u][v] > 0) { par[v] = u; q[tail++] = v; }
+        }
+        if (par[t] < 0) break;                              // no augmenting path: done
+        int b = 1 << 30, path[N], len = 0;
+        for (int v = t; v != s; v = par[v]) if (cap[par[v]][v] < b) b = cap[par[v]][v];
+        for (int v = t; v != s; v = par[v]) { cap[par[v]][v] -= b; cap[v][par[v]] += b; path[len++] = v; }
+        flow += b;
+        printf("push %2d along %c", b, name[s]);
+        while (len) printf(" %c", name[path[--len]]);
+        printf("   total %d\n", flow);
+    }
+    int seen[N] = {0}, st[N], sp = 0;
+    seen[s] = 1; st[sp++] = s;
+    while (sp) {
+        int u = st[--sp];
+        for (int v = 0; v < N; v++) if (!seen[v] && cap[u][v] > 0) { seen[v] = 1; st[sp++] = v; }
+    }
+    printf("maximum flow %d\nsource side:", flow);
+    for (int v = 0; v < N; v++) if (seen[v]) printf(" %c", name[v]);
+    printf("\nminimum cut:");
+    for (int i = 0; i < 9; i++) if (seen[E[i][0]] && !seen[E[i][1]]) printf(" %c->%c (%d)", name[E[i][0]], name[E[i][1]], E[i][2]);
+    printf("\n");
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <queue>
+#include <string>
+#include <vector>
+using namespace std;
+
+int main() {
+    const string name = "SABCDT";
+    int n = 6, s = 0, t = 5, flow = 0;
+    vector<vector<int>> E{{0, 1, 10}, {0, 2, 8}, {1, 2, 5}, {1, 3, 7}, {2, 4, 10}, {3, 2, 3}, {3, 5, 8}, {4, 3, 4}, {4, 5, 9}};
+    vector<vector<int>> cap(n, vector<int>(n));
+    for (auto& e : E) cap[e[0]][e[1]] += e[2];
+    for (;;) {
+        vector<int> par(n, -1);
+        par[s] = s;
+        queue<int> q;
+        q.push(s);
+        while (!q.empty()) {
+            int u = q.front(); q.pop();
+            for (int v = 0; v < n; v++) if (par[v] < 0 && cap[u][v] > 0) { par[v] = u; q.push(v); }
+        }
+        if (par[t] < 0) break;
+        int b = 1 << 30;
+        for (int v = t; v != s; v = par[v]) b = min(b, cap[par[v]][v]);
+        string path;
+        for (int v = t; v != s; v = par[v]) { cap[par[v]][v] -= b; cap[v][par[v]] += b; path = string(" ") + name[v] + path; }
+        flow += b;
+        printf("push %2d along %c%s   total %d\n", b, name[s], path.c_str(), flow);
+    }
+    vector<bool> seen(n);
+    vector<int> st{s};
+    seen[s] = true;
+    while (!st.empty()) {
+        int u = st.back(); st.pop_back();
+        for (int v = 0; v < n; v++) if (!seen[v] && cap[u][v] > 0) { seen[v] = true; st.push_back(v); }
+    }
+    printf("maximum flow %d\nsource side:", flow);
+    for (int v = 0; v < n; v++) if (seen[v]) printf(" %c", name[v]);
+    printf("\nminimum cut:");
+    for (auto& e : E) if (seen[e[0]] && !seen[e[1]]) printf(" %c->%c (%d)", name[e[0]], name[e[1]], e[2]);
+    printf("\n");
+}
+```
+
+```python
+from collections import deque
+
+name = "SABCDT"
+n, s, t = 6, 0, 5
+E = [(0, 1, 10), (0, 2, 8), (1, 2, 5), (1, 3, 7), (2, 4, 10), (3, 2, 3), (3, 5, 8), (4, 3, 4), (4, 5, 9)]
+cap = [[0] * n for _ in range(n)]
+for u, v, c in E:
+    cap[u][v] += c
+
+flow = 0
+while True:
+    par = [-1] * n
+    par[s] = s
+    q = deque([s])
+    while q:                              # BFS over pipes with room left
+        u = q.popleft()
+        for v in range(n):
+            if par[v] < 0 and cap[u][v] > 0:
+                par[v] = u
+                q.append(v)
+    if par[t] < 0:                        # no augmenting path: done
+        break
+    b, v, path = float("inf"), t, []
+    while v != s:
+        b = min(b, cap[par[v]][v])
+        v = par[v]
+    v = t
+    while v != s:
+        cap[par[v]][v] -= b
+        cap[v][par[v]] += b               # the undo option
+        path.append(name[v])
+        v = par[v]
+    flow += b
+    print(f"push {b:2d} along {name[s]}", *reversed(path), f"  total {flow}")
+
+seen, st = [False] * n, [s]
+seen[s] = True
+while st:
+    u = st.pop()
+    for v in range(n):
+        if not seen[v] and cap[u][v] > 0:
+            seen[v] = True
+            st.append(v)
+print(f"maximum flow {flow}")
+print("source side:", *(name[v] for v in range(n) if seen[v]))
+print("minimum cut:", *(f"{name[u]}->{name[v]} ({c})" for u, v, c in E if seen[u] and not seen[v]))
+```
+
+```text
+push  7 along S A C T   total 7
+push  8 along S B D T   total 15
+push  1 along S A B D T   total 16
+push  1 along S A B D C T   total 17
+maximum flow 17
+source side: S A B
+minimum cut: A->C (7) B->D (10)
+```
+
+</Code>
+
+The fourth path, S A B D C T, uses D → C, which had room left, to send the last unit through C after D → T filled up.
+
+<Code title="2. Dinic's algorithm: levels, then many paths per phase">
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+#define MAXV 20
+#define MAXE 200
+int to[MAXE], cap[MAXE], nxt[MAXE], head[MAXV], ne, lvl[MAXV], it[MAXV], n;
+
+void add(int u, int v, int c) {                       // each pipe and its reverse sit side by side: e and e^1
+    to[ne] = v; cap[ne] = c; nxt[ne] = head[u]; head[u] = ne++;
+    to[ne] = u; cap[ne] = 0; nxt[ne] = head[v]; head[v] = ne++;
+}
+int bfs(int s, int t) {
+    int q[MAXV], h = 0, tl = 0;
+    for (int i = 0; i < n; i++) lvl[i] = -1;
+    lvl[s] = 0; q[tl++] = s;
+    while (h < tl) {
+        int u = q[h++];
+        for (int e = head[u]; e >= 0; e = nxt[e]) if (cap[e] > 0 && lvl[to[e]] < 0) { lvl[to[e]] = lvl[u] + 1; q[tl++] = to[e]; }
+    }
+    return lvl[t] >= 0;
+}
+int push(int u, int t, int f) {
+    if (u == t) return f;
+    for (; it[u] >= 0; it[u] = nxt[it[u]]) {               // remember where we stopped: dead ends are skipped next time
+        int e = it[u], v = to[e];
+        if (cap[e] > 0 && lvl[v] == lvl[u] + 1) {
+            int d = push(v, t, f < cap[e] ? f : cap[e]);
+            if (d) { cap[e] -= d; cap[e ^ 1] += d; return d; }
+        }
+    }
+    return 0;
+}
+void dinic(int s, int t, const char *label) {
+    int flow = 0, phases = 0;
+    while (bfs(s, t)) {
+        phases++;
+        for (int i = 0; i < n; i++) it[i] = head[i];
+        for (int f; (f = push(s, t, 1 << 30)); ) flow += f;
+    }
+    printf("%s: maximum flow %d in %d phase%s\n", label, flow, phases, phases == 1 ? "" : "s");
+}
+
+int main(void) {
+    int E[][3] = {{0, 1, 10}, {0, 2, 8}, {1, 2, 5}, {1, 3, 7}, {2, 4, 10}, {3, 2, 3}, {3, 5, 8}, {4, 3, 4}, {4, 5, 9}};
+    n = 6; ne = 0; memset(head, -1, sizeof head);
+    for (int i = 0; i < 9; i++) add(E[i][0], E[i][1], E[i][2]);
+    dinic(0, 5, "the lesson network");
+
+    n = 18; ne = 0; memset(head, -1, sizeof head);      // 8 workers, 8 jobs, all capacities 1
+    for (int i = 0; i < 8; i++) add(0, 1 + i, 1);
+    for (int j = 0; j < 8; j++) add(9 + j, 17, 1);
+    for (int i = 0; i < 8; i++)
+        for (int j = 0; j < 8; j++)
+            if ((i + 2 * j) % 5 <= 1) add(1 + i, 9 + j, 1);
+    dinic(0, 17, "8 workers, 8 jobs");
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <climits>
+#include <cstdio>
+#include <queue>
+#include <vector>
+using namespace std;
+
+struct Dinic {
+    struct E { int to, cap; };
+    vector<E> e;
+    vector<vector<int>> g;
+    vector<int> lvl, it;
+    Dinic(int n) : g(n), lvl(n), it(n) {}
+    void add(int u, int v, int c) { g[u].push_back(e.size()); e.push_back({v, c}); g[v].push_back(e.size()); e.push_back({u, 0}); }
+    bool bfs(int s, int t) {
+        fill(lvl.begin(), lvl.end(), -1);
+        lvl[s] = 0;
+        queue<int> q;
+        q.push(s);
+        while (!q.empty()) {
+            int u = q.front(); q.pop();
+            for (int id : g[u]) if (e[id].cap > 0 && lvl[e[id].to] < 0) { lvl[e[id].to] = lvl[u] + 1; q.push(e[id].to); }
+        }
+        return lvl[t] >= 0;
+    }
+    int push(int u, int t, int f) {
+        if (u == t) return f;
+        for (; it[u] < (int)g[u].size(); it[u]++) {
+            int id = g[u][it[u]], v = e[id].to;
+            if (e[id].cap > 0 && lvl[v] == lvl[u] + 1) {
+                int d = push(v, t, min(f, e[id].cap));
+                if (d) { e[id].cap -= d; e[id ^ 1].cap += d; return d; }
+            }
+        }
+        return 0;
+    }
+    pair<int, int> run(int s, int t) {
+        int flow = 0, phases = 0;
+        while (bfs(s, t)) {
+            phases++;
+            fill(it.begin(), it.end(), 0);
+            while (int f = push(s, t, INT_MAX)) flow += f;
+        }
+        return {flow, phases};
+    }
+};
+
+int main() {
+    Dinic a(6);
+    for (auto& x : vector<vector<int>>{{0, 1, 10}, {0, 2, 8}, {1, 2, 5}, {1, 3, 7}, {2, 4, 10}, {3, 2, 3}, {3, 5, 8}, {4, 3, 4}, {4, 5, 9}}) a.add(x[0], x[1], x[2]);
+    auto [f1, p1] = a.run(0, 5);
+    printf("the lesson network: maximum flow %d in %d phase%s\n", f1, p1, p1 == 1 ? "" : "s");
+
+    Dinic b(18);
+    for (int i = 0; i < 8; i++) b.add(0, 1 + i, 1);
+    for (int j = 0; j < 8; j++) b.add(9 + j, 17, 1);
+    for (int i = 0; i < 8; i++)
+        for (int j = 0; j < 8; j++)
+            if ((i + 2 * j) % 5 <= 1) b.add(1 + i, 9 + j, 1);
+    auto [f2, p2] = b.run(0, 17);
+    printf("8 workers, 8 jobs: maximum flow %d in %d phase%s\n", f2, p2, p2 == 1 ? "" : "s");
+}
+```
+
+```python
+import sys
+from collections import deque
+
+sys.setrecursionlimit(10000)
+
+
+class Dinic:
+    def __init__(self, n):
+        self.g = [[] for _ in range(n)]
+        self.to, self.cap = [], []
+
+    def add(self, u, v, c):               # each pipe and its reverse sit side by side: e and e ^ 1
+        self.g[u].append(len(self.to)); self.to.append(v); self.cap.append(c)
+        self.g[v].append(len(self.to)); self.to.append(u); self.cap.append(0)
+
+    def run(self, s, t):
+        n, flow, phases = len(self.g), 0, 0
+        while True:
+            lvl = [-1] * n
+            lvl[s] = 0
+            q = deque([s])
+            while q:
+                u = q.popleft()
+                for e in self.g[u]:
+                    if self.cap[e] > 0 and lvl[self.to[e]] < 0:
+                        lvl[self.to[e]] = lvl[u] + 1
+                        q.append(self.to[e])
+            if lvl[t] < 0:
+                return flow, phases
+            phases += 1
+            it = [0] * n                  # remember where each vertex stopped
+
+            def push(u, f):
+                if u == t:
+                    return f
+                while it[u] < len(self.g[u]):
+                    e = self.g[u][it[u]]
+                    v = self.to[e]
+                    if self.cap[e] > 0 and lvl[v] == lvl[u] + 1:
+                        d = push(v, min(f, self.cap[e]))
+                        if d:
+                            self.cap[e] -= d
+                            self.cap[e ^ 1] += d
+                            return d
+                    it[u] += 1
+                return 0
+
+            while True:
+                f = push(s, float("inf"))
+                if not f:
+                    break
+                flow += f
+
+
+a = Dinic(6)
+for u, v, c in [(0, 1, 10), (0, 2, 8), (1, 2, 5), (1, 3, 7), (2, 4, 10), (3, 2, 3), (3, 5, 8), (4, 3, 4), (4, 5, 9)]:
+    a.add(u, v, c)
+f, p = a.run(0, 5)
+print(f"the lesson network: maximum flow {f} in {p} phase{'' if p == 1 else 's'}")
+
+b = Dinic(18)                             # 8 workers, 8 jobs, all capacities 1
+for i in range(8):
+    b.add(0, 1 + i, 1)
+for j in range(8):
+    b.add(9 + j, 17, 1)
+for i in range(8):
+    for j in range(8):
+        if (i + 2 * j) % 5 <= 1:
+            b.add(1 + i, 9 + j, 1)
+f, p = b.run(0, 17)
+print(f"8 workers, 8 jobs: maximum flow {f} in {p} phase{'' if p == 1 else 's'}")
+```
+
+```text
+the lesson network: maximum flow 17 in 3 phases
+8 workers, 8 jobs: maximum flow 8 in 2 phases
+```
+
+</Code>
+
+On the worker network Edmonds-Karp needs 8 augmenting paths, one per unit; Dinic gets there in 2 phases because each phase pushes along every shortest path at once.
+
+## <span class="sec-tag">Costs at a glance</span>Picking a flow algorithm
+
+| Algorithm | Time | Notes |
+|---|---|---|
+| Ford-Fulkerson (DFS) | O(*E* × max flow) | whole-number capacities; simplest |
+| Edmonds-Karp (BFS) | O(*V E*²) | independent of capacities |
+| Dinic | O(*V*² *E*) | O(*E* √*V*) on unit-capacity networks |
+| Push-relabel (not shown) | O(*V*³) or better | fastest on many dense graphs |
+
+Finding the minimum cut after any of these is one extra search, O(*V* + *E*).
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="Maximum flow">
+
+Write `max_flow(n, pipes, s, t)` for vertices `0..n−1` and one-way pipes `(u, v, capacity)`. There may be several pipes between the same pair. Return the maximum flow from `s` to `t`.
+
+```python
+def max_flow(n, pipes, s, t):
+    room = {}
+    adj = [[] for _ in range(n)]
+    for u, v, c in pipes:
+        if (u, v) not in room:
+            room[(u, v)] = 0
+            adj[u].append(v)
+        room[(u, v)] += c
+    def find(u, seen):                    # depth-first, forwards only
+        if u == t:
+            return []
+        seen.add(u)
+        for v in adj[u]:
+            if v not in seen and room[(u, v)] > 0:
+                rest = find(v, seen)
+                if rest is not None:
+                    return [(u, v)] + rest
+        return None
+
+    flow = 0
+    while True:
+        path = find(s, set())
+        if path is None:
+            return flow
+        b = min(room[e] for e in path)
+        for e in path:
+            room[e] -= b
+        flow += b
+```
+
+```python
+E = [(0, 1, 10), (0, 2, 8), (1, 2, 5), (1, 3, 7), (2, 4, 10), (3, 2, 3), (3, 5, 8), (4, 3, 4), (4, 5, 9)]
+max_flow(6, E, 0, 5) ==> 17
+max_flow(4, [(0, 1, 1), (0, 2, 1), (1, 2, 1), (1, 3, 1), (2, 3, 1)], 0, 3) ==> 2
+max_flow(3, [(0, 1, 5)], 0, 2) ==> 0
+max_flow(2, [(0, 1, 3), (0, 1, 4)], 0, 1) ==> 7
+max_flow(4, [(0, 1, 100), (0, 2, 100), (1, 2, 1), (1, 3, 100), (2, 3, 100)], 0, 3) ==> 200
+```
+
+<details>
+<summary>Solution</summary>
+
+Keep residual capacities in both directions and let the search use backward room. The starter only moves forwards, so after an unlucky first path (0 → 1 → 2 → 3) it can't undo the flow on 1 → 2 and stops at 1 instead of 2.
+
+<Code title="Maximum flow: solution">
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    int n = 4, s = 0, t = 3, cap[4][4] = {{0}}, E[][3] = {{0, 1, 1}, {0, 2, 1}, {1, 2, 1}, {1, 3, 1}, {2, 3, 1}}, flow = 0;
+    for (int i = 0; i < 5; i++) cap[E[i][0]][E[i][1]] += E[i][2];
+    for (;;) {
+        int par[4], q[4], h = 0, tl = 0;
+        for (int i = 0; i < n; i++) par[i] = -1;
+        par[s] = s; q[tl++] = s;
+        while (h < tl) { int u = q[h++]; for (int v = 0; v < n; v++) if (par[v] < 0 && cap[u][v] > 0) { par[v] = u; q[tl++] = v; } }
+        if (par[t] < 0) break;
+        int b = 1 << 30;
+        for (int v = t; v != s; v = par[v]) if (cap[par[v]][v] < b) b = cap[par[v]][v];
+        for (int v = t; v != s; v = par[v]) { cap[par[v]][v] -= b; cap[v][par[v]] += b; }
+        flow += b;
+    }
+    printf("%d\n", flow);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <queue>
+#include <vector>
+using namespace std;
+
+int max_flow(int n, const vector<vector<int>>& pipes, int s, int t) {
+    vector<vector<long long>> cap(n, vector<long long>(n));
+    for (auto& p : pipes) cap[p[0]][p[1]] += p[2];
+    int flow = 0;
+    for (;;) {
+        vector<int> par(n, -1);
+        par[s] = s;
+        queue<int> q;
+        q.push(s);
+        while (!q.empty()) { int u = q.front(); q.pop(); for (int v = 0; v < n; v++) if (par[v] < 0 && cap[u][v] > 0) { par[v] = u; q.push(v); } }
+        if (par[t] < 0) return flow;
+        long long b = 1LL << 60;
+        for (int v = t; v != s; v = par[v]) b = min(b, cap[par[v]][v]);
+        for (int v = t; v != s; v = par[v]) { cap[par[v]][v] -= b; cap[v][par[v]] += b; }
+        flow += b;
+    }
+}
+
+int main() { printf("%d\n", max_flow(4, {{0, 1, 1}, {0, 2, 1}, {1, 2, 1}, {1, 3, 1}, {2, 3, 1}}, 0, 3)); }
+```
+
+```python
+from collections import deque
+
+
+def max_flow(n, pipes, s, t):
+    cap = [[0] * n for _ in range(n)]
+    for u, v, c in pipes:
+        cap[u][v] += c
+    flow = 0
+    while True:
+        par = [-1] * n
+        par[s] = s
+        q = deque([s])
+        while q:
+            u = q.popleft()
+            for v in range(n):
+                if par[v] < 0 and cap[u][v] > 0:
+                    par[v] = u
+                    q.append(v)
+        if par[t] < 0:
+            return flow
+        b, v = float("inf"), t
+        while v != s:
+            b = min(b, cap[par[v]][v])
+            v = par[v]
+        v = t
+        while v != s:
+            cap[par[v]][v] -= b
+            cap[v][par[v]] += b
+            v = par[v]
+        flow += b
+
+
+print(max_flow(4, [(0, 1, 1), (0, 2, 1), (1, 2, 1), (1, 3, 1), (2, 3, 1)], 0, 3))
+```
+
+```text
+2
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="The minimum cut">
+
+Using the same input as challenge 1, write `min_cut(n, pipes, s, t)` returning the pipes `(u, v)` of a minimum cut, sorted. Of all minimum cuts, return the one whose source side is as small as possible: the vertices still reachable from `s` once the flow is maximal.
+
+```python
+def min_cut(n, pipes, s, t):
+    return sorted((u, v) for u, v, c in pipes if u == s)
+```
+
+```python
+E = [(0, 1, 10), (0, 2, 8), (1, 2, 5), (1, 3, 7), (2, 4, 10), (3, 2, 3), (3, 5, 8), (4, 3, 4), (4, 5, 9)]
+min_cut(6, E, 0, 5) ==> [(1, 3), (2, 4)]
+min_cut(4, [(0, 1, 10), (1, 2, 1), (2, 3, 10)], 0, 3) ==> [(1, 2)]
+min_cut(4, [(0, 1, 1), (0, 2, 1), (1, 2, 1), (1, 3, 1), (2, 3, 1)], 0, 3) ==> [(0, 1), (0, 2)]
+min_cut(3, [(0, 1, 5), (1, 2, 2), (0, 2, 1)], 0, 2) ==> [(0, 2), (1, 2)]
+```
+
+<details>
+<summary>Solution</summary>
+
+Run max flow, then search from *s* through pipes with room left (both directions of the residual graph). Every original pipe from a reached vertex to an unreached one is in the cut. The starter always cuts at the source, which is only right when the source's pipes are the bottleneck.
+
+<Code title="The minimum cut: solution">
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    int n = 4, s = 0, t = 3, cap[4][4] = {{0}}, E[][3] = {{0, 1, 10}, {1, 2, 1}, {2, 3, 10}}, m = 3;
+    for (int i = 0; i < m; i++) cap[E[i][0]][E[i][1]] += E[i][2];
+    for (;;) {
+        int par[4], q[4], h = 0, tl = 0;
+        for (int i = 0; i < n; i++) par[i] = -1;
+        par[s] = s; q[tl++] = s;
+        while (h < tl) { int u = q[h++]; for (int v = 0; v < n; v++) if (par[v] < 0 && cap[u][v] > 0) { par[v] = u; q[tl++] = v; } }
+        if (par[t] < 0) {                                  // par now marks exactly the reachable side
+            for (int i = 0; i < m; i++) if (par[E[i][0]] >= 0 && par[E[i][1]] < 0) printf("(%d, %d) ", E[i][0], E[i][1]);
+            printf("\n");
+            return 0;
+        }
+        int b = 1 << 30;
+        for (int v = t; v != s; v = par[v]) if (cap[par[v]][v] < b) b = cap[par[v]][v];
+        for (int v = t; v != s; v = par[v]) { cap[par[v]][v] -= b; cap[v][par[v]] += b; }
+    }
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <queue>
+#include <set>
+#include <utility>
+#include <vector>
+using namespace std;
+
+vector<pair<int, int>> min_cut(int n, const vector<vector<int>>& pipes, int s, int t) {
+    vector<vector<long long>> cap(n, vector<long long>(n));
+    for (auto& p : pipes) cap[p[0]][p[1]] += p[2];
+    for (;;) {
+        vector<int> par(n, -1);
+        par[s] = s;
+        queue<int> q;
+        q.push(s);
+        while (!q.empty()) { int u = q.front(); q.pop(); for (int v = 0; v < n; v++) if (par[v] < 0 && cap[u][v] > 0) { par[v] = u; q.push(v); } }
+        if (par[t] < 0) {
+            set<pair<int, int>> cut;
+            for (auto& p : pipes) if (par[p[0]] >= 0 && par[p[1]] < 0) cut.insert({p[0], p[1]});
+            return vector<pair<int, int>>(cut.begin(), cut.end());
+        }
+        long long b = 1LL << 60;
+        for (int v = t; v != s; v = par[v]) b = min(b, cap[par[v]][v]);
+        for (int v = t; v != s; v = par[v]) { cap[par[v]][v] -= b; cap[v][par[v]] += b; }
+    }
+}
+
+int main() {
+    for (auto [u, v] : min_cut(4, {{0, 1, 10}, {1, 2, 1}, {2, 3, 10}}, 0, 3)) printf("(%d, %d) ", u, v);
+    printf("\n");
+}
+```
+
+```python
+from collections import deque
+
+
+def min_cut(n, pipes, s, t):
+    cap = [[0] * n for _ in range(n)]
+    for u, v, c in pipes:
+        cap[u][v] += c
+    while True:
+        par = [-1] * n
+        par[s] = s
+        q = deque([s])
+        while q:
+            u = q.popleft()
+            for v in range(n):
+                if par[v] < 0 and cap[u][v] > 0:
+                    par[v] = u
+                    q.append(v)
+        if par[t] < 0:                    # par now marks exactly the reachable side
+            return sorted({(u, v) for u, v, c in pipes if par[u] >= 0 and par[v] < 0})
+        b, v = float("inf"), t
+        while v != s:
+            b = min(b, cap[par[v]][v])
+            v = par[v]
+        v = t
+        while v != s:
+            cap[par[v]][v] -= b
+            cap[v][par[v]] += b
+            v = par[v]
+
+
+print(*min_cut(4, [(0, 1, 10), (1, 2, 1), (2, 3, 10)], 0, 3), "")
+```
+
+```text
+(1, 2) 
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Separate routes">
+
+Towns are joined by two-way roads `(u, v)`. Write `routes(n, roads, a, b)`: the largest number of routes from `a` to `b` that never share a road (they may pass through the same town). That's also the fewest roads you'd need to close to cut `a` off from `b`.
+
+```python
+def routes(n, roads, a, b):
+    degree = [0] * n
+    for u, v in roads:
+        degree[u] += 1
+        degree[v] += 1
+    return min(degree[a], degree[b])
+```
+
+```python
+routes(6, [(0, 1), (0, 2), (1, 3), (2, 3), (3, 4), (3, 5), (4, 5), (1, 2)], 0, 5) ==> 2
+routes(6, [(0, 1), (0, 2), (1, 2), (2, 3), (3, 4), (3, 5), (4, 5)], 0, 5) ==> 1
+routes(5, [(0, 1), (0, 2), (0, 3), (1, 4), (2, 4), (3, 4)], 0, 4) ==> 3
+routes(3, [(0, 1)], 0, 2) ==> 0
+routes(7, [(0, 1), (0, 2), (0, 3), (1, 4), (2, 4), (3, 4), (4, 5), (4, 6), (5, 6), (6, 0)], 0, 6) ==> 3
+```
+
+<details>
+<summary>Solution</summary>
+
+Give every road capacity 1 in each direction and compute max flow. Each unit of flow is one route, and by max-flow min-cut it also counts the fewest roads to close. The starter's degree bound is only an upper limit: in the second test a single road 2–3 sits between the two halves.
+
+<Code title="Separate routes: solution">
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    int n = 6, a = 0, b = 5, cap[6][6] = {{0}}, R[][2] = {{0, 1}, {0, 2}, {1, 2}, {2, 3}, {3, 4}, {3, 5}, {4, 5}}, flow = 0;
+    for (int i = 0; i < 7; i++) { cap[R[i][0]][R[i][1]]++; cap[R[i][1]][R[i][0]]++; }   // a road works both ways
+    for (;;) {
+        int par[6], q[6], h = 0, tl = 0;
+        for (int i = 0; i < n; i++) par[i] = -1;
+        par[a] = a; q[tl++] = a;
+        while (h < tl) { int u = q[h++]; for (int v = 0; v < n; v++) if (par[v] < 0 && cap[u][v] > 0) { par[v] = u; q[tl++] = v; } }
+        if (par[b] < 0) break;
+        for (int v = b; v != a; v = par[v]) { cap[par[v]][v]--; cap[v][par[v]]++; }
+        flow++;
+    }
+    printf("%d\n", flow);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <queue>
+#include <utility>
+#include <vector>
+using namespace std;
+
+int routes(int n, const vector<pair<int, int>>& roads, int a, int b) {
+    vector<vector<int>> cap(n, vector<int>(n));
+    for (auto [u, v] : roads) { cap[u][v]++; cap[v][u]++; }
+    int flow = 0;
+    for (;;) {
+        vector<int> par(n, -1);
+        par[a] = a;
+        queue<int> q;
+        q.push(a);
+        while (!q.empty()) { int u = q.front(); q.pop(); for (int v = 0; v < n; v++) if (par[v] < 0 && cap[u][v] > 0) { par[v] = u; q.push(v); } }
+        if (par[b] < 0) return flow;
+        for (int v = b; v != a; v = par[v]) { cap[par[v]][v]--; cap[v][par[v]]++; }
+        flow++;
+    }
+}
+
+int main() { printf("%d\n", routes(6, {{0, 1}, {0, 2}, {1, 2}, {2, 3}, {3, 4}, {3, 5}, {4, 5}}, 0, 5)); }
+```
+
+```python
+from collections import deque
+
+
+def routes(n, roads, a, b):
+    cap = [[0] * n for _ in range(n)]
+    for u, v in roads:                    # a road works both ways
+        cap[u][v] += 1
+        cap[v][u] += 1
+    flow = 0
+    while True:
+        par = [-1] * n
+        par[a] = a
+        q = deque([a])
+        while q:
+            u = q.popleft()
+            for v in range(n):
+                if par[v] < 0 and cap[u][v] > 0:
+                    par[v] = u
+                    q.append(v)
+        if par[b] < 0:
+            return flow
+        v = b
+        while v != a:
+            cap[par[v]][v] -= 1
+            cap[v][par[v]] += 1
+            v = par[v]
+        flow += 1
+
+
+print(routes(6, [(0, 1), (0, 2), (1, 2), (2, 3), (3, 4), (3, 5), (4, 5)], 0, 5))
+```
+
+```text
+1
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'In the residual graph, a pipe u → v with capacity 10 carrying 4 offers', o:['6 forwards only','6 forwards and 4 backwards (v → u)','10 forwards','4 forwards and 6 backwards'], a:1, w:'Room left forwards, and the option to cancel what was sent.'},
+{q:'Why are backward residual edges needed?', o:['to speed up BFS','to undo flow sent along an earlier, unlucky path','to handle negative capacities','they are not needed'], a:1, w:'Without them a greedy choice can block the maximum.'},
+{q:'The max-flow min-cut theorem says', o:['the flow equals the number of edges','the maximum flow equals the smallest total capacity of pipes whose removal separates source from sink','the cut contains the source','flow is always an integer'], a:1, w:'Full pipes from the reachable side are exactly a minimum cut.'},
+{q:'Edmonds-Karp picks augmenting paths', o:['at random','with the largest bottleneck','with the fewest edges, by BFS','by DFS'], a:2, w:'Shortest paths make the running time independent of capacities: O(V E²).'},
+{q:'To limit how much flow passes through a vertex, you', o:['cannot','split it into an in-vertex and out-vertex joined by a pipe of that capacity','delete it','double its edges'], a:1, w:'Vertex capacities become edge capacities.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Integer answers.** If every capacity is a whole number, why does Ford-Fulkerson find a maximum flow in which every pipe carries a whole number too?
+
+<details>
+<summary>Answer</summary>
+
+Every bottleneck is a difference of whole numbers, so every push is a whole number, and the flow on each pipe stays whole throughout. This "integrality" is what makes matching (next stop) work: a flow of 0 or 1 on each pipe means "used" or "not used".
+
+</details>
+
+**2. Several sources.** Three factories (capacities 5, 7, 4 units) ship through a road network to two warehouses. How do you model this?
+
+<details>
+<summary>Answer</summary>
+
+Add a super-source with pipes to the factories (capacities 5, 7, 4) and a super-sink with pipes from the warehouses (their storage limits, or "infinite"). One max-flow run from super-source to super-sink answers how much can be shipped in total.
+
+</details>
+
+**3. Project selection.** Some projects earn money, some cost money, and some require others. How can a minimum cut pick the most profitable set?
+
+<details>
+<summary>Answer</summary>
+
+Source → each profitable project with its profit; each costly project → sink with its cost; for "A requires B", a pipe A → B of infinite capacity. The best profit is (total of all profits) − (min cut), and the source side of the cut is the set of projects to do. It's a beautiful, non-obvious use of the theorem.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+The next stop specialises flow to two-sided graphs: workers and jobs, students and projects. Matching each worker to at most one job is a flow of 0 or 1 on each pipe, and it has its own fast algorithms.

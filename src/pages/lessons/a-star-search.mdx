@@ -1,0 +1,1017 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "A* and heuristic search"
+module: f15
+meta: about 55 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "Dijkstra spreads out evenly in every direction, like a ripple, until it happens to reach the goal. When you know roughly where the goal is, that's wasteful. A* keeps Dijkstra's priority queue but sorts by distance so far plus an estimate of the distance still to go. As long as the estimate never overestimates, A* still finds a shortest path, while exploring far less. It's how games move characters around maps, and how puzzle solvers search enormous state spaces."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>Searching with a sense of direction
+
+<Fig name="f15-astar" wide caption="The same map searched twice, moving up, down, left and right. <b>Left:</b> Dijkstra takes all 81 open squares from its queue before it reaches E. <b>Right:</b> A* takes only 27, heading towards E and around the wall, and finds a path of the same length, 15 steps." />
+
+Three ideas carry this stop:
+
+1. **f = g + h.** For each square, *g* is the known distance from the start and *h* is a guess at the distance left. A* always takes the square with the smallest *f* next. With *h* = 0 it's exactly Dijkstra.
+2. **An admissible heuristic never overestimates.** If *h* is always at most the true remaining distance, the first time A* takes the goal from the queue, its distance is the shortest. On a 4-direction grid the Manhattan distance |Δrow| + |Δcol| is admissible: no path can be shorter.
+3. **Better guesses, less work.** The closer *h* is to the truth (without going over), the fewer squares A* explores. A heuristic that overestimates may be faster but can return a path that isn't shortest; greedy search, which ignores *g* entirely, is the extreme case.
+
+## <span class="sec-tag">The idea</span>Dijkstra with an estimate
+
+```text
+g[start] = 0;  push (h(start), start)
+while the queue isn't empty:
+    take u with the smallest g[u] + h(u)
+    if u is already done: skip;  mark it done
+    if u is the goal: return g[u]
+    for each neighbour v with step cost w:
+        if g[u] + w < g[v]:
+            g[v] = g[u] + w;  parent[v] = u
+            push (g[v] + h(v), v)
+```
+
+### Choosing h
+
+- **4 directions, cost 1:** Manhattan distance.
+- **8 directions, cost 1 (a king in chess):** Chebyshev distance max(|Δrow|, |Δcol|). Manhattan would overestimate a diagonal move.
+- **Any direction (real maps):** straight-line distance.
+- **Sliding puzzles:** the sum of each tile's Manhattan distance to its home. A tile needs at least that many moves, and each move shifts only one tile.
+
+A heuristic is *consistent* if it never drops by more than the cost of a step: *h*(*u*) ≤ *w*(*u*, *v*) + *h*(*v*). Then, as in Dijkstra, a square never needs to be taken twice. All the heuristics above are consistent.
+
+### Breaking ties towards the goal
+
+Many squares often share the smallest *f*. Preferring the one with the larger *g* (deeper, so closer to the goal) makes A* run straight at the goal instead of widening its front. It doesn't change the length of the answer.
+
+### Bidirectional search
+
+Search from both ends at once and stop when the two searches meet. With branching factor *b* and distance *d*, each side explores about *b*<sup>*d*/2</sup> states instead of *b*<sup>*d*</sup>, a huge saving for puzzles. Stopping correctly needs care: the first meeting isn't always on a shortest path, so keep going until the queues' minimum keys rule out anything better.
+
+<Callout kind="core" title="Admissible means safe">
+If you can't prove your estimate never overestimates, A* may return a path that is slightly too long. Games often accept that for speed (weighting h by 1.5, say); route planners for real deliveries don't.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Heading for the goal
+
+<Viz kind="astar" args="............ ............ ......#..... S.....#....E ......#..... ............ ............" caption="Numbers show f = g + h for squares seen so far. Blue squares have been taken from the queue; orange is the final path. Add the word dijkstra at the end to watch the same search with h = 0, or draw your own maze with # walls." />
+
+## <span class="sec-tag">The code</span>Maps and puzzles
+
+<Code title="1. A* against Dijkstra on a grid map">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+#define R 7
+#define C 12
+const char *G[R] = {"............", "............", "......#.....", "S.....#....E", "......#.....", "............", "............"};
+
+typedef struct { int f, negg, k; } Item;               // priority: smallest f, then largest g, then cell number
+Item heap[4 * R * C];
+int hn;
+int before(Item a, Item b) { return a.f != b.f ? a.f < b.f : a.negg != b.negg ? a.negg < b.negg : a.k < b.k; }
+void push(Item x) {
+    int i = hn++;
+    heap[i] = x;
+    while (i && before(heap[i], heap[(i - 1) / 2])) { Item t = heap[i]; heap[i] = heap[(i - 1) / 2]; heap[(i - 1) / 2] = t; i = (i - 1) / 2; }
+}
+Item pop(void) {
+    Item top = heap[0];
+    heap[0] = heap[--hn];
+    for (int i = 0;;) {
+        int l = 2 * i + 1, r = l + 1, m = i;
+        if (l < hn && before(heap[l], heap[m])) m = l;
+        if (r < hn && before(heap[r], heap[m])) m = r;
+        if (m == i) break;
+        Item t = heap[i]; heap[i] = heap[m]; heap[m] = t; i = m;
+    }
+    return top;
+}
+
+void search(int use_h, const char *label) {
+    int sr = 3, sc = 0, er = 3, ec = 11, g[R * C], par[R * C], done[R * C] = {0}, taken = 0;
+    for (int i = 0; i < R * C; i++) g[i] = 1 << 30;
+    hn = 0;
+    g[sr * C + sc] = 0;
+    push((Item){use_h ? abs(sr - er) + abs(sc - ec) : 0, 0, sr * C + sc});
+    int dr[] = {0, 1, 0, -1}, dc[] = {1, 0, -1, 0};
+    while (hn) {
+        Item it = pop();
+        int k = it.k, r = k / C, c = k % C;
+        if (done[k]) continue;
+        done[k] = 1;
+        taken++;
+        if (r == er && c == ec) break;
+        for (int d = 0; d < 4; d++) {
+            int nr = r + dr[d], nc = c + dc[d];
+            if (nr < 0 || nr >= R || nc < 0 || nc >= C || G[nr][nc] == '#') continue;
+            int nk = nr * C + nc, ng = g[k] + 1;
+            if (ng < g[nk]) {
+                g[nk] = ng; par[nk] = k;
+                push((Item){ng + (use_h ? abs(nr - er) + abs(nc - ec) : 0), -ng, nk});
+            }
+        }
+    }
+    char out[R][C + 1];
+    for (int r = 0; r < R; r++) for (int c = 0; c <= C; c++) out[r][c] = c < C ? G[r][c] : 0;
+    for (int k = par[er * C + ec]; k != sr * C + sc; k = par[k]) out[k / C][k % C] = '*';
+    printf("%s: took %d squares, path of %d steps\n", label, taken, g[er * C + ec]);
+    for (int r = 0; r < R; r++) printf("  %s\n", out[r]);
+}
+
+int main(void) {
+    search(0, "Dijkstra");
+    search(1, "A* with Manhattan distance");
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <cstdlib>
+#include <functional>
+#include <queue>
+#include <string>
+#include <tuple>
+#include <vector>
+using namespace std;
+
+const vector<string> G{"............", "............", "......#.....", "S.....#....E", "......#.....", "............", "............"};
+const int R = G.size(), C = G[0].size();
+
+void search(bool use_h, const char* label) {
+    int sr = 3, sc = 0, er = 3, ec = 11, taken = 0;
+    auto h = [&](int r, int c) { return use_h ? abs(r - er) + abs(c - ec) : 0; };
+    vector<int> g(R * C, 1 << 30), par(R * C, -1);
+    vector<bool> done(R * C);
+    priority_queue<tuple<int, int, int>, vector<tuple<int, int, int>>, greater<>> pq;   // (f, -g, cell)
+    g[sr * C + sc] = 0;
+    pq.push({h(sr, sc), 0, sr * C + sc});
+    int dr[] = {0, 1, 0, -1}, dc[] = {1, 0, -1, 0};
+    while (!pq.empty()) {
+        auto [f, ng0, k] = pq.top();
+        pq.pop();
+        if (done[k]) continue;
+        done[k] = true;
+        taken++;
+        int r = k / C, c = k % C;
+        if (r == er && c == ec) break;
+        for (int d = 0; d < 4; d++) {
+            int nr = r + dr[d], nc = c + dc[d];
+            if (nr < 0 || nr >= R || nc < 0 || nc >= C || G[nr][nc] == '#') continue;
+            int nk = nr * C + nc, ng = g[k] + 1;
+            if (ng < g[nk]) { g[nk] = ng; par[nk] = k; pq.push({ng + h(nr, nc), -ng, nk}); }
+        }
+    }
+    vector<string> out = G;
+    for (int k = par[er * C + ec]; k != sr * C + sc; k = par[k]) out[k / C][k % C] = '*';
+    printf("%s: took %d squares, path of %d steps\n", label, taken, g[er * C + ec]);
+    for (auto& row : out) printf("  %s\n", row.c_str());
+}
+
+int main() {
+    search(false, "Dijkstra");
+    search(true, "A* with Manhattan distance");
+}
+```
+
+```python
+import heapq
+
+G = ["............", "............", "......#.....", "S.....#....E", "......#.....", "............", "............"]
+R, C = len(G), len(G[0])
+
+
+def search(use_h, label):
+    sr, sc, er, ec = 3, 0, 3, 11
+    h = (lambda r, c: abs(r - er) + abs(c - ec)) if use_h else (lambda r, c: 0)
+    g, par, done, taken = {sr * C + sc: 0}, {}, set(), 0
+    pq = [(h(sr, sc), 0, sr * C + sc)]   # (f, -g, cell): ties go to the deeper square
+    while pq:
+        f, neg_g, k = heapq.heappop(pq)
+        if k in done:
+            continue
+        done.add(k)
+        taken += 1
+        r, c = divmod(k, C)
+        if (r, c) == (er, ec):
+            break
+        for dr, dc in ((0, 1), (1, 0), (0, -1), (-1, 0)):
+            nr, nc = r + dr, c + dc
+            if 0 <= nr < R and 0 <= nc < C and G[nr][nc] != "#":
+                nk, ng = nr * C + nc, g[k] + 1
+                if ng < g.get(nk, float("inf")):
+                    g[nk], par[nk] = ng, k
+                    heapq.heappush(pq, (ng + h(nr, nc), -ng, nk))
+    out = [list(row) for row in G]
+    k = par[er * C + ec]
+    while k != sr * C + sc:
+        out[k // C][k % C] = "*"
+        k = par[k]
+    print(f"{label}: took {taken} squares, path of {g[er * C + ec]} steps")
+    for row in out:
+        print("  " + "".join(row))
+
+
+search(False, "Dijkstra")
+search(True, "A* with Manhattan distance")
+```
+
+```text
+Dijkstra: took 81 squares, path of 15 steps
+  ............
+  ************
+  *.....#....*
+  S.....#....E
+  ......#.....
+  ............
+  ............
+A* with Manhattan distance: took 27 squares, path of 15 steps
+  ............
+  .....*******
+  .....*#....*
+  S*****#....E
+  ......#.....
+  ............
+  ............
+```
+
+</Code>
+
+Both paths are 15 steps long but go different ways round the wall: with many equally short routes, which one you get depends on how ties are broken.
+
+<Code title="2. The 8-puzzle: A* against breadth-first search">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+// a board is 9 digits read row by row, 0 is the gap; the goal is 123456780
+int fact[10] = {1, 1, 2, 6, 24, 120, 720, 5040, 40320, 362880};
+int rank_of(const char *s) {                            // number each of the 9! boards 0..362879
+    int r = 0;
+    for (int i = 0; i < 9; i++) {
+        int smaller = 0;
+        for (int j = i + 1; j < 9; j++) if (s[j] < s[i]) smaller++;
+        r += smaller * fact[8 - i];
+    }
+    return r;
+}
+int manhattan(const char *s) {
+    int t = 0;
+    for (int i = 0; i < 9; i++) if (s[i] != '0') { int home = s[i] - '1'; t += abs(i / 3 - home / 3) + abs(i % 3 - home % 3); }
+    return t;
+}
+int moves(const char *s, char out[4][10]) {             // up, down, left, right moves of the gap
+    int z = strchr(s, '0') - s, r = z / 3, c = z % 3, n = 0, dr[] = {-1, 1, 0, 0}, dc[] = {0, 0, -1, 1};
+    for (int d = 0; d < 4; d++) {
+        int nr = r + dr[d], nc = c + dc[d];
+        if (nr < 0 || nr > 2 || nc < 0 || nc > 2) continue;
+        strcpy(out[n], s);
+        out[n][z] = s[nr * 3 + nc]; out[n][nr * 3 + nc] = '0';
+        n++;
+    }
+    return n;
+}
+
+char boards[362880][10];
+int dist[362880];
+typedef struct { int f, g; char s[10]; } Item;
+Item heap[2000000];
+int hn;
+int before(Item *a, Item *b) { return a->f != b->f ? a->f < b->f : a->g != b->g ? a->g > b->g : strcmp(a->s, b->s) < 0; }
+void push(Item x) {
+    int i = hn++;
+    heap[i] = x;
+    while (i && before(&heap[i], &heap[(i - 1) / 2])) { Item t = heap[i]; heap[i] = heap[(i - 1) / 2]; heap[(i - 1) / 2] = t; i = (i - 1) / 2; }
+}
+Item pop(void) {
+    Item top = heap[0];
+    heap[0] = heap[--hn];
+    for (int i = 0;;) {
+        int l = 2 * i + 1, r = l + 1, m = i;
+        if (l < hn && before(&heap[l], &heap[m])) m = l;
+        if (r < hn && before(&heap[r], &heap[m])) m = r;
+        if (m == i) break;
+        Item t = heap[i]; heap[i] = heap[m]; heap[m] = t; i = m;
+    }
+    return top;
+}
+
+void solve(const char *start) {
+    const char *goal = "123456780";
+    char nb[4][10];
+    // breadth-first search
+    memset(dist, -1, sizeof dist);
+    int head = 0, tail = 0, seen = 1;
+    strcpy(boards[tail++], start);
+    dist[rank_of(start)] = 0;
+    while (head < tail) {
+        char *u = boards[head++];
+        if (!strcmp(u, goal)) break;
+        int n = moves(u, nb), du = dist[rank_of(u)];
+        for (int i = 0; i < n; i++) {
+            int r = rank_of(nb[i]);
+            if (dist[r] < 0) { dist[r] = du + 1; strcpy(boards[tail++], nb[i]); seen++; }
+        }
+    }
+    int bfs_moves = dist[rank_of(goal)];
+    // A*
+    memset(dist, -1, sizeof dist);
+    static char done[362880];
+    memset(done, 0, sizeof done);
+    hn = 0;
+    Item first = {manhattan(start), 0, ""};
+    strcpy(first.s, start);
+    push(first);
+    dist[rank_of(start)] = 0;
+    int taken = 0, best = -1;
+    while (hn) {
+        Item it = pop();
+        int r = rank_of(it.s);
+        if (done[r]) continue;
+        done[r] = 1;
+        taken++;
+        if (!strcmp(it.s, goal)) { best = it.g; break; }
+        int n = moves(it.s, nb);
+        for (int i = 0; i < n; i++) {
+            int rv = rank_of(nb[i]);
+            if (dist[rv] < 0 || it.g + 1 < dist[rv]) {
+                dist[rv] = it.g + 1;
+                Item x = {it.g + 1 + manhattan(nb[i]), it.g + 1, ""};
+                strcpy(x.s, nb[i]);
+                push(x);
+            }
+        }
+    }
+    printf("%s: %d moves. BFS saw %d boards, A* took %d from its queue\n", start, best, seen, taken);
+    if (bfs_moves != best) printf("mismatch!\n");
+}
+
+int main(void) {
+    solve("813402765");
+    solve("806547231");
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <cstdlib>
+#include <functional>
+#include <queue>
+#include <string>
+#include <tuple>
+#include <unordered_map>
+#include <vector>
+using namespace std;
+
+const string GOAL = "123456780";
+
+int manhattan(const string& s) {
+    int t = 0;
+    for (int i = 0; i < 9; i++) if (s[i] != '0') { int home = s[i] - '1'; t += abs(i / 3 - home / 3) + abs(i % 3 - home % 3); }
+    return t;
+}
+vector<string> moves(const string& s) {                   // up, down, left, right moves of the gap
+    int z = s.find('0'), r = z / 3, c = z % 3, dr[] = {-1, 1, 0, 0}, dc[] = {0, 0, -1, 1};
+    vector<string> out;
+    for (int d = 0; d < 4; d++) {
+        int nr = r + dr[d], nc = c + dc[d];
+        if (nr < 0 || nr > 2 || nc < 0 || nc > 2) continue;
+        string t = s;
+        swap(t[z], t[nr * 3 + nc]);
+        out.push_back(t);
+    }
+    return out;
+}
+
+void solve(const string& start) {
+    unordered_map<string, int> dist{{start, 0}};
+    queue<string> q;
+    q.push(start);
+    while (!q.empty()) {
+        string u = q.front(); q.pop();
+        if (u == GOAL) break;
+        for (auto& v : moves(u)) if (!dist.count(v)) { dist[v] = dist[u] + 1; q.push(v); }
+    }
+    int seen = dist.size(), bfs_moves = dist[GOAL];
+
+    unordered_map<string, int> g{{start, 0}};
+    unordered_map<string, bool> done;
+    priority_queue<tuple<int, int, string>, vector<tuple<int, int, string>>, greater<>> pq;   // (f, -g, board)
+    pq.push({manhattan(start), 0, start});
+    int taken = 0, best = -1;
+    while (!pq.empty()) {
+        auto [f, ng, u] = pq.top();
+        pq.pop();
+        if (done[u]) continue;
+        done[u] = true;
+        taken++;
+        if (u == GOAL) { best = -ng; break; }
+        for (auto& v : moves(u)) {
+            int nv = -ng + 1;
+            auto it = g.find(v);
+            if (it == g.end() || nv < it->second) { g[v] = nv; pq.push({nv + manhattan(v), -nv, v}); }
+        }
+    }
+    printf("%s: %d moves. BFS saw %d boards, A* took %d from its queue\n", start.c_str(), best, seen, taken);
+    if (bfs_moves != best) printf("mismatch!\n");
+}
+
+int main() {
+    solve("813402765");
+    solve("806547231");
+}
+```
+
+```python
+import heapq
+from collections import deque
+
+GOAL = "123456780"
+
+
+def manhattan(s):
+    t = 0
+    for i, ch in enumerate(s):
+        if ch != "0":
+            home = int(ch) - 1
+            t += abs(i // 3 - home // 3) + abs(i % 3 - home % 3)
+    return t
+
+
+def moves(s):                             # up, down, left, right moves of the gap
+    z = s.index("0")
+    r, c = divmod(z, 3)
+    for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+        nr, nc = r + dr, c + dc
+        if 0 <= nr < 3 and 0 <= nc < 3:
+            t = list(s)
+            j = nr * 3 + nc
+            t[z], t[j] = t[j], t[z]
+            yield "".join(t)
+
+
+def solve(start):
+    dist, q = {start: 0}, deque([start])
+    while q:                              # breadth-first search
+        u = q.popleft()
+        if u == GOAL:
+            break
+        for v in moves(u):
+            if v not in dist:
+                dist[v] = dist[u] + 1
+                q.append(v)
+    seen, bfs_moves = len(dist), dist[GOAL]
+
+    g, done, taken, best = {start: 0}, set(), 0, -1
+    pq = [(manhattan(start), 0, start)]   # (f, -g, board)
+    while pq:                             # A*
+        f, neg_g, u = heapq.heappop(pq)
+        if u in done:
+            continue
+        done.add(u)
+        taken += 1
+        if u == GOAL:
+            best = -neg_g
+            break
+        for v in moves(u):
+            nv = -neg_g + 1
+            if nv < g.get(v, float("inf")):
+                g[v] = nv
+                heapq.heappush(pq, (nv + manhattan(v), -nv, v))
+    print(f"{start}: {best} moves. BFS saw {seen} boards, A* took {taken} from its queue")
+    if bfs_moves != best:
+        print("mismatch!")
+
+
+solve("813402765")
+solve("806547231")
+```
+
+```text
+813402765: 14 moves. BFS saw 9021 boards, A* took 36 from its queue
+806547231: 27 moves. BFS saw 179492 boards, A* took 2409 from its queue
+```
+
+</Code>
+
+The 8-puzzle has 181 440 reachable boards. For the harder start, BFS looks at almost all of them; A* with the Manhattan heuristic needs only a few thousand.
+
+## <span class="sec-tag">Costs at a glance</span>How much A* saves depends on h
+
+| Search | Finds shortest? | Explores |
+|---|---|---|
+| BFS / Dijkstra (h = 0) | yes | everything closer than the goal |
+| A* with admissible h | yes | far less when h is a good guess |
+| A* with h exact | yes | only the shortest path itself |
+| Weighted A* (f = g + 1.5h) | within 1.5× | less still |
+| Greedy best-first (f = h) | no | often very little, but routes can be long |
+
+In the worst case (a poor heuristic) A* is no better than Dijkstra, and it needs memory for everything it has seen, which is what eventually limits it on huge puzzles.
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="Shortest route on a map">
+
+`grid` is a list of equal-length strings with one `S`, one `E`, walls `#` and open squares `.`. Moving up, down, left or right costs 1. Write `route_length(grid)` returning the fewest moves from S to E, or −1.
+
+```python
+import heapq
+
+def route_length(grid):
+    R, C = len(grid), len(grid[0])
+    for r in range(R):
+        for c in range(C):
+            if grid[r][c] == "S":
+                s = (r, c)
+            if grid[r][c] == "E":
+                e = (r, c)
+    h = lambda p: abs(p[0] - e[0]) + abs(p[1] - e[1])
+    pq, seen = [(h(s), s, 0)], {s}
+    while pq:
+        _, u, d = heapq.heappop(pq)
+        if u == e:
+            return d
+        for dr, dc in ((0, 1), (1, 0), (0, -1), (-1, 0)):
+            v = (u[0] + dr, u[1] + dc)
+            if 0 <= v[0] < R and 0 <= v[1] < C and grid[v[0]][v[1]] != "#" and v not in seen:
+                seen.add(v)
+                heapq.heappush(pq, (h(v), v, d + 1))
+    return -1
+```
+
+```python
+route_length(["S.E"]) ==> 2
+route_length(["S#E"]) ==> -1
+route_length(["S...", "###.", "E..."]) ==> 8
+route_length(["S......", ".#.#...", "...#...", "#....##", ".###..E"]) ==> 10
+route_length(["S......", ".......", "##.....", "#....##", "#.....E"]) ==> 10
+route_length(["............", "............", "......#.....", "S.....#....E", "......#.....", "............", "............"]) ==> 15
+```
+
+<details>
+<summary>Solution</summary>
+
+A* with *f* = *g* + Manhattan distance, keeping the best *g* for each square. The starter is greedy best-first search: it sorts only by the estimate *h* and ignores how far it has already come, so it can commit to a long detour.
+
+<Code title="Shortest route on a map: solution">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+const char *G[] = {"S......", ".#.#...", "...#...", "#....##", ".###..E"};
+#define R 5
+#define C 7
+
+int main(void) {
+    int sr = 0, sc = 0, er = 0, ec = 0, g[R * C], done[R * C] = {0};
+    for (int r = 0; r < R; r++) for (int c = 0; c < C; c++) {
+        if (G[r][c] == 'S') { sr = r; sc = c; }
+        if (G[r][c] == 'E') { er = r; ec = c; }
+    }
+    for (int i = 0; i < R * C; i++) g[i] = 1 << 30;
+    g[sr * C + sc] = 0;
+    int dr[] = {0, 1, 0, -1}, dc[] = {1, 0, -1, 0}, ans = -1;
+    for (;;) {                                              // small grid: pick the best square by scanning
+        int k = -1, bf = 1 << 30;
+        for (int i = 0; i < R * C; i++)
+            if (!done[i] && g[i] < (1 << 30)) {
+                int f = g[i] + abs(i / C - er) + abs(i % C - ec);
+                if (f < bf) { bf = f; k = i; }
+            }
+        if (k < 0) break;
+        done[k] = 1;
+        if (k == er * C + ec) { ans = g[k]; break; }
+        for (int d = 0; d < 4; d++) {
+            int nr = k / C + dr[d], nc = k % C + dc[d];
+            if (nr < 0 || nr >= R || nc < 0 || nc >= C || G[nr][nc] == '#') continue;
+            if (g[k] + 1 < g[nr * C + nc]) g[nr * C + nc] = g[k] + 1;
+        }
+    }
+    printf("%d\n", ans);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <cstdlib>
+#include <functional>
+#include <queue>
+#include <string>
+#include <tuple>
+#include <vector>
+using namespace std;
+
+int route_length(const vector<string>& G) {
+    int R = G.size(), C = G[0].size(), s = 0, e = 0;
+    for (int r = 0; r < R; r++) for (int c = 0; c < C; c++) { if (G[r][c] == 'S') s = r * C + c; if (G[r][c] == 'E') e = r * C + c; }
+    auto h = [&](int k) { return abs(k / C - e / C) + abs(k % C - e % C); };
+    vector<int> g(R * C, 1 << 30);
+    priority_queue<pair<int, int>, vector<pair<int, int>>, greater<>> pq;
+    g[s] = 0;
+    pq.push({h(s), s});
+    int dr[] = {0, 1, 0, -1}, dc[] = {1, 0, -1, 0};
+    while (!pq.empty()) {
+        auto [f, k] = pq.top();
+        pq.pop();
+        if (f > g[k] + h(k)) continue;                      // stale entry
+        if (k == e) return g[k];
+        for (int d = 0; d < 4; d++) {
+            int nr = k / C + dr[d], nc = k % C + dc[d];
+            if (nr < 0 || nr >= R || nc < 0 || nc >= C || G[nr][nc] == '#') continue;
+            int nk = nr * C + nc;
+            if (g[k] + 1 < g[nk]) { g[nk] = g[k] + 1; pq.push({g[nk] + h(nk), nk}); }
+        }
+    }
+    return -1;
+}
+
+int main() { printf("%d\n", route_length({"S......", ".#.#...", "...#...", "#....##", ".###..E"})); }
+```
+
+```python
+import heapq
+
+
+def route_length(grid):
+    R, C = len(grid), len(grid[0])
+    for r in range(R):
+        for c in range(C):
+            if grid[r][c] == "S":
+                s = (r, c)
+            if grid[r][c] == "E":
+                e = (r, c)
+    h = lambda p: abs(p[0] - e[0]) + abs(p[1] - e[1])
+    g = {s: 0}
+    pq = [(h(s), s)]
+    while pq:
+        f, u = heapq.heappop(pq)
+        if f > g[u] + h(u):               # stale entry
+            continue
+        if u == e:
+            return g[u]
+        for dr, dc in ((0, 1), (1, 0), (0, -1), (-1, 0)):
+            v = (u[0] + dr, u[1] + dc)
+            if 0 <= v[0] < R and 0 <= v[1] < C and grid[v[0]][v[1]] != "#" and g[u] + 1 < g.get(v, float("inf")):
+                g[v] = g[u] + 1
+                heapq.heappush(pq, (g[v] + h(v), v))
+    return -1
+
+
+print(route_length(["S......", ".#.#...", "...#...", "#....##", ".###..E"]))
+```
+
+```text
+10
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="King's moves">
+
+Same kind of grid, but now each move goes to any of the 8 surrounding squares (diagonals included, even squeezing between two walls), still costing 1. Write `king_moves(grid)` returning the fewest moves from S to E, or −1.
+
+```python
+import heapq
+
+def king_moves(grid):
+    R, C = len(grid), len(grid[0])
+    for r in range(R):
+        for c in range(C):
+            if grid[r][c] == "S":
+                s = (r, c)
+            if grid[r][c] == "E":
+                e = (r, c)
+    h = lambda p: abs(p[0] - e[0]) + abs(p[1] - e[1])
+    g, done = {s: 0}, set()
+    pq = [(h(s), s)]
+    while pq:
+        f, u = heapq.heappop(pq)
+        if u in done:
+            continue
+        done.add(u)
+        if u == e:
+            return g[u]
+        for dr in (-1, 0, 1):
+            for dc in (-1, 0, 1):
+                v = (u[0] + dr, u[1] + dc)
+                if v != u and 0 <= v[0] < R and 0 <= v[1] < C and grid[v[0]][v[1]] != "#" and g[u] + 1 < g.get(v, 10**9):
+                    g[v] = g[u] + 1
+                    heapq.heappush(pq, (g[v] + h(v), v))
+    return -1
+```
+
+```python
+king_moves(["S...", "....", "...E"]) ==> 3
+king_moves(["S#E"]) ==> -1
+king_moves(["...#.S#", ".#..#..", "##.....", "...E...", "......."]) ==> 3
+king_moves(["#.####.", ".S.....", "#.##.#.", "##.#...", "......E"]) ==> 5
+king_moves(["E....##", ".#..#..", "##.#..#", ".....#S", "#......"]) ==> 6
+king_moves(["......#", "#E...##", "##.##.#", ".##..S#", ".##.#.#"]) ==> 4
+```
+
+<details>
+<summary>Solution</summary>
+
+Use the Chebyshev distance max(|Δrow|, |Δcol|) as *h*: with diagonal moves, that's how many moves you need on an empty board, so it never overestimates. The starter keeps the Manhattan distance, which counts a diagonal step as 2. That overestimate can make A* stop with a path one or two moves too long.
+
+<Code title="King's moves: solution">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+const char *G[] = {"...#.S#", ".#..#..", "##.....", "...E...", "......."};
+#define R 5
+#define C 7
+
+int main(void) {
+    int s = 0, e = 0, g[R * C], done[R * C] = {0}, ans = -1;
+    for (int k = 0; k < R * C; k++) { g[k] = 1 << 30; if (G[k / C][k % C] == 'S') s = k; if (G[k / C][k % C] == 'E') e = k; }
+    g[s] = 0;
+    for (;;) {
+        int k = -1, bf = 1 << 30;
+        for (int i = 0; i < R * C; i++)
+            if (!done[i] && g[i] < (1 << 30)) {
+                int dr = abs(i / C - e / C), dc = abs(i % C - e % C), f = g[i] + (dr > dc ? dr : dc);   // Chebyshev
+                if (f < bf) { bf = f; k = i; }
+            }
+        if (k < 0) break;
+        done[k] = 1;
+        if (k == e) { ans = g[k]; break; }
+        for (int dr = -1; dr <= 1; dr++)
+            for (int dc = -1; dc <= 1; dc++) {
+                int nr = k / C + dr, nc = k % C + dc;
+                if ((!dr && !dc) || nr < 0 || nr >= R || nc < 0 || nc >= C || G[nr][nc] == '#') continue;
+                if (g[k] + 1 < g[nr * C + nc]) g[nr * C + nc] = g[k] + 1;
+            }
+    }
+    printf("%d\n", ans);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <functional>
+#include <queue>
+#include <string>
+#include <vector>
+using namespace std;
+
+int king_moves(const vector<string>& G) {
+    int R = G.size(), C = G[0].size(), s = 0, e = 0;
+    for (int k = 0; k < R * C; k++) { if (G[k / C][k % C] == 'S') s = k; if (G[k / C][k % C] == 'E') e = k; }
+    auto h = [&](int k) { return max(abs(k / C - e / C), abs(k % C - e % C)); };
+    vector<int> g(R * C, 1 << 30);
+    vector<bool> done(R * C);
+    priority_queue<pair<int, int>, vector<pair<int, int>>, greater<>> pq;
+    g[s] = 0;
+    pq.push({h(s), s});
+    while (!pq.empty()) {
+        int k = pq.top().second;
+        pq.pop();
+        if (done[k]) continue;
+        done[k] = true;
+        if (k == e) return g[k];
+        for (int dr = -1; dr <= 1; dr++)
+            for (int dc = -1; dc <= 1; dc++) {
+                int nr = k / C + dr, nc = k % C + dc;
+                if ((!dr && !dc) || nr < 0 || nr >= R || nc < 0 || nc >= C || G[nr][nc] == '#') continue;
+                int nk = nr * C + nc;
+                if (g[k] + 1 < g[nk]) { g[nk] = g[k] + 1; pq.push({g[nk] + h(nk), nk}); }
+            }
+    }
+    return -1;
+}
+
+int main() { printf("%d\n", king_moves({"...#.S#", ".#..#..", "##.....", "...E...", "......."})); }
+```
+
+```python
+import heapq
+
+
+def king_moves(grid):
+    R, C = len(grid), len(grid[0])
+    for r in range(R):
+        for c in range(C):
+            if grid[r][c] == "S":
+                s = (r, c)
+            if grid[r][c] == "E":
+                e = (r, c)
+    h = lambda p: max(abs(p[0] - e[0]), abs(p[1] - e[1]))   # Chebyshev: never too big with diagonals
+    g, done = {s: 0}, set()
+    pq = [(h(s), s)]
+    while pq:
+        f, u = heapq.heappop(pq)
+        if u in done:
+            continue
+        done.add(u)
+        if u == e:
+            return g[u]
+        for dr in (-1, 0, 1):
+            for dc in (-1, 0, 1):
+                v = (u[0] + dr, u[1] + dc)
+                if v != u and 0 <= v[0] < R and 0 <= v[1] < C and grid[v[0]][v[1]] != "#" and g[u] + 1 < g.get(v, 10**9):
+                    g[v] = g[u] + 1
+                    heapq.heappush(pq, (g[v] + h(v), v))
+    return -1
+
+
+print(king_moves(["...#.S#", ".#..#..", "##.....", "...E...", "......."]))
+```
+
+```text
+3
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="A small sliding puzzle">
+
+A 2 × 3 puzzle is written as a 6-character string, row by row, with `0` for the gap. A move slides a tile next to the gap into it. Write `puzzle_moves(board)` returning the fewest moves to reach `"123450"`, or −1 if it can't be done.
+
+```python
+def puzzle_moves(board):
+    goal = "123450"
+    return sum(1 for a, b in zip(board, goal) if a != "0" and a != b)
+```
+
+```python
+puzzle_moves("123405") ==> 1
+puzzle_moves("123450") ==> 0
+puzzle_moves("123540") ==> -1
+puzzle_moves("120453") ==> 1
+puzzle_moves("153024") ==> 12
+puzzle_moves("012345") ==> 15
+```
+
+<details>
+<summary>Solution</summary>
+
+Search the boards: BFS is enough for only 6! = 720 boards, and A* with the summed Manhattan distance is the same idea scaled up. Half of all boards can't reach the goal (swapping two tiles changes the "parity" of the board), so the search must be able to say −1. The starter counts misplaced tiles, which is a lower bound on the moves but rarely the answer.
+
+<Code title="A small sliding puzzle: solution">
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+char q[720][7];
+
+int main(void) {
+    const char *start = "153024", *goal = "123450";
+    int nb[6][4] = {{1, 3, -1, -1}, {0, 2, 4, -1}, {1, 5, -1, -1}, {0, 4, -1, -1}, {1, 3, 5, -1}, {2, 4, -1, -1}};   // squares next to each square
+    int dist[720], head = 0, tail = 0, ans = -1;
+    strcpy(q[tail], start); dist[tail++] = 0;
+    while (head < tail) {
+        char *u = q[head];
+        int d = dist[head++];
+        if (!strcmp(u, goal)) { ans = d; break; }
+        int z = strchr(u, '0') - u;
+        for (int i = 0; i < 4 && nb[z][i] >= 0; i++) {
+            char v[7];
+            strcpy(v, u);
+            v[z] = u[nb[z][i]]; v[nb[z][i]] = '0';
+            int seen = 0;
+            for (int j = 0; j < tail && !seen; j++) seen = !strcmp(q[j], v);
+            if (!seen) { strcpy(q[tail], v); dist[tail++] = d + 1; }
+        }
+    }
+    printf("%d\n", ans);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <queue>
+#include <string>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+using namespace std;
+
+int puzzle_moves(const string& start) {
+    const string goal = "123450";
+    vector<vector<int>> nb{{1, 3}, {0, 2, 4}, {1, 5}, {0, 4}, {1, 3, 5}, {2, 4}};
+    unordered_map<string, int> dist{{start, 0}};
+    queue<string> q;
+    q.push(start);
+    while (!q.empty()) {
+        string u = q.front(); q.pop();
+        if (u == goal) return dist[u];
+        int z = u.find('0');
+        for (int j : nb[z]) {
+            string v = u;
+            swap(v[z], v[j]);
+            if (!dist.count(v)) { dist[v] = dist[u] + 1; q.push(v); }
+        }
+    }
+    return -1;
+}
+
+int main() { printf("%d\n", puzzle_moves("153024")); }
+```
+
+```python
+from collections import deque
+
+
+def puzzle_moves(board):
+    goal = "123450"
+    nb = [(1, 3), (0, 2, 4), (1, 5), (0, 4), (1, 3, 5), (2, 4)]   # squares next to each square
+    dist, q = {board: 0}, deque([board])
+    while q:
+        u = q.popleft()
+        if u == goal:
+            return dist[u]
+        z = u.index("0")
+        for j in nb[z]:
+            t = list(u)
+            t[z], t[j] = t[j], t[z]
+            v = "".join(t)
+            if v not in dist:
+                dist[v] = dist[u] + 1
+                q.append(v)
+    return -1
+
+
+print(puzzle_moves("153024"))
+```
+
+```text
+12
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'A* takes the item with the smallest', o:['g, the distance so far','h, the estimate left','g + h','g − h'], a:2, w:'Distance so far plus estimated distance to go.'},
+{q:'A heuristic is admissible when it', o:['is always 0','never overestimates the true remaining distance','is exactly right','is consistent with Dijkstra'], a:1, w:'Then the first time the goal is taken, its distance is shortest.'},
+{q:'With moves in 8 directions, each costing 1, which heuristic is admissible?', o:['Manhattan distance','Chebyshev distance max(|Δr|, |Δc|)','twice the Manhattan distance','the number of walls'], a:1, w:'A diagonal move covers one row and one column at once.'},
+{q:'A* with h = 0 everywhere behaves exactly like', o:['DFS','greedy best-first','Dijkstra','Bellman-Ford'], a:2, w:'f = g.'},
+{q:'Greedy best-first search (sort by h only) is', o:['always optimal','fast but may return a longer path','the same as BFS','only for trees'], a:1, w:'It ignores the cost already paid.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Misplaced tiles versus Manhattan.** For the 8-puzzle, "number of tiles out of place" is also admissible. Why does A* with Manhattan distance usually explore fewer boards?
+
+<details>
+<summary>Answer</summary>
+
+Both never overestimate, but Manhattan is always at least as large: a misplaced tile needs at least one move (counted 1 by both), and often more (Manhattan counts them all). A larger admissible heuristic is closer to the truth, so A* can rule out more boards. We say Manhattan *dominates* misplaced tiles.
+
+</details>
+
+**2. Memory runs out.** A* on the 15-puzzle can run out of memory. What does IDA* (iterative deepening A*) change?
+
+<details>
+<summary>Answer</summary>
+
+IDA* does a depth-first search that cuts off any branch whose *f* exceeds a limit, then raises the limit to the smallest *f* that was cut off and starts again. It needs memory only for the current path, at the cost of revisiting boards. With a good heuristic, the repeats are cheap enough that it solves the 15-puzzle comfortably.
+
+</details>
+
+**3. Road maps.** On a road network, why is straight-line distance (divided by the top speed, for travel time) admissible, and why do real route planners go further than A*?
+
+<details>
+<summary>Answer</summary>
+
+No road can be shorter than the straight line, and no car goes faster than the top speed, so the estimate never exceeds the real time. Real planners precompute extra information, such as landmark distances or "contraction hierarchies", so that queries on continent-sized maps take milliseconds; A* alone still explores too much there.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+That completes the Graphs line. The Paradigms line steps back from data structures to the big strategies behind algorithms: brute force and backtracking, greedy choices, divide and conquer, and when each one works.
