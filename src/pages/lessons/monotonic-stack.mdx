@@ -1,0 +1,734 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Monotonic stacks"
+module: b10
+meta: about 55 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "For every item, find the next bigger one to its right. The obvious double loop is O(n²). A stack that you keep in decreasing order answers it for all items in one O(n) pass, because each item is pushed once and popped once. The same trick gives daily temperatures, stock spans, and the largest rectangle under a histogram."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>Waiting for someone taller
+
+<Fig name="b10-mono" wide caption="<b>Top:</b> scanning left to right, the stack holds indices of items still waiting for a bigger value, in decreasing order of value. When 6 arrives it is the answer for every waiting item smaller than it, which are popped. <b>Bottom:</b> in a histogram, the largest rectangle that uses bar i at full height stretches left and right until a shorter bar: the previous and next smaller bars, which the same stack finds." />
+
+Three ideas carry this stop:
+
+1. **The stack holds unanswered items, in sorted order.** For "next greater", it holds indices whose values decrease from bottom to top. A new value pops every smaller one (it's their answer), then is pushed.
+2. **Each index is pushed once and popped at most once.** So the inner `while` adds at most *n* pops in total: O(*n*) overall, even though it looks nested.
+3. **Pick the direction and the comparison to fit the question.** Next greater: decreasing stack. Next smaller: increasing stack. Previous greater: read the stack top *after* popping, before pushing. Strict or not (`<` vs `<=`) decides how ties are treated.
+
+## <span class="sec-tag">The idea</span>One template, many questions
+
+```python
+answer = [-1] * n               # index of the next greater element, or -1
+stack = []                      # indices; their values decrease from bottom to top
+for i, x in enumerate(a):
+    while stack and a[stack[-1]] < x:
+        answer[stack.pop()] = i # x is the first bigger value after that index
+    stack.append(i)
+# whatever is left on the stack has no bigger value to its right
+```
+
+Variations:
+
+| Question | Stack order (bottom → top) | Pop when | Answer comes from |
+|---|---|---|---|
+| next greater to the right | decreasing | `a[top] < x` | the new item, for each popped index |
+| next smaller to the right | increasing | `a[top] > x` | the new item, for each popped index |
+| previous greater to the left | decreasing | `a[top] <= x` | the top left after popping, for the new item |
+| previous smaller to the left | increasing | `a[top] >= x` | the top left after popping, for the new item |
+
+**Daily temperatures** ("how many days until a warmer one?") is next greater, reporting `j − i`. **Stock span** ("how many consecutive days up to today had a price ≤ today's?") is previous greater: `i − (index left on top)`.
+
+### Largest rectangle in a histogram
+
+Every candidate rectangle has some bar as its shortest one. For bar *i* at height *h*, the rectangle extends from just after the **previous smaller** bar to just before the **next smaller** bar. Keep an increasing stack of indices; when a shorter bar arrives at index *i*, pop index *t*: its next smaller is *i*, and its previous smaller is the new top (or −1). Width = *i* − top − 1, area = height × width. Add a height-0 bar at the end to flush the stack. O(*n*).
+
+<Callout kind="interview" title="Spotting it">
+"Next greater", "next warmer", "how many days until", "span", "visible people in a queue", "nearest smaller on each side", "the largest rectangle", "remove k digits to make the smallest number": all monotonic stacks. If a brute force compares each item with everything to one side until some condition, it probably collapses to this.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Next greater element
+
+<Viz kind="next-greater" args="2 1 5 3 4 6 2" caption="Each new value pops every smaller value waiting on the stack, and becomes their answer. Then it waits itself. Try 5 4 3 2 1 (nothing is ever popped) or 1 2 3 4 5 (everything is popped at once)." />
+
+## <span class="sec-tag">The code</span>Next greater and the histogram
+
+<Code title="1. Next greater, days until warmer, and stock span">
+
+```c
+#include <stdio.h>
+
+void next_greater(const int *a, int n, int *ans) {
+    int st[64], sp = 0;
+    for (int i = 0; i < n; i++) ans[i] = -1;
+    for (int i = 0; i < n; i++) {
+        while (sp && a[st[sp - 1]] < a[i]) ans[st[--sp]] = i;
+        st[sp++] = i;
+    }
+}
+
+void spans(const int *p, int n, int *span) {           // previous greater
+    int st[64], sp = 0;
+    for (int i = 0; i < n; i++) {
+        while (sp && p[st[sp - 1]] <= p[i]) sp--;
+        span[i] = sp ? i - st[sp - 1] : i + 1;
+        st[sp++] = i;
+    }
+}
+
+void print(const char *what, const int *v, int n) {
+    printf("%-22s", what);
+    for (int i = 0; i < n; i++) printf("%4d", v[i]);
+    printf("\n");
+}
+
+int main(void) {
+    int a[] = {2, 1, 5, 3, 4, 6, 2}, n = 7, ng[7], vals[7];
+    next_greater(a, n, ng);
+    for (int i = 0; i < n; i++) vals[i] = ng[i] < 0 ? -1 : a[ng[i]];
+    print("values", a, n);
+    print("next greater index", ng, n);
+    print("next greater value", vals, n);
+
+    int t[] = {73, 74, 75, 71, 69, 72, 76, 73}, m = 8, w[8], days[8];
+    next_greater(t, m, w);
+    for (int i = 0; i < m; i++) days[i] = w[i] < 0 ? 0 : w[i] - i;
+    print("temperatures", t, m);
+    print("days until warmer", days, m);
+
+    int price[] = {100, 80, 60, 70, 60, 75, 85}, k = 7, sp[7];
+    spans(price, k, sp);
+    print("prices", price, k);
+    print("span", sp, k);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+vector<int> next_greater(const vector<int>& a) {
+    vector<int> ans(a.size(), -1), st;
+    for (int i = 0; i < (int)a.size(); i++) {
+        while (!st.empty() && a[st.back()] < a[i]) { ans[st.back()] = i; st.pop_back(); }
+        st.push_back(i);
+    }
+    return ans;
+}
+
+vector<int> spans(const vector<int>& p) {
+    vector<int> span(p.size()), st;
+    for (int i = 0; i < (int)p.size(); i++) {
+        while (!st.empty() && p[st.back()] <= p[i]) st.pop_back();
+        span[i] = st.empty() ? i + 1 : i - st.back();
+        st.push_back(i);
+    }
+    return span;
+}
+
+void print(const char* what, const vector<int>& v) {
+    printf("%-22s", what);
+    for (int x : v) printf("%4d", x);
+    printf("\n");
+}
+
+int main() {
+    vector<int> a = {2, 1, 5, 3, 4, 6, 2};
+    auto ng = next_greater(a);
+    vector<int> vals;
+    for (int j : ng) vals.push_back(j < 0 ? -1 : a[j]);
+    print("values", a);
+    print("next greater index", ng);
+    print("next greater value", vals);
+
+    vector<int> t = {73, 74, 75, 71, 69, 72, 76, 73}, days;
+    auto w = next_greater(t);
+    for (int i = 0; i < (int)t.size(); i++) days.push_back(w[i] < 0 ? 0 : w[i] - i);
+    print("temperatures", t);
+    print("days until warmer", days);
+
+    vector<int> price = {100, 80, 60, 70, 60, 75, 85};
+    print("prices", price);
+    print("span", spans(price));
+}
+```
+
+```python
+def next_greater(a):
+    ans, stack = [-1] * len(a), []
+    for i, x in enumerate(a):
+        while stack and a[stack[-1]] < x:
+            ans[stack.pop()] = i
+        stack.append(i)
+    return ans
+
+
+def spans(p):
+    span, stack = [], []
+    for i, x in enumerate(p):
+        while stack and p[stack[-1]] <= x:
+            stack.pop()
+        span.append(i - stack[-1] if stack else i + 1)
+        stack.append(i)
+    return span
+
+
+def show(what, v):
+    print(f"{what:<22}" + "".join(f"{x:4d}" for x in v))
+
+
+a = [2, 1, 5, 3, 4, 6, 2]
+ng = next_greater(a)
+show("values", a)
+show("next greater index", ng)
+show("next greater value", [a[j] if j >= 0 else -1 for j in ng])
+
+t = [73, 74, 75, 71, 69, 72, 76, 73]
+w = next_greater(t)
+show("temperatures", t)
+show("days until warmer", [w[i] - i if w[i] >= 0 else 0 for i in range(len(t))])
+
+price = [100, 80, 60, 70, 60, 75, 85]
+show("prices", price)
+show("span", spans(price))
+```
+
+```text
+values                   2   1   5   3   4   6   2
+next greater index       2   2   5   4   5  -1  -1
+next greater value       5   5   6   4   6  -1  -1
+temperatures            73  74  75  71  69  72  76  73
+days until warmer        1   1   4   2   1   1   0   0
+prices                 100  80  60  70  60  75  85
+span                     1   1   1   2   1   4   6
+```
+
+</Code>
+
+<Code title="2. Largest rectangle in a histogram">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+long largest_rectangle(const int *h, int n, int *best_l, int *best_r) {
+    int *st = malloc(sizeof(int) * (n + 1)), sp = 0;
+    long best = 0;
+    for (int i = 0; i <= n; i++) {
+        int cur = i == n ? 0 : h[i];                  // a zero bar flushes the stack
+        while (sp && h[st[sp - 1]] > cur) {
+            int t = st[--sp];
+            int left = sp ? st[sp - 1] : -1;          // previous smaller
+            long area = (long)h[t] * (i - left - 1);  // i is the next smaller
+            if (area > best) { best = area; *best_l = left + 1; *best_r = i - 1; }
+        }
+        st[sp++] = i;
+    }
+    free(st);
+    return best;
+}
+
+int main(void) {
+    int a[] = {2, 1, 5, 6, 2, 3}, b[] = {6, 2, 5, 4, 5, 1, 6}, c[] = {3, 3, 3, 3}, d[] = {1, 2, 3, 4, 5};
+    int *hs[] = {a, b, c, d}, ns[] = {6, 7, 4, 5};
+    for (int k = 0; k < 4; k++) {
+        int l = 0, r = 0;
+        long area = largest_rectangle(hs[k], ns[k], &l, &r);
+        printf("histogram %d: area %ld over bars %d..%d\n", k + 1, area, l, r);
+    }
+    int big = 200000;
+    int *h = malloc(sizeof(int) * big);
+    for (int i = 0; i < big; i++) h[i] = (int)((i * 7919L) % 10007) + 1;
+    int l, r;
+    printf("200000 bars: area %ld\n", largest_rectangle(h, big, &l, &r));
+    free(h);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+struct Best { long area; int l, r; };
+
+Best largest_rectangle(const vector<int>& h) {
+    vector<int> st;
+    Best best{0, 0, 0};
+    int n = h.size();
+    for (int i = 0; i <= n; i++) {
+        int cur = i == n ? 0 : h[i];
+        while (!st.empty() && h[st.back()] > cur) {
+            int t = st.back(); st.pop_back();
+            int left = st.empty() ? -1 : st.back();
+            long area = (long)h[t] * (i - left - 1);
+            if (area > best.area) best = {area, left + 1, i - 1};
+        }
+        st.push_back(i);
+    }
+    return best;
+}
+
+int main() {
+    vector<vector<int>> hs = {{2, 1, 5, 6, 2, 3}, {6, 2, 5, 4, 5, 1, 6}, {3, 3, 3, 3}, {1, 2, 3, 4, 5}};
+    for (size_t k = 0; k < hs.size(); k++) {
+        auto b = largest_rectangle(hs[k]);
+        printf("histogram %zu: area %ld over bars %d..%d\n", k + 1, b.area, b.l, b.r);
+    }
+    vector<int> h(200000);
+    for (int i = 0; i < 200000; i++) h[i] = (int)((i * 7919L) % 10007) + 1;
+    printf("200000 bars: area %ld\n", largest_rectangle(h).area);
+}
+```
+
+```python
+def largest_rectangle(h):
+    stack, best = [], (0, 0, 0)
+    n = len(h)
+    for i in range(n + 1):
+        cur = 0 if i == n else h[i]           # a zero bar flushes the stack
+        while stack and h[stack[-1]] > cur:
+            t = stack.pop()
+            left = stack[-1] if stack else -1 # previous smaller
+            area = h[t] * (i - left - 1)      # i is the next smaller
+            if area > best[0]:
+                best = (area, left + 1, i - 1)
+        stack.append(i)
+    return best
+
+
+for k, hs in enumerate([[2, 1, 5, 6, 2, 3], [6, 2, 5, 4, 5, 1, 6], [3, 3, 3, 3], [1, 2, 3, 4, 5]], 1):
+    area, l, r = largest_rectangle(hs)
+    print(f"histogram {k}: area {area} over bars {l}..{r}")
+h = [(i * 7919) % 10007 + 1 for i in range(200000)]
+print("200000 bars: area", largest_rectangle(h)[0])
+```
+
+```text
+histogram 1: area 10 over bars 2..3
+histogram 2: area 12 over bars 2..4
+histogram 3: area 12 over bars 0..3
+histogram 4: area 9 over bars 2..4
+200000 bars: area 200000
+```
+
+</Code>
+
+## <span class="sec-tag">Costs at a glance</span>Brute force against the stack
+
+| Problem | Brute force | Monotonic stack |
+|---|---|---|
+| next greater for every item | O(*n*²) | O(*n*) time, O(*n*) stack |
+| days until warmer | O(*n*²) | O(*n*) |
+| stock span | O(*n*²) | O(*n*) |
+| largest rectangle in a histogram | O(*n*²) (or O(*n*³)) | O(*n*) |
+| largest rectangle of 1s in an R × C grid | O(R² C²) | O(R C), one histogram per row |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="Next greater, going round">
+
+The list is circular: after the last item comes the first again. Write `next_greater_circular(nums)` returning, for each item, the first value bigger than it when walking forward (wrapping round), or −1 if there is none.
+
+```python
+def next_greater_circular(nums):
+    n = len(nums)
+    out = []
+    for i in range(n):
+        ans = -1
+        for j in range(i + 1, n):
+            if nums[j] > nums[i]:
+                ans = nums[j]
+                break
+        out.append(ans)
+    return out
+```
+
+```python
+next_greater_circular([1, 2, 1]) ==> [2, -1, 2]
+next_greater_circular([1, 2, 3, 4, 3]) ==> [2, 3, 4, -1, 4]
+next_greater_circular([5, 5, 5]) ==> [-1, -1, -1]
+next_greater_circular([]) ==> []
+next_greater_circular([3, 8, 4, 1, 2]) ==> [8, -1, 8, 2, 3]
+big = list(range(100000, 0, -1))
+r = next_greater_circular(big)
+(r[0], r[1], r[-1]) ==> (-1, 100000, 100000)
+```
+
+<details>
+<summary>Solution</summary>
+
+Walk the array twice (indices 0 to 2*n* − 1, using `i % n`), with the usual decreasing stack. Only push indices during the first lap; the second lap just answers the ones still waiting.
+
+<Code title="Next greater, going round: solution">
+
+```c
+#include <stdio.h>
+
+void next_greater_circular(const int *a, int n, int *ans) {
+    int st[100], sp = 0;
+    for (int i = 0; i < n; i++) ans[i] = -1;
+    for (int k = 0; k < 2 * n; k++) {
+        int i = k % n;
+        while (sp && a[st[sp - 1]] < a[i]) ans[st[--sp]] = a[i];
+        if (k < n) st[sp++] = i;
+    }
+}
+
+int main(void) {
+    int a[] = {3, 8, 4, 1, 2}, ans[5];
+    next_greater_circular(a, 5, ans);
+    for (int i = 0; i < 5; i++) printf("%d ", ans[i]);
+    printf("\n");
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+vector<int> next_greater_circular(const vector<int>& a) {
+    int n = a.size();
+    vector<int> ans(n, -1), st;
+    for (int k = 0; k < 2 * n; k++) {
+        int i = k % n;
+        while (!st.empty() && a[st.back()] < a[i]) { ans[st.back()] = a[i]; st.pop_back(); }
+        if (k < n) st.push_back(i);
+    }
+    return ans;
+}
+
+int main() {
+    for (int x : next_greater_circular({3, 8, 4, 1, 2})) printf("%d ", x);
+    printf("\n");
+}
+```
+
+```python
+def next_greater_circular(nums):
+    n = len(nums)
+    ans, stack = [-1] * n, []
+    for k in range(2 * n):
+        i = k % n
+        while stack and nums[stack[-1]] < nums[i]:
+            ans[stack.pop()] = nums[i]
+        if k < n:
+            stack.append(i)
+    return ans
+
+
+print(*next_greater_circular([3, 8, 4, 1, 2]), "")
+```
+
+```text
+8 -1 8 2 3 
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="Sum of subarray minimums">
+
+Write `sum_of_mins(a)` returning the sum, over every non-empty contiguous subarray, of its minimum, modulo 10⁹ + 7. For each `a[i]`, count the subarrays where it is the minimum: (distance to the previous smaller) × (distance to the next smaller-or-equal). The mix of strict and non-strict stops ties being counted twice.
+
+```python
+def sum_of_mins(a):
+    total = 0
+    for i in range(len(a)):
+        m = a[i]
+        for j in range(i, len(a)):
+            m = min(m, a[j])
+            total += m
+    return total % (10 ** 9 + 7)
+```
+
+```python
+sum_of_mins([3, 1, 2, 4]) ==> 17
+sum_of_mins([11, 81, 94, 43, 3]) ==> 444
+sum_of_mins([2, 2, 2]) ==> 12
+sum_of_mins([7]) ==> 7
+big = [(i * 7919) % 30011 for i in range(100000)]
+sum_of_mins(big) ==> 428106280
+```
+
+<details>
+<summary>Solution</summary>
+
+`left[i]` = number of choices for the start (back to just after the previous *strictly* smaller value), `right[i]` = number of choices for the end (up to just before the next smaller *or equal* value). Then a[i] is the minimum of exactly `left[i] × right[i]` subarrays. Two monotonic-stack passes, or one pass that computes both as items are popped.
+
+<Code title="Sum of subarray minimums: solution">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+long long sum_of_mins(const int *a, int n) {
+    const long long MOD = 1000000007;
+    int *st = malloc(sizeof(int) * (n + 1)), sp = 0;
+    long long total = 0;
+    for (int i = 0; i <= n; i++) {
+        int cur = i == n ? -1 : a[i];         // -1 is smaller than everything: flushes the stack
+        while (sp && a[st[sp - 1]] >= cur) {
+            int t = st[--sp];
+            long long left = t - (sp ? st[sp - 1] : -1), right = i - t;
+            total = (total + (long long)a[t] * left % MOD * right) % MOD;
+        }
+        st[sp++] = i;
+    }
+    free(st);
+    return total;
+}
+
+int main(void) {
+    int a[] = {11, 81, 94, 43, 3};
+    printf("%lld\n", sum_of_mins(a, 5));
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+long long sum_of_mins(const vector<int>& a) {
+    const long long MOD = 1000000007;
+    vector<int> st;
+    long long total = 0;
+    int n = a.size();
+    for (int i = 0; i <= n; i++) {
+        int cur = i == n ? -1 : a[i];
+        while (!st.empty() && a[st.back()] >= cur) {
+            int t = st.back(); st.pop_back();
+            long long left = t - (st.empty() ? -1 : st.back()), right = i - t;
+            total = (total + (long long)a[t] * left % MOD * right) % MOD;
+        }
+        st.push_back(i);
+    }
+    return total;
+}
+
+int main() { printf("%lld\n", sum_of_mins({11, 81, 94, 43, 3})); }
+```
+
+```python
+def sum_of_mins(a):
+    MOD = 10 ** 9 + 7
+    stack, total = [], 0
+    n = len(a)
+    for i in range(n + 1):
+        cur = -1 if i == n else a[i]
+        while stack and a[stack[-1]] >= cur:
+            t = stack.pop()
+            left = t - (stack[-1] if stack else -1)
+            right = i - t
+            total = (total + a[t] * left * right) % MOD
+        stack.append(i)
+    return total
+
+
+print(sum_of_mins([11, 81, 94, 43, 3]))
+```
+
+```text
+444
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Largest block of ones">
+
+A grid of `0`s and `1`s. Write `max_ones_rectangle(grid)` returning the area of the largest all-ones rectangle. Treat each row as the floor of a histogram: the height of column *c* is how many consecutive 1s end at this row. Run the histogram algorithm on each row.
+
+```python
+def max_ones_rectangle(grid):
+    best = 0
+    for row in grid:
+        run = 0
+        for x in row:
+            run = run + 1 if x else 0
+            best = max(best, run)
+    return best
+```
+
+```python
+g = [[1, 0, 1, 0, 0], [1, 0, 1, 1, 1], [1, 1, 1, 1, 1], [1, 0, 0, 1, 0]]
+max_ones_rectangle(g) ==> 6
+max_ones_rectangle([[0]]) ==> 0
+max_ones_rectangle([[1]]) ==> 1
+max_ones_rectangle([[1, 1], [1, 1]]) ==> 4
+max_ones_rectangle([[0, 1], [1, 0]]) ==> 1
+max_ones_rectangle([[1], [1], [1], [0], [1]]) ==> 3
+```
+
+<details>
+<summary>Solution</summary>
+
+Keep `heights[c]`: reset to 0 on a `0`, else add 1. After each row, the largest rectangle in that histogram is the largest all-ones rectangle whose bottom edge is this row. O(R × C).
+
+<Code title="Largest block of ones: solution">
+
+```c
+#include <stdio.h>
+
+#define R 4
+#define C 5
+
+long histogram(const int *h, int n) {
+    int st[C + 1], sp = 0;
+    long best = 0;
+    for (int i = 0; i <= n; i++) {
+        int cur = i == n ? 0 : h[i];
+        while (sp && h[st[sp - 1]] > cur) {
+            int t = st[--sp];
+            long area = (long)h[t] * (i - (sp ? st[sp - 1] : -1) - 1);
+            if (area > best) best = area;
+        }
+        st[sp++] = i;
+    }
+    return best;
+}
+
+int main(void) {
+    int g[R][C] = {{1, 0, 1, 0, 0}, {1, 0, 1, 1, 1}, {1, 1, 1, 1, 1}, {1, 0, 0, 1, 0}};
+    int h[C] = {0};
+    long best = 0;
+    for (int r = 0; r < R; r++) {
+        for (int c = 0; c < C; c++) h[c] = g[r][c] ? h[c] + 1 : 0;
+        long b = histogram(h, C);
+        if (b > best) best = b;
+    }
+    printf("%ld\n", best);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+long histogram(const vector<int>& h) {
+    vector<int> st;
+    long best = 0;
+    for (int i = 0; i <= (int)h.size(); i++) {
+        int cur = i == (int)h.size() ? 0 : h[i];
+        while (!st.empty() && h[st.back()] > cur) {
+            int t = st.back(); st.pop_back();
+            best = max(best, (long)h[t] * (i - (st.empty() ? -1 : st.back()) - 1));
+        }
+        st.push_back(i);
+    }
+    return best;
+}
+
+long max_ones_rectangle(const vector<vector<int>>& g) {
+    vector<int> h(g[0].size(), 0);
+    long best = 0;
+    for (auto& row : g) {
+        for (size_t c = 0; c < row.size(); c++) h[c] = row[c] ? h[c] + 1 : 0;
+        best = max(best, histogram(h));
+    }
+    return best;
+}
+
+int main() {
+    printf("%ld\n", max_ones_rectangle({{1, 0, 1, 0, 0}, {1, 0, 1, 1, 1}, {1, 1, 1, 1, 1}, {1, 0, 0, 1, 0}}));
+}
+```
+
+```python
+def histogram(h):
+    stack, best = [], 0
+    for i in range(len(h) + 1):
+        cur = 0 if i == len(h) else h[i]
+        while stack and h[stack[-1]] > cur:
+            t = stack.pop()
+            best = max(best, h[t] * (i - (stack[-1] if stack else -1) - 1))
+        stack.append(i)
+    return best
+
+
+def max_ones_rectangle(grid):
+    h = [0] * len(grid[0])
+    best = 0
+    for row in grid:
+        h = [h[c] + 1 if row[c] else 0 for c in range(len(row))]
+        best = max(best, histogram(h))
+    return best
+
+
+print(max_ones_rectangle([[1, 0, 1, 0, 0], [1, 0, 1, 1, 1], [1, 1, 1, 1, 1], [1, 0, 0, 1, 0]]))
+```
+
+```text
+6
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'For "next greater element", the stack holds indices whose values, from bottom to top, are...', o:['increasing','decreasing (or equal)','sorted by index only','random'], a:1, w:'A bigger value would have popped the smaller ones below it, so what remains decreases.'},
+{q:'Why is the algorithm O(n) despite a while loop inside a for loop?', o:['The while loop runs once','Each index is pushed once and popped at most once, so all pops together are at most n','The stack is small','It uses binary search'], a:1, w:'Count pushes and pops over the whole run, not per iteration.'},
+{q:'For the histogram, when index t is popped because a shorter bar at i arrived, the rectangle with t as its shortest bar spans...', o:['from t to i','from just after the new stack top to i − 1','from 0 to i','from t to the end'], a:1, w:'The new top is the previous smaller bar, i is the next smaller one.'},
+{q:'Days until warmer for [30, 40, 50, 60] is...', o:['[1, 1, 1, 0]','[3, 2, 1, 0]','[0, 0, 0, 0]','[1, 2, 3, 0]'], a:0, w:'Each day is followed immediately by a warmer one, except the last.'},
+{q:'In "sum of subarray minimums", why use < on one side and <= on the other?', o:['Speed','So a subarray with tied minimums is counted for exactly one of them','To avoid overflow','It makes no difference'], a:1, w:'With both strict or both non-strict, ties are counted twice or not at all.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Smallest number after removing k digits.** From "1432219" remove 3 digits to get the smallest possible number. Describe the monotonic stack.
+
+<details>
+<summary>Answer</summary>
+
+Scan digits; while k > 0 and the top of the stack is larger than the current digit, pop (removing that digit) and decrease k. Push the current digit. If k is still positive at the end, pop from the top. Strip leading zeros. "1432219" → pop 4, pop 3, pop one 2: "1219".
+
+</details>
+
+**2. Trapping rain water.** Bars of heights [0,1,0,2,1,0,1,3,2,1,2,1] trap 6 units of water. How does a decreasing stack compute it?
+
+<details>
+<summary>Answer</summary>
+
+Keep a decreasing stack of indices. When a taller bar at i arrives, pop the bottom `t`; if the stack is non-empty, the new top `l` is the left wall: water above `t` is `(min(h[l], h[i]) − h[t]) × (i − l − 1)`. Keep popping while the top is shorter than h[i], then push i. (Two pointers from both ends also solve it in O(1) memory.)
+
+</details>
+
+**3. Count it.** For [2, 1, 5, 6, 2, 3], list the area found each time an index is popped, and check the maximum is 10.
+
+<details>
+<summary>Answer</summary>
+
+At i=1 (height 1): pop 0 (h 2) → 2 × 1 = 2. At i=4 (height 2): pop 3 (h 6) → 6 × 1 = 6; pop 2 (h 5) → 5 × 2 = 10. At the flush (i=6, height 0): pop 5 (h 3) → 3 × 1 = 3; pop 4 (h 2) → 2 × 4 = 8; pop 1 (h 1) → 1 × 6 = 6. Maximum 10.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+The stack's sibling is the queue: first in, first out. Next stop builds ring buffers and deques, and a monotonic *deque* that gives the maximum of every sliding window in O(*n*).

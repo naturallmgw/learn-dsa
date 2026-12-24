@@ -1,0 +1,722 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Matrices and grids"
+module: b6
+meta: about 50 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "Maps, game boards, images and spreadsheets are all grids. Underneath, a grid is one long array laid out row by row. This stop covers that layout and why it makes row-by-row loops fast, walking to neighbours with direction arrays, spiral order, rotating in place, and searching a matrix whose rows and columns are sorted."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>Rows laid end to end
+
+<Fig name="b6-grid" wide caption="<b>Left:</b> a 3 × 4 grid is stored as 12 slots in a row: cell (r, c) lives at index r × 4 + c. Walking along a row touches neighbouring bytes; walking down a column jumps 4 slots each time. <b>Right:</b> the 8 neighbours of a cell as (dr, dc) offsets, and rotating a square 90° clockwise as transpose then reverse each row." />
+
+Three ideas carry this stop:
+
+1. **Row-major order.** C, C++ and NumPy store row 0, then row 1, and so on. Cell (r, c) of an R × C grid is at index `r * C + c`. Loop rows outside and columns inside, and you read memory in order: the cache stays happy.
+2. **Direction arrays replace eight `if` statements.** Keep `dr = [-1, 1, 0, 0]`, `dc = [0, 0, -1, 1]` (or the 8-way version) and loop over them, checking bounds once. Every grid search, from flood fill to shortest paths, starts this way.
+3. **Most grid transforms are index formulas.** Transpose swaps (r, c) with (c, r). A clockwise rotation sends (r, c) to (c, n − 1 − r), which you can do in place as transpose then reverse each row.
+
+## <span class="sec-tag">The idea</span>Layouts, walks and transforms
+
+### Three ways to hold a grid
+
+- **C fixed array**: `int g[3][4]` is 12 ints in a row. Passing it to a function needs the column count in the type: `void f(int g[][4])`.
+- **One flat block**: `int *g = malloc(R * C * sizeof *g)` and index `g[r * C + c]`. One allocation, any size, fast. C++ often wraps this in a small class or uses `vector<int>(R * C)`.
+- **Array of rows**: `vector<vector<int>>` in C++ or a list of lists in Python. Easy to write; each row is a separate block. In Python, build it with `[[0] * C for _ in range(R)]`. The tempting `[[0] * C] * R` makes R references to *one* row.
+
+### Walking neighbours
+
+```python
+DIRS4 = [(-1, 0), (1, 0), (0, -1), (0, 1)]
+for dr, dc in DIRS4:
+    nr, nc = r + dr, c + dc
+    if 0 <= nr < R and 0 <= nc < C:
+        ...                         # (nr, nc) is a real neighbour
+```
+
+Add the four diagonals for 8-way neighbours (games, image filters). A grid is a graph whose edges you never store: every cell knows its neighbours by arithmetic. The Graphs line uses exactly this.
+
+### Spiral order
+
+Keep four walls: `top`, `bottom`, `left`, `right`. Walk right along `top`, then `top += 1`; down along `right`, then `right -= 1`; left along `bottom` (if `top ≤ bottom`); up along `left` (if `left ≤ right`). Repeat until the walls cross. The two `if` checks stop single rows and columns being walked twice.
+
+### Searching a sorted matrix
+
+If every row and every column is sorted ascending, start at the top-right corner. If the value there is too big, nothing below it in that column can help: move left. If too small, nothing left of it in that row can: move down. Each step discards a row or a column, so it's O(R + C).
+
+<Callout kind="lang" title="Two-dimensional arrays in each language">
+C: `int g[R][C]` for fixed sizes, or a flat `malloc` block for sizes known at runtime. C++: `vector<vector<int>> g(R, vector<int>(C))`, or a flat `vector<int>(R * C)` when speed matters. C++23 adds `std::mdspan` for a multi-dimensional view of flat storage. Python: lists of lists; NumPy arrays for real numeric work (they are flat, row-major blocks).
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Spiral order
+
+<Viz kind="spiral" args="4 5" caption="The walk goes right, down, left, up, and each wall moves inward after its side is done. Try 1 6 (a single row), 5 1 or 3 3." />
+
+## <span class="sec-tag">The code</span>Layout, spiral and rotation
+
+<Code title="1. Row-major indexing, spiral order and rotating in place">
+
+```c
+#include <stdio.h>
+
+#define N 4
+
+void rotate(int m[N][N]) {                    // 90° clockwise in place
+    for (int i = 0; i < N; i++)               // transpose
+        for (int j = i + 1; j < N; j++) { int t = m[i][j]; m[i][j] = m[j][i]; m[j][i] = t; }
+    for (int i = 0; i < N; i++)               // reverse each row
+        for (int a = 0, b = N - 1; a < b; a++, b--) { int t = m[i][a]; m[i][a] = m[i][b]; m[i][b] = t; }
+}
+
+void spiral(const int *g, int R, int C) {
+    int top = 0, bottom = R - 1, left = 0, right = C - 1;
+    while (top <= bottom && left <= right) {
+        for (int c = left; c <= right; c++) printf(" %d", g[top * C + c]);
+        top++;
+        for (int r = top; r <= bottom; r++) printf(" %d", g[r * C + right]);
+        right--;
+        if (top <= bottom) { for (int c = right; c >= left; c--) printf(" %d", g[bottom * C + c]); bottom--; }
+        if (left <= right) { for (int r = bottom; r >= top; r--) printf(" %d", g[r * C + left]); left++; }
+    }
+    printf("\n");
+}
+
+int main(void) {
+    int g[3][4] = {{1, 2, 3, 4}, {5, 6, 7, 8}, {9, 10, 11, 12}};
+    const int *flat = &g[0][0];
+    printf("flat:");
+    for (int i = 0; i < 12; i++) printf(" %d", flat[i]);
+    printf("\n(2,1) is flat[%d] = %d\n", 2 * 4 + 1, flat[2 * 4 + 1]);
+    printf("spiral 3x4:");
+    spiral(flat, 3, 4);
+    int one[1][5] = {{1, 2, 3, 4, 5}};
+    printf("spiral 1x5:");
+    spiral(&one[0][0], 1, 5);
+    int m[N][N];
+    for (int i = 0; i < N; i++) for (int j = 0; j < N; j++) m[i][j] = i * N + j + 1;
+    rotate(m);
+    printf("rotated 4x4:\n");
+    for (int i = 0; i < N; i++) {
+        for (int j = 0; j < N; j++) printf("%3d", m[i][j]);
+        printf("\n");
+    }
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <vector>
+using namespace std;
+using Grid = vector<vector<int>>;
+
+void rotate(Grid& m) {                        // 90° clockwise in place
+    int n = m.size();
+    for (int i = 0; i < n; i++)
+        for (int j = i + 1; j < n; j++) swap(m[i][j], m[j][i]);
+    for (auto& row : m) reverse(row.begin(), row.end());
+}
+
+vector<int> spiral(const Grid& g) {
+    vector<int> out;
+    int top = 0, bottom = g.size() - 1, left = 0, right = g[0].size() - 1;
+    while (top <= bottom && left <= right) {
+        for (int c = left; c <= right; c++) out.push_back(g[top][c]);
+        top++;
+        for (int r = top; r <= bottom; r++) out.push_back(g[r][right]);
+        right--;
+        if (top <= bottom) { for (int c = right; c >= left; c--) out.push_back(g[bottom][c]); bottom--; }
+        if (left <= right) { for (int r = bottom; r >= top; r--) out.push_back(g[r][left]); left++; }
+    }
+    return out;
+}
+
+int main() {
+    Grid g = {{1, 2, 3, 4}, {5, 6, 7, 8}, {9, 10, 11, 12}};
+    vector<int> flat;
+    for (auto& row : g) flat.insert(flat.end(), row.begin(), row.end());
+    printf("flat:");
+    for (int x : flat) printf(" %d", x);
+    printf("\n(2,1) is flat[%d] = %d\n", 2 * 4 + 1, flat[2 * 4 + 1]);
+    printf("spiral 3x4:");
+    for (int x : spiral(g)) printf(" %d", x);
+    printf("\nspiral 1x5:");
+    for (int x : spiral({{1, 2, 3, 4, 5}})) printf(" %d", x);
+    printf("\n");
+    Grid m(4, vector<int>(4));
+    for (int i = 0; i < 4; i++) for (int j = 0; j < 4; j++) m[i][j] = i * 4 + j + 1;
+    rotate(m);
+    printf("rotated 4x4:\n");
+    for (auto& row : m) {
+        for (int x : row) printf("%3d", x);
+        printf("\n");
+    }
+}
+```
+
+```python
+def rotate(m):                                 # 90° clockwise in place
+    n = len(m)
+    for i in range(n):                         # transpose
+        for j in range(i + 1, n):
+            m[i][j], m[j][i] = m[j][i], m[i][j]
+    for row in m:                              # reverse each row
+        row.reverse()
+
+
+def spiral(g):
+    out = []
+    top, bottom, left, right = 0, len(g) - 1, 0, len(g[0]) - 1
+    while top <= bottom and left <= right:
+        out += [g[top][c] for c in range(left, right + 1)]
+        top += 1
+        out += [g[r][right] for r in range(top, bottom + 1)]
+        right -= 1
+        if top <= bottom:
+            out += [g[bottom][c] for c in range(right, left - 1, -1)]
+            bottom -= 1
+        if left <= right:
+            out += [g[r][left] for r in range(bottom, top - 1, -1)]
+            left += 1
+    return out
+
+
+g = [[1, 2, 3, 4], [5, 6, 7, 8], [9, 10, 11, 12]]
+flat = [x for row in g for x in row]
+print("flat:", *flat)
+print(f"(2,1) is flat[{2 * 4 + 1}] = {flat[2 * 4 + 1]}")
+print("spiral 3x4:", *spiral(g))
+print("spiral 1x5:", *spiral([[1, 2, 3, 4, 5]]))
+m = [[i * 4 + j + 1 for j in range(4)] for i in range(4)]
+rotate(m)
+print("rotated 4x4:")
+for row in m:
+    print("".join(f"{x:3d}" for x in row))
+```
+
+```text
+flat: 1 2 3 4 5 6 7 8 9 10 11 12
+(2,1) is flat[9] = 10
+spiral 3x4: 1 2 3 4 8 12 11 10 9 5 6 7
+spiral 1x5: 1 2 3 4 5
+rotated 4x4:
+ 13  9  5  1
+ 14 10  6  2
+ 15 11  7  3
+ 16 12  8  4
+```
+
+</Code>
+
+The second program walks neighbours with direction arrays: it finds every cell strictly higher than all 8 of its neighbours (a "peak" on a height map) and counts how many land cells touch water on their 4 sides.
+
+<Code title="2. Neighbours with direction arrays">
+
+```c
+#include <stdio.h>
+
+#define R 5
+#define C 6
+const int DR8[] = {-1, -1, -1, 0, 0, 1, 1, 1}, DC8[] = {-1, 0, 1, -1, 1, -1, 0, 1};
+const int DR4[] = {-1, 1, 0, 0}, DC4[] = {0, 0, -1, 1};
+
+int main(void) {
+    int h[R][C] = {{1, 2, 1, 0, 0, 3},
+                   {2, 5, 2, 1, 0, 1},
+                   {1, 2, 3, 2, 1, 0},
+                   {0, 1, 2, 7, 2, 0},
+                   {0, 0, 1, 2, 1, 4}};
+    printf("peaks:");
+    for (int r = 0; r < R; r++)
+        for (int c = 0; c < C; c++) {
+            int peak = 1;
+            for (int d = 0; d < 8; d++) {
+                int nr = r + DR8[d], nc = c + DC8[d];
+                if (nr >= 0 && nr < R && nc >= 0 && nc < C && h[nr][nc] >= h[r][c]) peak = 0;
+            }
+            if (peak) printf(" (%d,%d)=%d", r, c, h[r][c]);
+        }
+    printf("\n");
+    int coast = 0, land = 0;                  // land is height > 0; outside the map is water
+    for (int r = 0; r < R; r++)
+        for (int c = 0; c < C; c++) {
+            if (h[r][c] == 0) continue;
+            land++;
+            for (int d = 0; d < 4; d++) {
+                int nr = r + DR4[d], nc = c + DC4[d];
+                if (nr < 0 || nr >= R || nc < 0 || nc >= C || h[nr][nc] == 0) { coast++; break; }
+            }
+        }
+    printf("land cells: %d, on the coast: %d\n", land, coast);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+int main() {
+    vector<vector<int>> h = {{1, 2, 1, 0, 0, 3},
+                             {2, 5, 2, 1, 0, 1},
+                             {1, 2, 3, 2, 1, 0},
+                             {0, 1, 2, 7, 2, 0},
+                             {0, 0, 1, 2, 1, 4}};
+    int R = h.size(), C = h[0].size();
+    auto inside = [&](int r, int c) { return r >= 0 && r < R && c >= 0 && c < C; };
+    const int dirs8[8][2] = {{-1, -1}, {-1, 0}, {-1, 1}, {0, -1}, {0, 1}, {1, -1}, {1, 0}, {1, 1}};
+    const int dirs4[4][2] = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
+    printf("peaks:");
+    for (int r = 0; r < R; r++)
+        for (int c = 0; c < C; c++) {
+            bool peak = true;
+            for (auto [dr, dc] : dirs8)
+                if (inside(r + dr, c + dc) && h[r + dr][c + dc] >= h[r][c]) peak = false;
+            if (peak) printf(" (%d,%d)=%d", r, c, h[r][c]);
+        }
+    printf("\n");
+    int coast = 0, land = 0;
+    for (int r = 0; r < R; r++)
+        for (int c = 0; c < C; c++) {
+            if (h[r][c] == 0) continue;
+            land++;
+            for (auto [dr, dc] : dirs4)
+                if (!inside(r + dr, c + dc) || h[r + dr][c + dc] == 0) { coast++; break; }
+        }
+    printf("land cells: %d, on the coast: %d\n", land, coast);
+}
+```
+
+```python
+h = [[1, 2, 1, 0, 0, 3],
+     [2, 5, 2, 1, 0, 1],
+     [1, 2, 3, 2, 1, 0],
+     [0, 1, 2, 7, 2, 0],
+     [0, 0, 1, 2, 1, 4]]
+R, C = len(h), len(h[0])
+DIRS8 = [(-1, -1), (-1, 0), (-1, 1), (0, -1), (0, 1), (1, -1), (1, 0), (1, 1)]
+DIRS4 = [(-1, 0), (1, 0), (0, -1), (0, 1)]
+
+
+def inside(r, c):
+    return 0 <= r < R and 0 <= c < C
+
+
+peaks = []
+for r in range(R):
+    for c in range(C):
+        if all(not inside(r + dr, c + dc) or h[r + dr][c + dc] < h[r][c] for dr, dc in DIRS8):
+            peaks.append(f"({r},{c})={h[r][c]}")
+print("peaks:", *peaks)
+land = coast = 0
+for r in range(R):
+    for c in range(C):
+        if h[r][c] == 0:
+            continue
+        land += 1
+        if any(not inside(r + dr, c + dc) or h[r + dr][c + dc] == 0 for dr, dc in DIRS4):
+            coast += 1
+print(f"land cells: {land}, on the coast: {coast}")
+```
+
+```text
+peaks: (0,5)=3 (1,1)=5 (3,3)=7 (4,5)=4
+land cells: 22, on the coast: 15
+```
+
+</Code>
+
+## <span class="sec-tag">Costs at a glance</span>Grid operations on R × C
+
+| Operation | Time | Extra memory |
+|---|---|---|
+| read or write cell (r, c) | O(1) | none |
+| visit every cell, row by row | O(R C), cache-friendly | none |
+| visit every cell, column by column | O(R C), many cache misses on big grids | none |
+| transpose (square, in place) | O(*n*²) | O(1) |
+| rotate 90° (square, in place) | O(*n*²) | O(1) |
+| search a row- and column-sorted matrix | O(R + C) | O(1) |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="Transpose any shape">
+
+Write `transpose(m)` returning a new matrix where row `i` is column `i` of `m`. The input can be any R × C shape (R, C ≥ 1), so the result is C × R.
+
+```python
+def transpose(m):
+    return [row[:] for row in m]
+```
+
+```python
+transpose([[1, 2, 3], [4, 5, 6]]) ==> [[1, 4], [2, 5], [3, 6]]
+transpose([[7]]) ==> [[7]]
+transpose([[1, 2, 3, 4]]) ==> [[1], [2], [3], [4]]
+transpose([[1], [2]]) ==> [[1, 2]]
+m = [[1, 2], [3, 4]]
+transpose(transpose(m)) ==> [[1, 2], [3, 4]]
+```
+
+<details>
+<summary>Solution</summary>
+
+Build C rows, where `out[j][i] = m[i][j]`. In Python `[list(col) for col in zip(*m)]` does the same in one line.
+
+<Code title="Transpose any shape: solution">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+// m is R x C, flat; returns a new C x R flat block
+int *transpose(const int *m, int R, int C) {
+    int *t = malloc(sizeof(int) * R * C);
+    for (int i = 0; i < R; i++)
+        for (int j = 0; j < C; j++) t[j * R + i] = m[i * C + j];
+    return t;
+}
+
+int main(void) {
+    int m[] = {1, 2, 3, 4, 5, 6};             // 2 x 3
+    int *t = transpose(m, 2, 3);              // 3 x 2
+    for (int i = 0; i < 3; i++) printf("%d %d\n", t[i * 2], t[i * 2 + 1]);
+    free(t);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+vector<vector<int>> transpose(const vector<vector<int>>& m) {
+    int R = m.size(), C = m[0].size();
+    vector<vector<int>> t(C, vector<int>(R));
+    for (int i = 0; i < R; i++)
+        for (int j = 0; j < C; j++) t[j][i] = m[i][j];
+    return t;
+}
+
+int main() {
+    for (auto& row : transpose({{1, 2, 3}, {4, 5, 6}})) printf("%d %d\n", row[0], row[1]);
+}
+```
+
+```python
+def transpose(m):
+    return [[m[i][j] for i in range(len(m))] for j in range(len(m[0]))]
+
+
+for row in transpose([[1, 2, 3], [4, 5, 6]]):
+    print(*row)
+```
+
+```text
+1 4
+2 5
+3 6
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="Staircase search">
+
+Every row of `m` is sorted ascending left to right, and every column top to bottom. Write `find(m, target)` returning `(r, c)` of a cell equal to `target`, or `None`. For the tests the matrix has distinct values, so the answer is unique. Use the O(R + C) staircase from the top-right corner.
+
+```python
+def find(m, target):
+    for r, row in enumerate(m):
+        for c, x in enumerate(row):
+            if x == target:
+                return (r, c)
+    return None
+```
+
+```python
+M = [[1, 4, 7, 11], [2, 5, 8, 12], [3, 6, 9, 16], [10, 13, 14, 17]]
+find(M, 5) ==> (1, 1)
+find(M, 17) ==> (3, 3)
+find(M, 15) ==> None
+find(M, 1) ==> (0, 0)
+find([[42]], 42) ==> (0, 0)
+big = [[r * 3000 + c * 2 for c in range(1500)] for r in range(1500)]
+find(big, 3000 * 700 + 2 * 33) ==> (700, 33)
+sum(find(big, t) is not None for t in range(0, 4500000, 4501)) ==> 500
+```
+
+<details>
+<summary>Solution</summary>
+
+At the top-right, a value bigger than the target rules out its whole column (everything below is bigger still), so step left. A smaller value rules out its whole row (everything to its left is smaller), so step down. Each step removes a row or a column: at most R + C steps.
+
+<Code title="Staircase search: solution">
+
+```c
+#include <stdio.h>
+
+// m is R x C, flat; returns 1 and sets *r, *c if found
+int find(const int *m, int R, int C, int target, int *r, int *c) {
+    int i = 0, j = C - 1;
+    while (i < R && j >= 0) {
+        int x = m[i * C + j];
+        if (x == target) { *r = i; *c = j; return 1; }
+        if (x > target) j--; else i++;
+    }
+    return 0;
+}
+
+int main(void) {
+    int M[] = {1, 4, 7, 11, 2, 5, 8, 12, 3, 6, 9, 16, 10, 13, 14, 17};
+    int targets[] = {5, 17, 15};
+    for (int k = 0; k < 3; k++) {
+        int r, c;
+        if (find(M, 4, 4, targets[k], &r, &c)) printf("%d at (%d, %d)\n", targets[k], r, c);
+        else printf("%d not found\n", targets[k]);
+    }
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <optional>
+#include <utility>
+#include <vector>
+using namespace std;
+
+optional<pair<int, int>> find(const vector<vector<int>>& m, int target) {
+    int r = 0, c = m[0].size() - 1;
+    while (r < (int)m.size() && c >= 0) {
+        if (m[r][c] == target) return pair{r, c};
+        if (m[r][c] > target) c--; else r++;
+    }
+    return nullopt;
+}
+
+int main() {
+    vector<vector<int>> M = {{1, 4, 7, 11}, {2, 5, 8, 12}, {3, 6, 9, 16}, {10, 13, 14, 17}};
+    for (int t : {5, 17, 15}) {
+        auto p = find(M, t);
+        if (p) printf("%d at (%d, %d)\n", t, p->first, p->second);
+        else printf("%d not found\n", t);
+    }
+}
+```
+
+```python
+def find(m, target):
+    r, c = 0, len(m[0]) - 1
+    while r < len(m) and c >= 0:
+        x = m[r][c]
+        if x == target:
+            return (r, c)
+        if x > target:
+            c -= 1
+        else:
+            r += 1
+    return None
+
+
+M = [[1, 4, 7, 11], [2, 5, 8, 12], [3, 6, 9, 16], [10, 13, 14, 17]]
+for t in [5, 17, 15]:
+    p = find(M, t)
+    print(f"{t} at ({p[0]}, {p[1]})" if p else f"{t} not found")
+```
+
+```text
+5 at (1, 1)
+17 at (3, 3)
+15 not found
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="One step of the game of life">
+
+In Conway's game of life, each cell of a grid is alive (1) or dead (0). One step updates every cell at once, by its 8 neighbours (cells outside the grid count as dead): a live cell with 2 or 3 live neighbours stays alive, otherwise it dies; a dead cell with exactly 3 live neighbours becomes alive. Write `life_step(g)` returning the next grid (don't change `g`).
+
+```python
+def life_step(g):
+    R, C = len(g), len(g[0])
+    out = [row[:] for row in g]
+    for r in range(R):
+        for c in range(C):
+            n = sum(g[r + dr][c + dc] for dr in (-1, 0, 1) for dc in (-1, 0, 1)
+                    if (dr or dc) and 0 <= r + dr < R and 0 <= c + dc < C)
+            if g[r][c] == 1 and n not in (2, 3):
+                out[r][c] = 0
+    return out
+```
+
+```python
+life_step([[0, 1, 0], [0, 1, 0], [0, 1, 0]]) ==> [[0, 0, 0], [1, 1, 1], [0, 0, 0]]
+life_step([[1, 1], [1, 1]]) ==> [[1, 1], [1, 1]]
+life_step([[1]]) ==> [[0]]
+life_step([[0, 0, 0, 0], [0, 1, 1, 0], [0, 1, 0, 0], [0, 0, 0, 0]]) ==> [[0, 0, 0, 0], [0, 1, 1, 0], [0, 1, 1, 0], [0, 0, 0, 0]]
+g = [[0, 1, 0, 0, 0], [0, 0, 1, 0, 0], [1, 1, 1, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0, 0, 0]]
+g4 = life_step(life_step(life_step(life_step(g))))
+g4 ==> [[0, 0, 0, 0, 0], [0, 0, 1, 0, 0], [0, 0, 0, 1, 0], [0, 1, 1, 1, 0], [0, 0, 0, 0, 0]]
+```
+
+<details>
+<summary>Solution</summary>
+
+Count each cell's live neighbours from the *old* grid and write into a new one; updating in place would let early changes leak into later counts. (To do it in place, encode "was alive" and "will be alive" as two bits of each cell, then shift at the end.)
+
+<Code title="One step of the game of life: solution">
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+#define R 5
+#define C 5
+
+void life_step(int g[R][C], int out[R][C]) {
+    for (int r = 0; r < R; r++)
+        for (int c = 0; c < C; c++) {
+            int n = 0;
+            for (int dr = -1; dr <= 1; dr++)
+                for (int dc = -1; dc <= 1; dc++) {
+                    int nr = r + dr, nc = c + dc;
+                    if ((dr || dc) && nr >= 0 && nr < R && nc >= 0 && nc < C) n += g[nr][nc];
+                }
+            out[r][c] = g[r][c] ? (n == 2 || n == 3) : (n == 3);
+        }
+}
+
+int main(void) {
+    int g[R][C] = {{0, 1, 0, 0, 0}, {0, 0, 1, 0, 0}, {1, 1, 1, 0, 0}, {0}, {0}}, n[R][C];
+    for (int s = 0; s < 4; s++) { life_step(g, n); memcpy(g, n, sizeof g); }
+    for (int r = 0; r < R; r++) {
+        for (int c = 0; c < C; c++) putchar(g[r][c] ? '#' : '.');
+        putchar('\n');
+    }
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <vector>
+using namespace std;
+using Grid = vector<vector<int>>;
+
+Grid life_step(const Grid& g) {
+    int R = g.size(), C = g[0].size();
+    Grid out(R, vector<int>(C));
+    for (int r = 0; r < R; r++)
+        for (int c = 0; c < C; c++) {
+            int n = 0;
+            for (int dr = -1; dr <= 1; dr++)
+                for (int dc = -1; dc <= 1; dc++)
+                    if ((dr || dc) && r + dr >= 0 && r + dr < R && c + dc >= 0 && c + dc < C) n += g[r + dr][c + dc];
+            out[r][c] = g[r][c] ? (n == 2 || n == 3) : (n == 3);
+        }
+    return out;
+}
+
+int main() {
+    Grid g = {{0, 1, 0, 0, 0}, {0, 0, 1, 0, 0}, {1, 1, 1, 0, 0}, {0, 0, 0, 0, 0}, {0, 0, 0, 0, 0}};
+    for (int s = 0; s < 4; s++) g = life_step(g);
+    for (auto& row : g) {
+        for (int x : row) putchar(x ? '#' : '.');
+        putchar('\n');
+    }
+}
+```
+
+```python
+def life_step(g):
+    R, C = len(g), len(g[0])
+    out = [[0] * C for _ in range(R)]
+    for r in range(R):
+        for c in range(C):
+            n = sum(g[r + dr][c + dc] for dr in (-1, 0, 1) for dc in (-1, 0, 1)
+                    if (dr or dc) and 0 <= r + dr < R and 0 <= c + dc < C)
+            out[r][c] = int(n in (2, 3)) if g[r][c] else int(n == 3)
+    return out
+
+
+g = [[0, 1, 0, 0, 0], [0, 0, 1, 0, 0], [1, 1, 1, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0, 0, 0]]
+for _ in range(4):
+    g = life_step(g)
+for row in g:
+    print("".join("#" if x else "." for x in row))
+```
+
+```text
+.....
+..#..
+...#.
+.###.
+.....
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+The pattern in the last test is a **glider**: after 4 steps it has the same shape, one cell down and one to the right.
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'In a 6 × 10 row-major grid stored flat, cell (4, 7) is at index...', o:['4 × 6 + 7 = 31','4 × 10 + 7 = 47','7 × 6 + 4 = 46','7 × 10 + 4 = 74'], a:1, w:'Skip 4 full rows of 10, then 7 more.'},
+{q:'Why is summing a big grid row by row faster than column by column in C?', o:['Fewer additions','Row-by-row reads memory in order, so each cache line is fully used','Columns are stored backwards','The compiler forbids column loops'], a:1, w:'Column order jumps C × 4 bytes each step, touching a new cache line almost every time.'},
+{q:'What does [[0] * 3] * 3 build in Python?', o:['A 3 × 3 grid of independent rows','Three references to the same row, so changing one cell changes a whole column','A flat list of 9 zeros','An error'], a:1, w:'Use [[0] * 3 for _ in range(3)] to get three separate rows.'},
+{q:'Rotating a square matrix 90° clockwise in place can be done by...', o:['reversing each row, then each column','transposing, then reversing each row','transposing twice','sorting each row'], a:1, w:'Transpose sends (r, c) to (c, r); reversing rows sends that to (c, n − 1 − r), the clockwise rotation.'},
+{q:'The staircase search starts at the top-right corner because there...', o:['the value is the largest','going left decreases and going down increases, so each comparison rules out a row or a column','it is the middle','the matrix is stored from the right'], a:1, w:'The top-left corner would not work: both moves would increase the value.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Counter-clockwise.** How would you rotate 90° counter-clockwise in place? And 180°?
+
+<details>
+<summary>Answer</summary>
+
+Counter-clockwise: transpose, then reverse each *column* (or reverse each row first, then transpose). 180°: reverse the order of the rows, then reverse each row; equivalently, reverse the whole flat array.
+
+</details>
+
+**2. Zero the rows and columns.** If a cell is 0, set its entire row and column to 0. How do you do it with O(1) extra memory?
+
+<details>
+<summary>Answer</summary>
+
+Use the first row and first column as markers: for each zero at (r, c), set m[r][0] = m[0][c] = 0. Remember separately whether the first row and first column themselves had a zero (two booleans). Then zero cells from (1,1) onward using the markers, and finally the first row and column if their flags say so.
+
+</details>
+
+**3. Count the cost.** A 10,000 × 10,000 grid of 4-byte ints is summed column by column. Roughly how many cache lines (64 bytes) does it load, compared to row by row?
+
+<details>
+<summary>Answer</summary>
+
+Row by row: 10⁸ × 4 bytes ÷ 64 ≈ 6.25 million lines, each used fully. Column by column: each step jumps 40,000 bytes, so nearly every one of the 10⁸ reads touches a different line, and lines get evicted before the next column returns to them: up to 100 million loads, about 16 times more memory traffic.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+Arrays and grids keep items side by side. The next stop gives that up: linked lists put each item in its own node and connect them with pointers, trading fast indexing for cheap inserts anywhere.

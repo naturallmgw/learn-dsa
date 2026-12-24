@@ -127,7 +127,13 @@ def check_file(path, pool):
                 if not x.get('w'): errs.append(f'quiz has no explanation: {x["q"]}')
         except Exception as e:
             errs.append(f'quiz does not parse: {e} {p.stderr[:300]}')
-    if re.search(r'<(Fig|Viz)\b[^>]*\\"', src): errs.append('\\" inside a Fig or Viz attribute breaks the build')
+    if any(l.startswith(('<Fig', '<Viz')) and '\\"' in l for l in src.split('\n')): errs.append('\\" inside a Fig or Viz attribute breaks the build')
+    _inf = False
+    for _n, _l in enumerate(src.split('\n'), 1):
+        if _l.startswith('```'): _inf = not _inf; continue
+        if _inf or _l.startswith(('<Quiz', '{q:', ']}', '<Fig', '<Viz', '<Code', '<Challenge', '<Callout', 'import ')): continue
+        _t = re.sub(r'`[^`]*`', '', _l)
+        if re.search(r'[{}]', _t): errs.append(f'line {_n}: a brace outside code breaks MDX')
     if fills:
         for a, b in fills: src = src.replace(a, b, 1)
         path.write_text(src)

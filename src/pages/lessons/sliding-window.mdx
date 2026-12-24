@@ -1,0 +1,702 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Sliding window"
+module: b4
+meta: about 55 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "Questions about runs of consecutive items (the best sum of k days, the longest stretch without repeats, the shortest piece covering a set) can each be answered in one pass by keeping a window and updating it as it slides. This stop covers fixed windows, the expand-and-shrink loop for variable windows, and how to keep counts inside the window."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>Add on the right, remove on the left
+
+<Fig name="b4-window" wide caption="<b>Top:</b> a fixed window of 3 slides one place: the new sum is the old sum plus the item that enters minus the item that leaves. One addition and one subtraction instead of re-adding three items. <b>Bottom:</b> a variable window looking for the longest stretch without a repeated letter. The right edge always advances; when the new letter is already inside, the left edge moves past its earlier copy." />
+
+Three ideas carry this stop:
+
+1. **Don't recompute the window, update it.** Moving a window one step changes two items: one enters, one leaves. If you keep a summary (a sum, letter counts, a set) and update it for just those two, each step is O(1) and the whole scan is O(*n*), instead of O(*n* × *k*).
+2. **Variable windows: grow on the right, shrink on the left.** The right edge moves every step. After it moves, shrink from the left until the window is valid again (for "longest") or while it's still valid (for "shortest"). Each edge only moves forwards, so both together make at most 2*n* moves.
+3. **The window must be "monotonic".** Sliding works when shrinking a valid window keeps it valid (or growing an invalid one keeps it invalid). "At most *k* distinct letters" has this property; "sum equals exactly *k*" with negative numbers doesn't, and needs prefix sums instead.
+
+## <span class="sec-tag">The idea</span>Two shapes of window
+
+### Fixed size *k*
+
+"Largest sum of any *k* consecutive days": sum the first *k* items, then for each next item add it and subtract the one *k* places back. The answer is the best sum seen. Same shape: the average of every window, the number of vowels in each window, whether any window of length *k* is an anagram of a word (compare letter counts).
+
+### Variable size, the template
+
+```python
+left = 0
+for right, x in enumerate(items):
+    add x to the window summary
+    while the window is invalid:        # (for "longest valid window")
+        remove items[left] from the summary
+        left += 1
+    update the answer with right - left + 1
+```
+
+For "shortest window that is valid", flip the inner loop: `while the window is valid: record the answer, then shrink`. Both loops move `left` at most *n* times in total, so the nested `while` doesn't make it quadratic: this is an amortised argument, like the dynamic array's.
+
+### Keeping counts
+
+Most window problems need counts of what's inside: a dict or a 26/128/256-slot array of letter counts, plus a number like "how many distinct letters are in the window" or "how many required letters are fully covered", updated when a count goes from 0 to 1 or back. Then checking validity is O(1) instead of scanning the counts.
+
+### Classic problems
+
+| Problem | Window | Valid when |
+|---|---|---|
+| max sum of *k* consecutive | fixed *k* | always |
+| longest substring without repeats | variable, longest | every count ≤ 1 |
+| longest with at most *k* distinct | variable, longest | distinct ≤ *k* |
+| longest run of 1s if you may flip *k* zeros | variable, longest | zeros ≤ *k* |
+| shortest subarray with sum ≥ *s* (positive numbers) | variable, shortest | sum ≥ *s* |
+| minimum window containing all letters of *t* | variable, shortest | covers *t* |
+| all anagram positions of *p* in *s* | fixed len(*p*) | counts equal |
+
+<Callout kind="warn" title="Negative numbers break sum windows">
+"Shortest subarray with sum ≥ s" slides correctly only if all numbers are positive: then removing from the left always decreases the sum. With negatives, shrinking can increase the sum and the monotonic property is gone. Use prefix sums (next stop) and, for this exact problem, a monotonic deque (the queues stop).
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Longest stretch without a repeat
+
+<Viz kind="window-unique" args="abcabcbb" caption="The right edge moves every step. When the new letter is already in the window, the left edge jumps past its previous copy. The best window so far is shown in green. Try pwwkew or dvdf." />
+
+## <span class="sec-tag">The code</span>Fixed and variable windows
+
+<Code title="1. Best k-day sum and longest substring without repeats">
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+long best_window_sum(const int *a, int n, int k, int *start) {
+    long sum = 0;
+    for (int i = 0; i < k; i++) sum += a[i];
+    long best = sum;
+    *start = 0;
+    for (int i = k; i < n; i++) {
+        sum += a[i] - a[i - k];               // one enters, one leaves
+        if (sum > best) { best = sum; *start = i - k + 1; }
+    }
+    return best;
+}
+
+int longest_unique(const char *s, int *start) {
+    int last[256];                            // last index of each byte, -1 if not seen
+    for (int c = 0; c < 256; c++) last[c] = -1;
+    int left = 0, best = 0;
+    *start = 0;
+    for (int right = 0; s[right]; right++) {
+        unsigned char c = s[right];
+        if (last[c] >= left) left = last[c] + 1;   // jump past the earlier copy
+        last[c] = right;
+        if (right - left + 1 > best) { best = right - left + 1; *start = left; }
+    }
+    return best;
+}
+
+int main(void) {
+    int sales[] = {4, 2, 12, 3, 8, 1, 9, 7, 2, 5};
+    for (int k = 1; k <= 4; k++) {
+        int st;
+        long b = best_window_sum(sales, 10, k, &st);
+        printf("best %d-day sum: %ld starting day %d\n", k, b, st);
+    }
+    const char *words[] = {"abcabcbb", "bbbbb", "pwwkew", "dvdf", ""};
+    for (int i = 0; i < 5; i++) {
+        int st, len = longest_unique(words[i], &st);
+        printf("\"%s\": longest without repeats = %d (\"%.*s\")\n", words[i], len, len, words[i] + st);
+    }
+    return 0;
+}
+```
+
+```cpp
+#include <array>
+#include <cstdio>
+#include <string>
+#include <vector>
+using namespace std;
+
+long best_window_sum(const vector<int>& a, int k, int& start) {
+    long sum = 0;
+    for (int i = 0; i < k; i++) sum += a[i];
+    long best = sum;
+    start = 0;
+    for (size_t i = k; i < a.size(); i++) {
+        sum += a[i] - a[i - k];               // one enters, one leaves
+        if (sum > best) { best = sum; start = i - k + 1; }
+    }
+    return best;
+}
+
+int longest_unique(const string& s, int& start) {
+    array<int, 256> last;
+    last.fill(-1);
+    int left = 0, best = 0;
+    start = 0;
+    for (int right = 0; right < (int)s.size(); right++) {
+        unsigned char c = s[right];
+        if (last[c] >= left) left = last[c] + 1;   // jump past the earlier copy
+        last[c] = right;
+        if (right - left + 1 > best) { best = right - left + 1; start = left; }
+    }
+    return best;
+}
+
+int main() {
+    vector<int> sales = {4, 2, 12, 3, 8, 1, 9, 7, 2, 5};
+    for (int k = 1; k <= 4; k++) {
+        int st;
+        long b = best_window_sum(sales, k, st);
+        printf("best %d-day sum: %ld starting day %d\n", k, b, st);
+    }
+    for (string w : {"abcabcbb", "bbbbb", "pwwkew", "dvdf", ""}) {
+        int st, len = longest_unique(w, st);
+        printf("\"%s\": longest without repeats = %d (\"%s\")\n", w.c_str(), len, w.substr(st, len).c_str());
+    }
+}
+```
+
+```python
+def best_window_sum(a, k):
+    s = best = sum(a[:k])
+    start = 0
+    for i in range(k, len(a)):
+        s += a[i] - a[i - k]                  # one enters, one leaves
+        if s > best:
+            best, start = s, i - k + 1
+    return best, start
+
+
+def longest_unique(s):
+    last = {}                                 # last index of each character
+    left = best = start = 0
+    for right, c in enumerate(s):
+        if last.get(c, -1) >= left:
+            left = last[c] + 1                # jump past the earlier copy
+        last[c] = right
+        if right - left + 1 > best:
+            best, start = right - left + 1, left
+    return best, start
+
+
+sales = [4, 2, 12, 3, 8, 1, 9, 7, 2, 5]
+for k in range(1, 5):
+    b, st = best_window_sum(sales, k)
+    print(f"best {k}-day sum: {b} starting day {st}")
+for w in ["abcabcbb", "bbbbb", "pwwkew", "dvdf", ""]:
+    n, st = longest_unique(w)
+    print(f'"{w}": longest without repeats = {n} ("{w[st:st + n]}")')
+```
+
+```text
+best 1-day sum: 12 starting day 2
+best 2-day sum: 16 starting day 6
+best 3-day sum: 23 starting day 2
+best 4-day sum: 25 starting day 1
+"abcabcbb": longest without repeats = 3 ("abc")
+"bbbbb": longest without repeats = 1 ("b")
+"pwwkew": longest without repeats = 3 ("wke")
+"dvdf": longest without repeats = 3 ("vdf")
+"": longest without repeats = 0 ("")
+```
+
+</Code>
+
+The second program does the hardest classic: the **minimum window** of `s` containing every character of `t` (with multiplicity). `need` counts what `t` requires; `missing` counts how many required characters the window still lacks. Grow right until nothing is missing, then shrink left while that stays true, recording the shortest.
+
+<Code title="2. Minimum window containing all characters">
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+// writes the answer into out (empty if none)
+void min_window(const char *s, const char *t, char *out) {
+    int need[256] = {0}, missing = (int)strlen(t);
+    for (const char *p = t; *p; p++) need[(unsigned char)*p]++;
+    int left = 0, best_len = -1, best_start = 0, n = (int)strlen(s);
+    for (int right = 0; right < n; right++) {
+        if (need[(unsigned char)s[right]]-- > 0) missing--;   // it was still needed
+        while (missing == 0) {                                 // valid: try to shrink
+            if (best_len < 0 || right - left + 1 < best_len) { best_len = right - left + 1; best_start = left; }
+            if (++need[(unsigned char)s[left]] > 0) missing++; // giving it back makes us short
+            left++;
+        }
+    }
+    if (best_len < 0) best_len = 0;
+    memcpy(out, s + best_start, best_len);
+    out[best_len] = '\0';
+}
+
+int main(void) {
+    const char *cases[][2] = {{"ADOBECODEBANC", "ABC"}, {"a", "a"}, {"a", "aa"}, {"thisisateststring", "tist"}};
+    char out[64];
+    for (int i = 0; i < 4; i++) {
+        min_window(cases[i][0], cases[i][1], out);
+        printf("s=%s t=%s -> \"%s\"\n", cases[i][0], cases[i][1], out);
+    }
+    return 0;
+}
+```
+
+```cpp
+#include <array>
+#include <cstdio>
+#include <string>
+using namespace std;
+
+string min_window(const string& s, const string& t) {
+    array<int, 256> need{};
+    for (unsigned char c : t) need[c]++;
+    int missing = t.size(), left = 0, best_len = -1, best_start = 0;
+    for (int right = 0; right < (int)s.size(); right++) {
+        if (need[(unsigned char)s[right]]-- > 0) missing--;
+        while (missing == 0) {
+            if (best_len < 0 || right - left + 1 < best_len) { best_len = right - left + 1; best_start = left; }
+            if (++need[(unsigned char)s[left]] > 0) missing++;
+            left++;
+        }
+    }
+    return best_len < 0 ? "" : s.substr(best_start, best_len);
+}
+
+int main() {
+    for (auto [s, t] : {pair<string, string>{"ADOBECODEBANC", "ABC"}, {"a", "a"}, {"a", "aa"}, {"thisisateststring", "tist"}})
+        printf("s=%s t=%s -> \"%s\"\n", s.c_str(), t.c_str(), min_window(s, t).c_str());
+}
+```
+
+```python
+from collections import Counter
+
+
+def min_window(s, t):
+    need = Counter(t)
+    missing = len(t)
+    left, best = 0, None
+    for right, c in enumerate(s):
+        if need[c] > 0:
+            missing -= 1
+        need[c] -= 1
+        while missing == 0:                       # valid: try to shrink
+            if best is None or right - left + 1 < best[1] - best[0]:
+                best = (left, right + 1)
+            need[s[left]] += 1
+            if need[s[left]] > 0:                 # giving it back makes us short
+                missing += 1
+            left += 1
+    return "" if best is None else s[best[0]:best[1]]
+
+
+for s, t in [("ADOBECODEBANC", "ABC"), ("a", "a"), ("a", "aa"), ("thisisateststring", "tist")]:
+    print(f's={s} t={t} -> "{min_window(s, t)}"')
+```
+
+```text
+s=ADOBECODEBANC t=ABC -> "BANC"
+s=a t=a -> "a"
+s=a t=aa -> ""
+s=thisisateststring t=tist -> "tstri"
+```
+
+</Code>
+
+`need[c]` going negative means the window has more copies of `c` than required, which is fine. Only when giving a character back pushes its count above zero is the window short of it again.
+
+## <span class="sec-tag">Costs at a glance</span>Windows compared
+
+| Approach | Time | Extra memory |
+|---|---|---|
+| recompute every window of size *k* | O(*n* × *k*) | O(1) |
+| sliding fixed window | O(*n*) | O(1) |
+| every substring, check each | O(*n*²) to O(*n*³) | varies |
+| sliding variable window with counts | O(*n*) | O(alphabet) |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="Average of every window">
+
+Write `window_averages(nums, k)` returning the average of every window of `k` consecutive numbers, in order (there are `len(nums) − k + 1` of them; none if `k > len(nums)`). Use a sliding sum, not `sum(nums[i:i+k])` for each window.
+
+```python
+def window_averages(nums, k):
+    return [sum(nums[i:i + k]) / k for i in range(len(nums) - k + 1)]
+```
+
+```python
+window_averages([1, 3, 2, 6, -1, 4, 1, 8, 2], 5) ==> [2.2, 2.8, 2.4, 3.6, 2.8]
+window_averages([5], 1) ==> [5.0]
+window_averages([1, 2], 3) ==> []
+window_averages([2, 4, 6], 3) ==> [4.0]
+big = list(range(300000))
+r = window_averages(big, 100000)
+(len(r), r[0], r[-1]) ==> (200001, 49999.5, 249999.5)
+```
+
+<details>
+<summary>Solution</summary>
+
+Sum the first window, then for each step add the item entering and subtract the one leaving. O(*n*) regardless of *k*.
+
+<Code title="Average of every window: solution">
+
+```c
+#include <stdio.h>
+
+int window_averages(const int *a, int n, int k, double *out) {
+    if (k > n) return 0;
+    long sum = 0;
+    for (int i = 0; i < k; i++) sum += a[i];
+    int m = 0;
+    out[m++] = (double)sum / k;
+    for (int i = k; i < n; i++) {
+        sum += a[i] - a[i - k];
+        out[m++] = (double)sum / k;
+    }
+    return m;
+}
+
+int main(void) {
+    int a[] = {1, 3, 2, 6, -1, 4, 1, 8, 2};
+    double out[9];
+    int m = window_averages(a, 9, 5, out);
+    for (int i = 0; i < m; i++) printf("%.1f ", out[i]);
+    printf("\n");
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+vector<double> window_averages(const vector<int>& a, int k) {
+    vector<double> out;
+    if (k > (int)a.size()) return out;
+    long sum = 0;
+    for (int i = 0; i < k; i++) sum += a[i];
+    out.push_back((double)sum / k);
+    for (size_t i = k; i < a.size(); i++) {
+        sum += a[i] - a[i - k];
+        out.push_back((double)sum / k);
+    }
+    return out;
+}
+
+int main() {
+    for (double x : window_averages({1, 3, 2, 6, -1, 4, 1, 8, 2}, 5)) printf("%.1f ", x);
+    printf("\n");
+}
+```
+
+```python
+def window_averages(nums, k):
+    if k > len(nums):
+        return []
+    s = sum(nums[:k])
+    out = [s / k]
+    for i in range(k, len(nums)):
+        s += nums[i] - nums[i - k]
+        out.append(s / k)
+    return out
+
+
+print(*(f"{x:.1f}" for x in window_averages([1, 3, 2, 6, -1, 4, 1, 8, 2], 5)), "")
+```
+
+```text
+2.2 2.8 2.4 3.6 2.8 
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="At most k different fruits">
+
+Walking along a row of trees, you pick one fruit from each tree in a stretch of consecutive trees, but your basket can hold at most `k` **kinds** of fruit. Write `longest_k_kinds(trees, k)` returning the most fruit you can pick: the length of the longest window with at most `k` distinct values.
+
+```python
+def longest_k_kinds(trees, k):
+    best = 0
+    for i in range(len(trees)):
+        for j in range(i, len(trees)):
+            if len(set(trees[i:j + 1])) <= k:
+                best = max(best, j - i + 1)
+    return best
+```
+
+```python
+longest_k_kinds([1, 2, 1], 2) ==> 3
+longest_k_kinds([0, 1, 2, 2], 2) ==> 3
+longest_k_kinds([1, 2, 3, 2, 2], 2) ==> 4
+longest_k_kinds([3, 3, 3, 1, 2, 1, 1, 2, 3, 3, 4], 2) ==> 5
+longest_k_kinds([], 3) ==> 0
+longest_k_kinds([1, 2, 3], 0) ==> 0
+big = [i % 7 for i in range(100000)] + [1] * 50000
+longest_k_kinds(big, 3) ==> 50002
+```
+
+<details>
+<summary>Solution</summary>
+
+Keep counts of each kind in the window and the number of kinds with a non-zero count. Grow right; while there are more than `k` kinds, shrink left (dropping a kind when its count reaches 0). Record the window length each step. O(*n*).
+
+<Code title="At most k different fruits: solution">
+
+```c
+#include <stdio.h>
+
+int longest_k_kinds(const int *t, int n, int k) {    // kinds are 0..99 here
+    int count[100] = {0}, kinds = 0, left = 0, best = 0;
+    for (int right = 0; right < n; right++) {
+        if (count[t[right]]++ == 0) kinds++;
+        while (kinds > k) if (--count[t[left++]] == 0) kinds--;
+        if (right - left + 1 > best) best = right - left + 1;
+    }
+    return best;
+}
+
+int main(void) {
+    int a[] = {3, 3, 3, 1, 2, 1, 1, 2, 3, 3, 4};
+    printf("%d\n", longest_k_kinds(a, 11, 2));
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <unordered_map>
+#include <vector>
+using namespace std;
+
+int longest_k_kinds(const vector<int>& t, int k) {
+    unordered_map<int, int> count;
+    int left = 0, best = 0;
+    for (int right = 0; right < (int)t.size(); right++) {
+        count[t[right]]++;
+        while ((int)count.size() > k) {
+            if (--count[t[left]] == 0) count.erase(t[left]);
+            left++;
+        }
+        best = max(best, right - left + 1);
+    }
+    return best;
+}
+
+int main() { printf("%d\n", longest_k_kinds({3, 3, 3, 1, 2, 1, 1, 2, 3, 3, 4}, 2)); }
+```
+
+```python
+from collections import defaultdict
+
+
+def longest_k_kinds(trees, k):
+    count = defaultdict(int)
+    left = best = 0
+    for right, x in enumerate(trees):
+        count[x] += 1
+        while len(count) > k:
+            count[trees[left]] -= 1
+            if count[trees[left]] == 0:
+                del count[trees[left]]
+            left += 1
+        best = max(best, right - left + 1)
+    return best
+
+
+print(longest_k_kinds([3, 3, 3, 1, 2, 1, 1, 2, 3, 3, 4], 2))
+```
+
+```text
+5
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Find all anagrams">
+
+Write `anagram_starts(s, p)` returning every start index in `s` where a window of length `len(p)` is an anagram of `p`, in increasing order. Slide a fixed window and keep letter counts; compare counts in O(1) by tracking how many letters currently match.
+
+```python
+def anagram_starts(s, p):
+    return [i for i in range(len(s) - len(p) + 1) if sorted(s[i:i + len(p)]) == sorted(p)]
+```
+
+```python
+anagram_starts("cbaebabacd", "abc") ==> [0, 6]
+anagram_starts("abab", "ab") ==> [0, 1, 2]
+anagram_starts("a", "ab") ==> []
+anagram_starts("aaaa", "aa") ==> [0, 1, 2]
+anagram_starts("xyz", "zyx") ==> [0]
+big = "ab" * 100000 + "c"
+r = anagram_starts(big, "ba" * 1000)
+(len(r), r[-1]) ==> (198001, 198000)
+```
+
+<details>
+<summary>Solution</summary>
+
+`diff[c]` = count of `c` in the window minus count in `p`, and `nonzero` = how many letters have `diff ≠ 0`. Adding or removing one letter changes one `diff` and can flip `nonzero` by one. A window is an anagram exactly when `nonzero == 0`. O(*n*) with a 26-slot array.
+
+<Code title="Find all anagrams: solution">
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+int diff[26], nonzero;
+static void bump(int c, int d) {
+    if (diff[c] == 0) nonzero++;
+    diff[c] += d;
+    if (diff[c] == 0) nonzero--;
+}
+
+int anagram_starts(const char *s, const char *p, int *out) {
+    int n = strlen(s), m = strlen(p), found = 0;
+    memset(diff, 0, sizeof diff); nonzero = 0;
+    for (int i = 0; i < m; i++) bump(p[i] - 'a', -1);
+    for (int i = 0; i < n; i++) {
+        bump(s[i] - 'a', +1);                     // enters
+        if (i >= m) bump(s[i - m] - 'a', -1);     // leaves
+        if (i >= m - 1 && nonzero == 0) out[found++] = i - m + 1;
+    }
+    return found;
+}
+
+int main(void) {
+    int out[16], k = anagram_starts("cbaebabacd", "abc", out);
+    for (int i = 0; i < k; i++) printf("%d ", out[i]);
+    printf("\n");
+    return 0;
+}
+```
+
+```cpp
+#include <array>
+#include <cstdio>
+#include <string>
+#include <vector>
+using namespace std;
+
+vector<int> anagram_starts(const string& s, const string& p) {
+    array<int, 26> diff{};
+    int nonzero = 0, m = p.size();
+    auto bump = [&](int c, int d) {
+        if (diff[c] == 0) nonzero++;
+        diff[c] += d;
+        if (diff[c] == 0) nonzero--;
+    };
+    for (char c : p) bump(c - 'a', -1);
+    vector<int> out;
+    for (int i = 0; i < (int)s.size(); i++) {
+        bump(s[i] - 'a', +1);
+        if (i >= m) bump(s[i - m] - 'a', -1);
+        if (i >= m - 1 && nonzero == 0) out.push_back(i - m + 1);
+    }
+    return out;
+}
+
+int main() {
+    for (int i : anagram_starts("cbaebabacd", "abc")) printf("%d ", i);
+    printf("\n");
+}
+```
+
+```python
+def anagram_starts(s, p):
+    m = len(p)
+    diff = [0] * 26
+    nonzero = 0
+
+    def bump(c, d):
+        nonlocal nonzero
+        i = ord(c) - 97
+        if diff[i] == 0:
+            nonzero += 1
+        diff[i] += d
+        if diff[i] == 0:
+            nonzero -= 1
+
+    for c in p:
+        bump(c, -1)
+    out = []
+    for i, c in enumerate(s):
+        bump(c, +1)                     # enters
+        if i >= m:
+            bump(s[i - m], -1)          # leaves
+        if i >= m - 1 and nonzero == 0:
+            out.append(i - m + 1)
+    return out
+
+
+print(*anagram_starts("cbaebabacd", "abc"), "")
+```
+
+```text
+0 6 
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'Sliding a fixed window of size k over n numbers to track the sum costs...', o:['O(n k)','O(n)','O(k)','O(n log k)'], a:1, w:'Each step adds one number and subtracts one: O(1) per step.'},
+{q:'In the variable window template, the inner while loop moves left. Why is the whole algorithm still O(n)?', o:['The inner loop runs at most once','left only ever increases, so it moves at most n times in total','The window is always small','Python optimises it'], a:1, w:'Amortised: all the inner-loop iterations together add up to at most n.'},
+{q:'Which problem can NOT be solved by a simple sliding window?', o:['Longest substring with at most 2 distinct letters','Shortest subarray with sum ≥ s when all numbers are positive','Number of subarrays with sum exactly k when numbers can be negative','Maximum sum of 5 consecutive numbers'], a:2, w:'With negatives, shrinking can increase the sum, so validity is not monotonic. Prefix sums with a hash map solve it.'},
+{q:'For "longest substring without repeats", what happens when the new character is already in the window?', o:['Restart the window at right','Move left to just past the earlier copy','Skip the character','Shrink the window by one'], a:1, w:'Everything up to and including the earlier copy can no longer be in a valid window that ends here.'},
+{q:'In the minimum window algorithm, what does missing == 0 mean?', o:['The window is empty','The window contains every required character, with multiplicity','t is empty','No answer exists'], a:1, w:'missing counts the required characters the window still lacks.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Flip k zeros.** A binary array, and you may flip at most *k* zeros to ones. Describe an O(*n*) algorithm for the longest run of ones you can get.
+
+<details>
+<summary>Answer</summary>
+
+Variable window that's valid while it contains at most *k* zeros. Move `right`, counting zeros; while zeros > *k*, move `left` (decreasing the count when a zero leaves). The answer is the largest `right − left + 1`. The window is exactly a stretch you can make all ones.
+
+</details>
+
+**2. Why it fails.** Someone uses the shrink-while-sum-≥-*s* window on `[2, −1, 2]` with *s* = 3. What goes wrong, and what's the correct answer?
+
+<details>
+<summary>Answer</summary>
+
+The only subarray with sum ≥ 3 is the whole array (2 − 1 + 2 = 3), length 3. The window grows to [2, −1, 2], records 3, then shrinks: dropping 2 gives sum 1, stop. That one happens to work, but in general a window may skip over an answer because removing a negative number from the left *increases* the sum: after dropping the left end you might need to shrink further, and growing doesn't always help. The monotonic property is gone, so correctness can't be argued; use prefix sums and a monotonic deque.
+
+</details>
+
+**3. Count instead of find.** How would you count the number of subarrays with **at most** *k* distinct values in O(*n*)? And then exactly *k*?
+
+<details>
+<summary>Answer</summary>
+
+Run the "at most *k* distinct" window; at each `right`, every subarray ending at `right` and starting anywhere from `left` to `right` is valid, so add `right − left + 1`. For exactly *k*: count(at most *k*) − count(at most *k* − 1).
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+Windows need monotonic validity. Prefix sums don't: they answer any range sum in O(1) after one pass, and with a hash map they count subarrays with an exact sum even when numbers are negative. That's next.

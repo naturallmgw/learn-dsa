@@ -1,0 +1,791 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Queues, deques and ring buffers"
+module: b11
+meta: about 55 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "A queue serves items in the order they arrived: first in, first out. Printers, network packets, task schedulers and breadth-first search all run on queues. This stop builds a queue on a circular buffer that never shifts, builds one from two stacks, opens it up at both ends as a deque, and uses a monotonic deque to find the maximum of every sliding window in O(n)."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>A buffer that wraps round
+
+<Fig name="b11-ring" wide caption="<b>Left:</b> a ring buffer of capacity 8. head marks the oldest item and tail is head + size, both taken mod 8, so after slot 7 the next write goes to slot 0. Enqueue writes at the tail, dequeue reads at the head; nothing ever shifts. <b>Right:</b> a monotonic deque for the sliding-window maximum keeps indices whose values decrease from front to back; the front is always the window's maximum." />
+
+Three ideas carry this stop:
+
+1. **A queue on a plain array is a trap.** Dequeuing from index 0 shifts everything: O(*n*). Instead keep a `head` index and let the used part wrap round the end of the array. Both ends become O(1).
+2. **A deque is a queue open at both ends.** Push and pop at the front and the back, all O(1). It can act as a stack, a queue, or both at once, which is what the window tricks need.
+3. **The monotonic deque.** For the maximum of each sliding window, drop from the back any index whose value is smaller than the new one (it can never be a maximum again), and drop from the front any index that has left the window. The front is then always the maximum. Each index enters and leaves once: O(*n*).
+
+## <span class="sec-tag">The idea</span>Queues three ways
+
+### Ring buffer
+
+Fields: an array of capacity `cap`, `head` (index of the oldest item) and `size`.
+
+- **enqueue x**: if `size == cap`, it's full (grow it, reject, or overwrite the oldest, depending on the use). Otherwise write `buf[(head + size) % cap] = x; size++`.
+- **dequeue**: read `buf[head]`, then `head = (head + 1) % cap; size--`.
+
+Growing works like a dynamic array, but copy the items *in queue order* (from `head`, wrapping) into the new array, because the old wrap point no longer applies. Audio drivers, keyboard input and network cards use fixed-size ring buffers because they never allocate.
+
+### A queue from two stacks
+
+Push onto `in`. To dequeue, if `out` is empty, pop everything from `in` onto `out` (reversing the order), then pop from `out`. Each item moves at most twice, so every operation is amortised O(1). A classic interview question and a real technique in purely functional languages.
+
+### Deques in each language
+
+C++ `std::deque` and Python `collections.deque` offer O(1) push and pop at both ends. C++ `std::queue` and `std::stack` are thin adaptors over a `deque` by default. Python's `queue.Queue` is the thread-safe version for passing work between threads; for algorithms use `deque`.
+
+### Sliding window maximum
+
+```python
+dq = deque()                      # indices; their values decrease from front to back
+for i, x in enumerate(a):
+    while dq and a[dq[-1]] <= x:  # smaller ones can never be the maximum again
+        dq.pop()
+    dq.append(i)
+    if dq[0] <= i - k:            # the front has slid out of the window
+        dq.popleft()
+    if i >= k - 1:
+        out.append(a[dq[0]])
+```
+
+Swap `<=` for `>=` for the window minimum. The same structure answers "shortest subarray with sum ≥ *k*" when numbers can be negative (a deque of prefix-sum indices), the case the sliding window stop couldn't handle.
+
+<Callout kind="warn" title="list.pop(0) is O(n)">
+In Python, `list.pop(0)` and `list.insert(0, x)` shift every other item. A breadth-first search over a million nodes that uses a list as its queue does about half a trillion moves. Use `collections.deque` and `popleft()`.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Sliding window maximum
+
+<Viz kind="window-max" args="1 3 -1 -3 5 3 6 7 | 3" caption="The deque (shown below the array) holds indices of candidates, biggest first. A new value removes smaller candidates from the back; an index that falls out of the window leaves from the front. Try 9 8 7 6 5 | 2 or 1 2 3 4 5 | 2." />
+
+## <span class="sec-tag">The code</span>Ring buffer, two stacks and the window maximum
+
+<Code title="1. A growable ring buffer and a queue from two stacks">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+typedef struct { int *buf, cap, head, size; } Ring;
+
+void ring_init(Ring *q, int cap) { q->buf = malloc(sizeof(int) * cap); q->cap = cap; q->head = q->size = 0; }
+
+void enqueue(Ring *q, int x) {
+    if (q->size == q->cap) {                          // full: copy out in queue order, doubled
+        int *nb = malloc(sizeof(int) * q->cap * 2);
+        for (int i = 0; i < q->size; i++) nb[i] = q->buf[(q->head + i) % q->cap];
+        free(q->buf);
+        q->buf = nb; q->cap *= 2; q->head = 0;
+    }
+    q->buf[(q->head + q->size) % q->cap] = x;
+    q->size++;
+}
+
+int dequeue(Ring *q, int *out) {
+    if (q->size == 0) return 0;
+    *out = q->buf[q->head];
+    q->head = (q->head + 1) % q->cap;
+    q->size--;
+    return 1;
+}
+
+int main(void) {
+    Ring q;
+    ring_init(&q, 4);
+    for (int i = 1; i <= 3; i++) enqueue(&q, i * 10);
+    int x;
+    dequeue(&q, &x); printf("dequeued %d\n", x);
+    dequeue(&q, &x); printf("dequeued %d\n", x);
+    for (int i = 4; i <= 6; i++) enqueue(&q, i * 10);   // wraps round
+    printf("head %d, size %d, cap %d, slots:", q.head, q.size, q.cap);
+    for (int i = 0; i < q.cap; i++) printf(" %d", q.buf[i]);
+    printf("\n");
+    enqueue(&q, 70); enqueue(&q, 80);                    // grows
+    printf("after growing: head %d, size %d, cap %d\n", q.head, q.size, q.cap);
+    printf("in order:");
+    while (dequeue(&q, &x)) printf(" %d", x);
+    printf("\n");
+    free(q.buf);
+
+    // queue from two stacks
+    int in[16], out[16], ni = 0, no = 0, moves = 0;
+    const char *ops = "EEEDEDDEDD";
+    int next = 1;
+    printf("two stacks:");
+    for (int i = 0; ops[i]; i++) {
+        if (ops[i] == 'E') in[ni++] = next++;
+        else {
+            if (no == 0) while (ni) { out[no++] = in[--ni]; moves++; }
+            printf(" %d", out[--no]);
+        }
+    }
+    printf("  (items moved between stacks: %d)\n", moves);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <stack>
+#include <string>
+#include <vector>
+using namespace std;
+
+class Ring {
+    vector<int> buf;
+    int head = 0, n = 0;
+public:
+    explicit Ring(int cap) : buf(cap) {}
+    void enqueue(int x) {
+        if (n == (int)buf.size()) {
+            vector<int> nb(buf.size() * 2);
+            for (int i = 0; i < n; i++) nb[i] = buf[(head + i) % buf.size()];
+            buf.swap(nb);
+            head = 0;
+        }
+        buf[(head + n) % buf.size()] = x;
+        n++;
+    }
+    bool dequeue(int& out) {
+        if (n == 0) return false;
+        out = buf[head];
+        head = (head + 1) % buf.size();
+        n--;
+        return true;
+    }
+    void dump() const {
+        printf("head %d, size %d, cap %zu, slots:", head, n, buf.size());
+        for (int x : buf) printf(" %d", x);
+        printf("\n");
+    }
+    int size() const { return n; }
+    int capacity() const { return buf.size(); }
+    int head_index() const { return head; }
+};
+
+int main() {
+    Ring q(4);
+    for (int i = 1; i <= 3; i++) q.enqueue(i * 10);
+    int x = 0;
+    q.dequeue(x); printf("dequeued %d\n", x);
+    q.dequeue(x); printf("dequeued %d\n", x);
+    for (int i = 4; i <= 6; i++) q.enqueue(i * 10);
+    q.dump();
+    q.enqueue(70); q.enqueue(80);
+    printf("after growing: head %d, size %d, cap %d\n", q.head_index(), q.size(), q.capacity());
+    printf("in order:");
+    while (q.dequeue(x)) printf(" %d", x);
+    printf("\n");
+
+    stack<int> in, out;
+    int next = 1, moves = 0;
+    printf("two stacks:");
+    for (char op : string("EEEDEDDEDD")) {
+        if (op == 'E') in.push(next++);
+        else {
+            if (out.empty()) while (!in.empty()) { out.push(in.top()); in.pop(); moves++; }
+            printf(" %d", out.top());
+            out.pop();
+        }
+    }
+    printf("  (items moved between stacks: %d)\n", moves);
+}
+```
+
+```python
+class Ring:
+    def __init__(self, cap):
+        self.buf = [0] * cap
+        self.head = self.size = 0
+
+    def enqueue(self, x):
+        cap = len(self.buf)
+        if self.size == cap:                      # full: copy out in queue order, doubled
+            self.buf = [self.buf[(self.head + i) % cap] for i in range(self.size)] + [0] * cap
+            self.head, cap = 0, cap * 2
+        self.buf[(self.head + self.size) % cap] = x
+        self.size += 1
+
+    def dequeue(self):
+        if self.size == 0:
+            return None
+        x = self.buf[self.head]
+        self.head = (self.head + 1) % len(self.buf)
+        self.size -= 1
+        return x
+
+
+q = Ring(4)
+for i in range(1, 4):
+    q.enqueue(i * 10)
+print("dequeued", q.dequeue())
+print("dequeued", q.dequeue())
+for i in range(4, 7):
+    q.enqueue(i * 10)
+print(f"head {q.head}, size {q.size}, cap {len(q.buf)}, slots:", *q.buf)
+q.enqueue(70)
+q.enqueue(80)
+print(f"after growing: head {q.head}, size {q.size}, cap {len(q.buf)}")
+order = []
+while (x := q.dequeue()) is not None:
+    order.append(x)
+print("in order:", *order)
+
+inn, out, nxt, moves = [], [], 1, 0
+got = []
+for op in "EEEDEDDEDD":
+    if op == "E":
+        inn.append(nxt)
+        nxt += 1
+    else:
+        if not out:
+            while inn:
+                out.append(inn.pop())
+                moves += 1
+        got.append(out.pop())
+print("two stacks:", *got, f" (items moved between stacks: {moves})")
+```
+
+```text
+dequeued 10
+dequeued 20
+head 2, size 4, cap 4, slots: 50 60 30 40
+after growing: head 0, size 6, cap 8
+in order: 30 40 50 60 70 80
+two stacks: 1 2 3 4 5  (items moved between stacks: 5)
+```
+
+</Code>
+
+<Code title="2. Sliding window maximum and minimum with a deque">
+
+```c
+#include <stdio.h>
+
+// writes n-k+1 results; want_max = 1 for maximum, 0 for minimum
+void window_extreme(const int *a, int n, int k, int want_max, int *out) {
+    int dq[64], front = 0, back = 0;            // a simple array deque: dq[front..back-1]
+    for (int i = 0; i < n; i++) {
+        while (back > front && (want_max ? a[dq[back - 1]] <= a[i] : a[dq[back - 1]] >= a[i])) back--;
+        dq[back++] = i;
+        if (dq[front] <= i - k) front++;
+        if (i >= k - 1) out[i - k + 1] = a[dq[front]];
+    }
+}
+
+int main(void) {
+    int a[] = {1, 3, -1, -3, 5, 3, 6, 7}, n = 8, k = 3, mx[8], mn[8];
+    window_extreme(a, n, k, 1, mx);
+    window_extreme(a, n, k, 0, mn);
+    printf("window max:");
+    for (int i = 0; i <= n - k; i++) printf(" %d", mx[i]);
+    printf("\nwindow min:");
+    for (int i = 0; i <= n - k; i++) printf(" %d", mn[i]);
+    int b[] = {4, 2, 12, 11, -5, 7, 7, 3, 9, 1}, w[10];
+    window_extreme(b, 10, 4, 1, w);
+    printf("\nk=4 max:");
+    for (int i = 0; i <= 10 - 4; i++) printf(" %d", w[i]);
+    printf("\n");
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <deque>
+#include <vector>
+using namespace std;
+
+vector<int> window_extreme(const vector<int>& a, int k, bool want_max) {
+    deque<int> dq;
+    vector<int> out;
+    for (int i = 0; i < (int)a.size(); i++) {
+        while (!dq.empty() && (want_max ? a[dq.back()] <= a[i] : a[dq.back()] >= a[i])) dq.pop_back();
+        dq.push_back(i);
+        if (dq.front() <= i - k) dq.pop_front();
+        if (i >= k - 1) out.push_back(a[dq.front()]);
+    }
+    return out;
+}
+
+void show(const char* what, const vector<int>& v) {
+    printf("%s", what);
+    for (int x : v) printf(" %d", x);
+    printf("\n");
+}
+
+int main() {
+    vector<int> a = {1, 3, -1, -3, 5, 3, 6, 7};
+    show("window max:", window_extreme(a, 3, true));
+    show("window min:", window_extreme(a, 3, false));
+    show("k=4 max:", window_extreme({4, 2, 12, 11, -5, 7, 7, 3, 9, 1}, 4, true));
+}
+```
+
+```python
+from collections import deque
+
+
+def window_extreme(a, k, want_max=True):
+    dq, out = deque(), []
+    for i, x in enumerate(a):
+        while dq and (a[dq[-1]] <= x if want_max else a[dq[-1]] >= x):
+            dq.pop()
+        dq.append(i)
+        if dq[0] <= i - k:
+            dq.popleft()
+        if i >= k - 1:
+            out.append(a[dq[0]])
+    return out
+
+
+a = [1, 3, -1, -3, 5, 3, 6, 7]
+print("window max:", *window_extreme(a, 3))
+print("window min:", *window_extreme(a, 3, want_max=False))
+print("k=4 max:", *window_extreme([4, 2, 12, 11, -5, 7, 7, 3, 9, 1], 4))
+```
+
+```text
+window max: 3 3 5 5 6 7
+window min: -1 -3 -3 -3 3 3
+k=4 max: 12 12 12 11 7 9 9
+```
+
+</Code>
+
+## <span class="sec-tag">Costs at a glance</span>Queue implementations
+
+| Structure | enqueue | dequeue | notes |
+|---|---|---|---|
+| array, dequeue by shifting | O(1) amortised | O(*n*) | avoid |
+| ring buffer, fixed capacity | O(1) | O(1) | never allocates; must handle "full" |
+| ring buffer, growable | O(1) amortised | O(1) | copy in queue order when growing |
+| two stacks | O(1) | O(1) amortised | each item moves at most twice |
+| linked list with tail | O(1) | O(1) | an allocation per item |
+| `deque` (C++, Python) | O(1) both ends | O(1) both ends | the default choice |
+| window max of all *n* − *k* + 1 windows | | | O(*n*) with a monotonic deque, O(*n k*) naive |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="Moving average of the last k">
+
+Write a class `MovingAverage(k)` with `next(x)` that adds a reading and returns the average of the last `k` readings (or of all of them if fewer than `k` have arrived). Use a fixed ring of size `k` and a running sum, so each call is O(1).
+
+```python
+class MovingAverage:
+    def __init__(self, k):
+        self.k = k
+        self.items = []
+
+    def next(self, x):
+        self.items.append(x)
+        last = self.items[-self.k:]
+        return sum(last) / len(last)
+```
+
+```python
+m = MovingAverage(3)
+[round(m.next(x), 6) for x in [1, 10, 3, 5]] ==> [1.0, 5.5, 4.666667, 6.0]
+m1 = MovingAverage(1)
+[m1.next(x) for x in [4, -2, 9]] ==> [4.0, -2.0, 9.0]
+big = MovingAverage(100000)
+r = [big.next(i) for i in range(300000)]
+(r[0], r[99999], r[-1]) ==> (0.0, 49999.5, 249999.5)
+```
+
+<details>
+<summary>Solution</summary>
+
+When the ring is full, the slot you're about to overwrite holds the oldest reading: subtract it from the sum, write the new one, add it.
+
+<Code title="Moving average of the last k: solution">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+typedef struct { double *ring, sum; int k, count, pos; } MovingAverage;
+
+void ma_init(MovingAverage *m, int k) { m->ring = calloc(k, sizeof(double)); m->k = k; m->sum = 0; m->count = m->pos = 0; }
+double ma_next(MovingAverage *m, double x) {
+    if (m->count == m->k) m->sum -= m->ring[m->pos]; else m->count++;
+    m->ring[m->pos] = x;
+    m->sum += x;
+    m->pos = (m->pos + 1) % m->k;
+    return m->sum / m->count;
+}
+
+int main(void) {
+    MovingAverage m;
+    ma_init(&m, 3);
+    double xs[] = {1, 10, 3, 5};
+    for (int i = 0; i < 4; i++) printf("%.3f ", ma_next(&m, xs[i]));
+    printf("\n");
+    free(m.ring);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+class MovingAverage {
+    vector<double> ring;
+    double sum = 0;
+    int count = 0, pos = 0;
+public:
+    explicit MovingAverage(int k) : ring(k) {}
+    double next(double x) {
+        if (count == (int)ring.size()) sum -= ring[pos]; else count++;
+        ring[pos] = x;
+        sum += x;
+        pos = (pos + 1) % ring.size();
+        return sum / count;
+    }
+};
+
+int main() {
+    MovingAverage m(3);
+    for (double x : {1.0, 10.0, 3.0, 5.0}) printf("%.3f ", m.next(x));
+    printf("\n");
+}
+```
+
+```python
+class MovingAverage:
+    def __init__(self, k):
+        self.ring = [0] * k
+        self.k, self.count, self.pos, self.sum = k, 0, 0, 0
+
+    def next(self, x):
+        if self.count == self.k:
+            self.sum -= self.ring[self.pos]
+        else:
+            self.count += 1
+        self.ring[self.pos] = x
+        self.sum += x
+        self.pos = (self.pos + 1) % self.k
+        return self.sum / self.count
+
+
+m = MovingAverage(3)
+print(*(f"{m.next(x):.3f}" for x in [1, 10, 3, 5]), "")
+```
+
+```text
+1.000 5.500 4.667 6.000 
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="Queue from two stacks">
+
+Write a class `StackQueue` with `push(x)`, `pop()` (front item, removed), `peek()` (front item) and `empty()`, using only two Python lists as stacks (append and pop from the end only). Every operation must be amortised O(1).
+
+```python
+class StackQueue:
+    def __init__(self):
+        self.items = []
+
+    def push(self, x):
+        self.items.append(x)
+
+    def pop(self):
+        return self.items.pop()
+
+    def peek(self):
+        return self.items[-1]
+
+    def empty(self):
+        return not self.items
+```
+
+```python
+q = StackQueue()
+q.push(1)
+q.push(2)
+(q.peek(), q.pop(), q.empty()) ==> (1, 1, False)
+q.push(3)
+(q.pop(), q.pop(), q.empty()) ==> (2, 3, True)
+big = StackQueue()
+for i in range(200000): big.push(i)
+[big.pop() for _ in range(3)] ==> [0, 1, 2]
+```
+
+<details>
+<summary>Solution</summary>
+
+Pour `inbox` into `outbox` only when `outbox` is empty. Pouring reverses the order, so the oldest item ends up on top of `outbox`.
+
+<Code title="Queue from two stacks: solution">
+
+```c
+#include <stdio.h>
+
+#define CAP 1000
+typedef struct { int in[CAP], out[CAP], ni, no; } StackQueue;
+
+void push(StackQueue *q, int x) { q->in[q->ni++] = x; }
+static void pour(StackQueue *q) { if (q->no == 0) while (q->ni) q->out[q->no++] = q->in[--q->ni]; }
+int peek(StackQueue *q) { pour(q); return q->out[q->no - 1]; }
+int pop(StackQueue *q) { pour(q); return q->out[--q->no]; }
+int empty(const StackQueue *q) { return q->ni == 0 && q->no == 0; }
+
+int main(void) {
+    StackQueue q = {.ni = 0, .no = 0};
+    push(&q, 1); push(&q, 2);
+    int a = peek(&q), b = pop(&q);
+    push(&q, 3);
+    int c = pop(&q), d = pop(&q);
+    printf("%d %d %d %d empty=%d\n", a, b, c, d, empty(&q));
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+class StackQueue {
+    vector<int> in, out;
+    void pour() { if (out.empty()) while (!in.empty()) { out.push_back(in.back()); in.pop_back(); } }
+public:
+    void push(int x) { in.push_back(x); }
+    int peek() { pour(); return out.back(); }
+    int pop() { pour(); int x = out.back(); out.pop_back(); return x; }
+    bool empty() const { return in.empty() && out.empty(); }
+};
+
+int main() {
+    StackQueue q;
+    q.push(1); q.push(2);
+    int a = q.peek(), b = q.pop();
+    q.push(3);
+    int c = q.pop(), d = q.pop();
+    printf("%d %d %d %d empty=%d\n", a, b, c, d, q.empty());
+}
+```
+
+```python
+class StackQueue:
+    def __init__(self):
+        self.inbox, self.outbox = [], []
+
+    def _pour(self):
+        if not self.outbox:
+            while self.inbox:
+                self.outbox.append(self.inbox.pop())
+
+    def push(self, x):
+        self.inbox.append(x)
+
+    def pop(self):
+        self._pour()
+        return self.outbox.pop()
+
+    def peek(self):
+        self._pour()
+        return self.outbox[-1]
+
+    def empty(self):
+        return not self.inbox and not self.outbox
+
+
+q = StackQueue()
+q.push(1); q.push(2)
+a, b = q.peek(), q.pop()
+q.push(3)
+c, d = q.pop(), q.pop()
+print(a, b, c, d, f"empty={int(q.empty())}")
+```
+
+```text
+1 1 2 3 empty=1
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Steady stretch">
+
+Write `longest_steady(nums, limit)` returning the length of the longest contiguous stretch whose maximum minus minimum is at most `limit`. Use a sliding window with two monotonic deques, one for the window's maximum and one for its minimum.
+
+```python
+def longest_steady(nums, limit):
+    best = 0
+    for i in range(len(nums)):
+        for j in range(i, len(nums)):
+            w = nums[i:j + 1]
+            if max(w) - min(w) <= limit:
+                best = max(best, j - i + 1)
+    return best
+```
+
+```python
+longest_steady([8, 2, 4, 7], 4) ==> 2
+longest_steady([10, 1, 2, 4, 7, 2], 5) ==> 4
+longest_steady([4, 2, 2, 2, 4, 4, 2, 2], 0) ==> 3
+longest_steady([], 3) ==> 0
+longest_steady([5], 0) ==> 1
+big = [(i * 7919) % 1000 for i in range(100000)] + [500] * 30000
+longest_steady(big, 0) ==> 30000
+```
+
+<details>
+<summary>Solution</summary>
+
+Grow the window on the right, updating a decreasing deque (for the max) and an increasing deque (for the min). While `max − min > limit`, move the left edge, popping a deque's front if it is the index leaving. O(*n*) overall.
+
+<Code title="Steady stretch: solution">
+
+```c
+#include <stdio.h>
+
+int longest_steady(const int *a, int n, int limit) {
+    int mx[256], mn[256], fx = 0, bx = 0, fn = 0, bn = 0, left = 0, best = 0;
+    for (int i = 0; i < n; i++) {
+        while (bx > fx && a[mx[bx - 1]] <= a[i]) bx--;
+        mx[bx++] = i;
+        while (bn > fn && a[mn[bn - 1]] >= a[i]) bn--;
+        mn[bn++] = i;
+        while (a[mx[fx]] - a[mn[fn]] > limit) {
+            if (mx[fx] == left) fx++;
+            if (mn[fn] == left) fn++;
+            left++;
+        }
+        if (i - left + 1 > best) best = i - left + 1;
+    }
+    return best;
+}
+
+int main(void) {
+    int a[] = {10, 1, 2, 4, 7, 2};
+    printf("%d\n", longest_steady(a, 6, 5));
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <deque>
+#include <vector>
+using namespace std;
+
+int longest_steady(const vector<int>& a, int limit) {
+    deque<int> mx, mn;
+    int left = 0, best = 0;
+    for (int i = 0; i < (int)a.size(); i++) {
+        while (!mx.empty() && a[mx.back()] <= a[i]) mx.pop_back();
+        mx.push_back(i);
+        while (!mn.empty() && a[mn.back()] >= a[i]) mn.pop_back();
+        mn.push_back(i);
+        while (a[mx.front()] - a[mn.front()] > limit) {
+            if (mx.front() == left) mx.pop_front();
+            if (mn.front() == left) mn.pop_front();
+            left++;
+        }
+        best = max(best, i - left + 1);
+    }
+    return best;
+}
+
+int main() { printf("%d\n", longest_steady({10, 1, 2, 4, 7, 2}, 5)); }
+```
+
+```python
+from collections import deque
+
+
+def longest_steady(nums, limit):
+    mx, mn = deque(), deque()
+    left = best = 0
+    for i, x in enumerate(nums):
+        while mx and nums[mx[-1]] <= x:
+            mx.pop()
+        mx.append(i)
+        while mn and nums[mn[-1]] >= x:
+            mn.pop()
+        mn.append(i)
+        while nums[mx[0]] - nums[mn[0]] > limit:
+            if mx[0] == left:
+                mx.popleft()
+            if mn[0] == left:
+                mn.popleft()
+            left += 1
+        best = max(best, i - left + 1)
+    return best
+
+
+print(longest_steady([10, 1, 2, 4, 7, 2], 5))
+```
+
+```text
+4
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'A ring buffer of capacity 8 has head = 6 and size = 4. Where does the next enqueue write?', o:['slot 10','slot 2','slot 0','slot 7'], a:1, w:'(head + size) mod 8 = 10 mod 8 = 2. The items occupy 6, 7, 0, 1.'},
+{q:'When a growable ring buffer is full, why copy items in queue order rather than copying the array as it is?', o:['It is faster','Because the old wrap point would leave items out of order in a bigger array','To free memory','It sorts them'], a:1, w:'With capacity doubled, (head + i) mod cap points somewhere new; unwrapping keeps the order right.'},
+{q:'In the two-stack queue, how many times can a single item move between stacks?', o:['Once','At most twice: pushed onto in, moved to out once','Up to n times','Never'], a:1, w:'That is why the amortised cost per operation is O(1).'},
+{q:'In the sliding window maximum, why may we discard a smaller value at the back when a bigger one arrives?', o:['To save memory only','The newer, bigger value will be in every future window that the smaller one is in, so the smaller can never be the maximum','Because the deque must stay short','Smaller values are negative'], a:1, w:'The new value outlives the old one in the window and beats it.'},
+{q:'In Python, which is the right queue for a breadth-first search?', o:['list with pop(0)','collections.deque with popleft()','a set','a dict'], a:1, w:'list.pop(0) shifts everything; deque.popleft() is O(1).'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Full or empty?** A ring buffer that stores only `head` and `tail` (no size) can't tell full from empty when `head == tail`. Name two fixes.
+
+<details>
+<summary>Answer</summary>
+
+Keep a `size` counter (or a `full` flag), or always leave one slot unused so that "full" is `(tail + 1) % cap == head` and "empty" is `tail == head`. The second is common in lock-free code because each side only writes its own index.
+
+</details>
+
+**2. Recent calls.** Count how many requests arrived in the last 3000 ms, given increasing timestamps one at a time. Which structure, and what's the cost?
+
+<details>
+<summary>Answer</summary>
+
+A queue of timestamps. On each new time `t`, append it, then pop from the front while the front is older than `t − 3000`. The answer is the queue's length. Each timestamp is added and removed once: amortised O(1).
+
+</details>
+
+**3. Stack from queues.** Can you build a stack from two queues? What does it cost?
+
+<details>
+<summary>Answer</summary>
+
+Yes, but one side becomes O(*n*): for example, on push, enqueue the new item into the empty queue, then move every item from the other queue behind it, and swap the queues' roles. Then pop is a plain dequeue. Unlike the two-stack queue, there's no amortised trick here: one operation is always O(*n*).
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+That completes the Linear structures line. The Hashing line is next: hash tables give O(1) average lookups by key, and they are the most-used data structure after the array.

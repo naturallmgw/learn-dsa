@@ -1,0 +1,863 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Linked list techniques"
+module: b8
+meta: about 60 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "A handful of pointer tricks solve most linked list problems: reverse in place with three pointers, find the middle with a fast and a slow pointer, detect a cycle (and find where it starts) with Floyd's algorithm, merge sorted lists behind a dummy head, and remove the nth node from the end with a pointer that starts n steps ahead."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>Three pointers, two speeds
+
+<Fig name="b8-techniques" wide caption="<b>Top:</b> reversing in place: prev, cur and next walk along, and each step turns one arrow round. <b>Middle:</b> fast moves two nodes per step, slow moves one, so when fast reaches the end, slow is at the middle. <b>Bottom:</b> in a list with a cycle, fast laps slow inside the loop; they are guaranteed to meet." />
+
+Three ideas carry this stop:
+
+1. **Save the next pointer before you change it.** Every in-place rewiring follows the same rhythm: remember `next`, change `cur.next`, then move on. Lose that order and the rest of the list is gone.
+2. **Two pointers at different speeds measure the list without counting it.** Fast at twice the speed finds the middle in one pass. Fast with a head start of *n* finds the *n*-th node from the end. Inside a cycle, the faster one must catch the slower.
+3. **A dummy head makes building a result list uniform.** Append to `tail.next` from the start, then return `dummy.next`. No "is the result empty yet" checks.
+
+## <span class="sec-tag">The idea</span>The five techniques
+
+### Reverse in place
+
+```python
+prev, cur = None, head
+while cur:
+    nxt = cur.next        # 1. remember the rest
+    cur.next = prev       # 2. turn this arrow round
+    prev, cur = cur, nxt  # 3. step forward
+return prev               # the old tail is the new head
+```
+
+O(*n*) time, O(1) extra memory. The recursive version is shorter but uses O(*n*) stack, which can overflow for long lists.
+
+### Middle of the list
+
+Start `slow` and `fast` at the head. While `fast` and `fast.next` exist, move `slow` one step and `fast` two. For an odd length, `slow` ends on the exact middle; for an even length, on the second of the two middle nodes. (Start `fast` at `head.next` if you want the first.)
+
+### Floyd's cycle detection
+
+Same two speeds. If the list ends, there's no cycle. If there is one, once both are in the loop the gap between them shrinks by one each step, so they meet. To find **where the cycle starts**, put one pointer back at the head and move both one step at a time: they meet at the cycle's first node. (If the tail before the loop has length μ and the loop has length λ, the meeting point is μ steps short of the loop start, going round.)
+
+### Merge two sorted lists
+
+Behind a dummy head, repeatedly take the smaller front node and append it. When one list runs out, attach the rest of the other. O(*n* + *m*), no new nodes. This is the merge step of merge sort on lists (Searching and sorting line).
+
+### Remove the *n*-th from the end
+
+Move `fast` *n* steps ahead, then move both until `fast` reaches the last node: `slow` is just before the target. Starting both at a dummy node handles removing the head.
+
+<Callout kind="interview" title="Say the invariant out loud">
+Pointer problems are easy to get almost right. Before coding, say what each pointer means at the top of the loop ("prev is the head of the reversed part, cur is the first node not yet reversed"), then check the loop keeps that true and that the end state answers the question. Draw three nodes on paper and walk through.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Reversing a list
+
+<Viz kind="list-reverse" args="1 2 3 4 5" caption="Each step turns one arrow round. The reversed part (green) grows from the left while cur walks forward. Try a single node or two." />
+
+## <span class="sec-tag">The code</span>Reverse, middle, cycles, merge
+
+<Code title="1. Reverse, find the middle and detect a cycle">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+typedef struct Node { int value; struct Node *next; } Node;
+
+Node *build(const int *v, int n) {
+    Node *head = NULL;
+    for (int i = n - 1; i >= 0; i--) { Node *x = malloc(sizeof *x); x->value = v[i]; x->next = head; head = x; }
+    return head;
+}
+void show(const char *what, Node *h) {
+    printf("%s:", what);
+    for (; h; h = h->next) printf(" %d", h->value);
+    printf("\n");
+}
+Node *reverse(Node *head) {
+    Node *prev = NULL, *cur = head;
+    while (cur) { Node *nxt = cur->next; cur->next = prev; prev = cur; cur = nxt; }
+    return prev;
+}
+Node *middle(Node *head) {
+    Node *slow = head, *fast = head;
+    while (fast && fast->next) { slow = slow->next; fast = fast->next->next; }
+    return slow;
+}
+Node *cycle_start(Node *head) {             // NULL if no cycle
+    Node *slow = head, *fast = head;
+    while (fast && fast->next) {
+        slow = slow->next; fast = fast->next->next;
+        if (slow == fast) {
+            for (slow = head; slow != fast; slow = slow->next, fast = fast->next) {}
+            return slow;
+        }
+    }
+    return NULL;
+}
+void destroy(Node *h) { while (h) { Node *n = h->next; free(h); h = n; } }
+
+int main(void) {
+    int v[] = {1, 2, 3, 4, 5, 6, 7};
+    Node *a = build(v, 7);
+    show("list", a);
+    a = reverse(a);
+    show("reversed", a);
+    printf("middle of 7: %d\n", middle(a)->value);
+    Node *b = build(v, 6);
+    printf("middle of 6: %d\n", middle(b)->value);
+    printf("cycle in the 6-list: %s\n", cycle_start(b) ? "yes" : "no");
+    Node *tail = b, *third = b->next->next;
+    while (tail->next) tail = tail->next;
+    tail->next = third;                       // 6 now points back to 3
+    printf("after linking 6 back to 3, the cycle starts at %d\n", cycle_start(b)->value);
+    tail->next = NULL;                        // undo before freeing
+    destroy(a); destroy(b);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+struct Node { int value; Node* next; };
+
+Node* build(const vector<int>& v) {
+    Node* head = nullptr;
+    for (auto it = v.rbegin(); it != v.rend(); ++it) head = new Node{*it, head};
+    return head;
+}
+void show(const char* what, Node* h) {
+    printf("%s:", what);
+    for (; h; h = h->next) printf(" %d", h->value);
+    printf("\n");
+}
+Node* reverse(Node* head) {
+    Node *prev = nullptr, *cur = head;
+    while (cur) { Node* nxt = cur->next; cur->next = prev; prev = cur; cur = nxt; }
+    return prev;
+}
+Node* middle(Node* head) {
+    Node *slow = head, *fast = head;
+    while (fast && fast->next) { slow = slow->next; fast = fast->next->next; }
+    return slow;
+}
+Node* cycle_start(Node* head) {
+    Node *slow = head, *fast = head;
+    while (fast && fast->next) {
+        slow = slow->next; fast = fast->next->next;
+        if (slow == fast) {
+            for (slow = head; slow != fast; slow = slow->next, fast = fast->next) {}
+            return slow;
+        }
+    }
+    return nullptr;
+}
+void destroy(Node* h) { while (h) { Node* n = h->next; delete h; h = n; } }
+
+int main() {
+    Node* a = build({1, 2, 3, 4, 5, 6, 7});
+    show("list", a);
+    a = reverse(a);
+    show("reversed", a);
+    printf("middle of 7: %d\n", middle(a)->value);
+    Node* b = build({1, 2, 3, 4, 5, 6});
+    printf("middle of 6: %d\n", middle(b)->value);
+    printf("cycle in the 6-list: %s\n", cycle_start(b) ? "yes" : "no");
+    Node *tail = b, *third = b->next->next;
+    while (tail->next) tail = tail->next;
+    tail->next = third;
+    printf("after linking 6 back to 3, the cycle starts at %d\n", cycle_start(b)->value);
+    tail->next = nullptr;
+    destroy(a); destroy(b);
+}
+```
+
+```python
+class Node:
+    def __init__(self, value, next=None):
+        self.value, self.next = value, next
+
+
+def build(vals):
+    head = None
+    for v in reversed(vals):
+        head = Node(v, head)
+    return head
+
+
+def show(what, h):
+    out = []
+    while h:
+        out.append(h.value)
+        h = h.next
+    print(f"{what}:", *out)
+
+
+def reverse(head):
+    prev, cur = None, head
+    while cur:
+        nxt = cur.next
+        cur.next = prev
+        prev, cur = cur, nxt
+    return prev
+
+
+def middle(head):
+    slow = fast = head
+    while fast and fast.next:
+        slow, fast = slow.next, fast.next.next
+    return slow
+
+
+def cycle_start(head):
+    slow = fast = head
+    while fast and fast.next:
+        slow, fast = slow.next, fast.next.next
+        if slow is fast:
+            slow = head
+            while slow is not fast:
+                slow, fast = slow.next, fast.next
+            return slow
+    return None
+
+
+a = build([1, 2, 3, 4, 5, 6, 7])
+show("list", a)
+a = reverse(a)
+show("reversed", a)
+print("middle of 7:", middle(a).value)
+b = build([1, 2, 3, 4, 5, 6])
+print("middle of 6:", middle(b).value)
+print("cycle in the 6-list:", "yes" if cycle_start(b) else "no")
+tail, third = b, b.next.next
+while tail.next:
+    tail = tail.next
+tail.next = third
+print("after linking 6 back to 3, the cycle starts at", cycle_start(b).value)
+```
+
+```text
+list: 1 2 3 4 5 6 7
+reversed: 7 6 5 4 3 2 1
+middle of 7: 4
+middle of 6: 4
+cycle in the 6-list: no
+after linking 6 back to 3, the cycle starts at 3
+```
+
+</Code>
+
+<Code title="2. Merge two sorted lists and remove the nth from the end">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+typedef struct Node { int value; struct Node *next; } Node;
+
+Node *build(const int *v, int n) {
+    Node *head = NULL;
+    for (int i = n - 1; i >= 0; i--) { Node *x = malloc(sizeof *x); x->value = v[i]; x->next = head; head = x; }
+    return head;
+}
+void show(const char *what, Node *h) {
+    printf("%s:", what);
+    for (; h; h = h->next) printf(" %d", h->value);
+    printf("\n");
+}
+Node *merge(Node *a, Node *b) {
+    Node dummy = {0, NULL}, *tail = &dummy;
+    while (a && b) {
+        if (a->value <= b->value) { tail->next = a; a = a->next; }
+        else { tail->next = b; b = b->next; }
+        tail = tail->next;
+    }
+    tail->next = a ? a : b;
+    return dummy.next;
+}
+Node *remove_nth_from_end(Node *head, int n) {
+    Node dummy = {0, head}, *fast = &dummy, *slow = &dummy;
+    for (int i = 0; i < n; i++) fast = fast->next;
+    while (fast->next) { fast = fast->next; slow = slow->next; }
+    Node *victim = slow->next;
+    slow->next = victim->next;
+    free(victim);
+    return dummy.next;
+}
+
+int main(void) {
+    int x[] = {1, 4, 6, 9}, y[] = {2, 3, 6, 10, 12};
+    Node *m = merge(build(x, 4), build(y, 5));
+    show("merged", m);
+    m = remove_nth_from_end(m, 2);
+    show("without 2nd from end", m);
+    m = remove_nth_from_end(m, 8);
+    show("without 8th from end (the head)", m);
+    m = remove_nth_from_end(m, 1);
+    show("without the last", m);
+    while (m) { Node *n = m->next; free(m); m = n; }
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+struct Node { int value; Node* next; };
+
+Node* build(const vector<int>& v) {
+    Node* head = nullptr;
+    for (auto it = v.rbegin(); it != v.rend(); ++it) head = new Node{*it, head};
+    return head;
+}
+void show(const char* what, Node* h) {
+    printf("%s:", what);
+    for (; h; h = h->next) printf(" %d", h->value);
+    printf("\n");
+}
+Node* merge(Node* a, Node* b) {
+    Node dummy{0, nullptr};
+    Node* tail = &dummy;
+    while (a && b) {
+        Node*& smaller = a->value <= b->value ? a : b;   // a reference to whichever pointer advances
+        tail->next = smaller;
+        smaller = smaller->next;
+        tail = tail->next;
+    }
+    tail->next = a ? a : b;
+    return dummy.next;
+}
+Node* remove_nth_from_end(Node* head, int n) {
+    Node dummy{0, head};
+    Node *fast = &dummy, *slow = &dummy;
+    for (int i = 0; i < n; i++) fast = fast->next;
+    while (fast->next) { fast = fast->next; slow = slow->next; }
+    Node* victim = slow->next;
+    slow->next = victim->next;
+    delete victim;
+    return dummy.next;
+}
+
+int main() {
+    Node* m = merge(build({1, 4, 6, 9}), build({2, 3, 6, 10, 12}));
+    show("merged", m);
+    m = remove_nth_from_end(m, 2);
+    show("without 2nd from end", m);
+    m = remove_nth_from_end(m, 8);
+    show("without 8th from end (the head)", m);
+    m = remove_nth_from_end(m, 1);
+    show("without the last", m);
+    while (m) { Node* n = m->next; delete m; m = n; }
+}
+```
+
+```python
+class Node:
+    def __init__(self, value, next=None):
+        self.value, self.next = value, next
+
+
+def build(vals):
+    head = None
+    for v in reversed(vals):
+        head = Node(v, head)
+    return head
+
+
+def show(what, h):
+    out = []
+    while h:
+        out.append(h.value)
+        h = h.next
+    print(f"{what}:", *out)
+
+
+def merge(a, b):
+    dummy = tail = Node(None)
+    while a and b:
+        if a.value <= b.value:
+            tail.next, a = a, a.next
+        else:
+            tail.next, b = b, b.next
+        tail = tail.next
+    tail.next = a or b
+    return dummy.next
+
+
+def remove_nth_from_end(head, n):
+    dummy = Node(None, head)
+    fast = slow = dummy
+    for _ in range(n):
+        fast = fast.next
+    while fast.next:
+        fast, slow = fast.next, slow.next
+    slow.next = slow.next.next
+    return dummy.next
+
+
+m = merge(build([1, 4, 6, 9]), build([2, 3, 6, 10, 12]))
+show("merged", m)
+m = remove_nth_from_end(m, 2)
+show("without 2nd from end", m)
+m = remove_nth_from_end(m, 8)
+show("without 8th from end (the head)", m)
+m = remove_nth_from_end(m, 1)
+show("without the last", m)
+```
+
+```text
+merged: 1 2 3 4 6 6 9 10 12
+without 2nd from end: 1 2 3 4 6 6 9 12
+without 8th from end (the head): 2 3 4 6 6 9 12
+without the last: 2 3 4 6 6 9
+```
+
+</Code>
+
+## <span class="sec-tag">Costs at a glance</span>All in one pass, O(1) memory
+
+| Technique | Time | Extra memory | Alternative and its cost |
+|---|---|---|---|
+| reverse (iterative) | O(*n*) | O(1) | recursive: O(*n*) stack |
+| middle | O(*n*) | O(1) | count, then walk half: two passes |
+| cycle detection (Floyd) | O(*n*) | O(1) | set of visited nodes: O(*n*) memory |
+| merge two sorted lists | O(*n* + *m*) | O(1) | copy to array and sort: O(*N* log *N*) |
+| nth from end | O(*n*) | O(1) | count length first: two passes |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+The tests bring their own `build(values)` and `values(head)` helpers, so your code needs the `Node` class and the function.
+
+<Challenge n="1" title="Palindrome list">
+
+Write `is_palindrome(head)` returning whether the values read the same forwards and backwards. Use O(1) extra memory: find the middle, reverse the second half, compare. (Restoring the list afterwards is good manners but not tested.)
+
+```python
+class Node:
+    def __init__(self, value, next=None):
+        self.value, self.next = value, next
+
+
+def is_palindrome(head):
+    return head is None or head.next is None or head.value == head.next.value
+```
+
+```python
+from functools import reduce
+build = lambda vals: reduce(lambda h, v: Node(v, h), reversed(vals), None)
+is_palindrome(build([1, 2, 2, 1])) ==> True
+is_palindrome(build([1, 2])) ==> False
+is_palindrome(build([1, 2, 3, 2, 1])) ==> True
+is_palindrome(build([])) ==> True
+is_palindrome(build([7])) ==> True
+is_palindrome(build([1, 1, 2, 1])) ==> False
+is_palindrome(build([3, 3, 1, 2, 3, 3])) ==> False
+is_palindrome(build(list(range(5000)) + list(range(4999, -1, -1)))) ==> True
+```
+
+<details>
+<summary>Solution</summary>
+
+Slow and fast find the middle; reverse from `slow` onward; walk the first half and the reversed second half together. For an odd length the middle node ends up compared with itself, which is fine.
+
+<Code title="Palindrome list: solution">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+typedef struct Node { int value; struct Node *next; } Node;
+
+int is_palindrome(Node *head) {
+    Node *slow = head, *fast = head;
+    while (fast && fast->next) { slow = slow->next; fast = fast->next->next; }
+    Node *prev = NULL;                        // reverse the second half
+    while (slow) { Node *n = slow->next; slow->next = prev; prev = slow; slow = n; }
+    for (Node *a = head, *b = prev; b; a = a->next, b = b->next)
+        if (a->value != b->value) return 0;
+    return 1;
+}
+
+int main(void) {
+    int v[] = {1, 2, 3, 2, 1};
+    Node *head = NULL;
+    for (int i = 4; i >= 0; i--) { Node *x = malloc(sizeof *x); x->value = v[i]; x->next = head; head = x; }
+    printf("%s\n", is_palindrome(head) ? "palindrome" : "not a palindrome");
+    return 0;                                 // the list is left split; a real program would restore and free it
+}
+```
+
+```cpp
+#include <cstdio>
+#include <initializer_list>
+
+struct Node { int value; Node* next; };
+
+bool is_palindrome(Node* head) {
+    Node *slow = head, *fast = head;
+    while (fast && fast->next) { slow = slow->next; fast = fast->next->next; }
+    Node* prev = nullptr;
+    while (slow) { Node* n = slow->next; slow->next = prev; prev = slow; slow = n; }
+    for (Node *a = head, *b = prev; b; a = a->next, b = b->next)
+        if (a->value != b->value) return false;
+    return true;
+}
+
+int main() {
+    Node* head = nullptr;
+    for (int v : {1, 2, 3, 2, 1}) head = new Node{v, head};
+    printf("%s\n", is_palindrome(head) ? "palindrome" : "not a palindrome");
+}
+```
+
+```python
+class Node:
+    def __init__(self, value, next=None):
+        self.value, self.next = value, next
+
+
+def is_palindrome(head):
+    slow = fast = head
+    while fast and fast.next:
+        slow, fast = slow.next, fast.next.next
+    prev = None
+    while slow:
+        slow.next, prev, slow = prev, slow, slow.next
+    a, b = head, prev
+    while b:
+        if a.value != b.value:
+            return False
+        a, b = a.next, b.next
+    return True
+
+
+head = None
+for v in [1, 2, 3, 2, 1]:
+    head = Node(v, head)
+print("palindrome" if is_palindrome(head) else "not a palindrome")
+```
+
+```text
+palindrome
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="How long is the loop?">
+
+Write `loop_length(head)` returning the number of nodes in the cycle, or 0 if the list ends. Use Floyd's meeting point, then walk once round the loop. O(1) extra memory.
+
+```python
+class Node:
+    def __init__(self, value, next=None):
+        self.value, self.next = value, next
+
+
+def loop_length(head):
+    seen = []
+    p = head
+    while p:
+        if p in seen:
+            return len(seen)
+        seen.append(p)
+        p = p.next
+    return 0
+```
+
+```python
+def ring(n, k): nodes = [Node(i) for i in range(n)]; [setattr(nodes[i], "next", nodes[i + 1]) for i in range(n - 1)]; setattr(nodes[-1], "next", nodes[k] if k is not None else None); return nodes[0]
+loop_length(ring(5, None)) ==> 0
+loop_length(ring(5, 0)) ==> 5
+loop_length(ring(5, 2)) ==> 3
+loop_length(ring(1, 0)) ==> 1
+loop_length(None) ==> 0
+loop_length(ring(6, 5)) ==> 1
+loop_length(ring(20000, 4000)) ==> 16000
+```
+
+<details>
+<summary>Solution</summary>
+
+Once slow and fast meet, they are both inside the loop. Keep one still and walk the other until it comes back, counting steps.
+
+<Code title="How long is the loop: solution">
+
+```c
+#include <stdio.h>
+
+typedef struct Node { int value; struct Node *next; } Node;
+
+int loop_length(Node *head) {
+    Node *slow = head, *fast = head;
+    while (fast && fast->next) {
+        slow = slow->next; fast = fast->next->next;
+        if (slow == fast) {
+            int len = 1;
+            for (Node *p = slow->next; p != slow; p = p->next) len++;
+            return len;
+        }
+    }
+    return 0;
+}
+
+int main(void) {
+    Node n[6];
+    for (int i = 0; i < 6; i++) { n[i].value = i; n[i].next = i < 5 ? &n[i + 1] : &n[2]; }
+    printf("%d\n", loop_length(&n[0]));       // 2 -> 3 -> 4 -> 5 -> back to 2
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+
+struct Node { int value; Node* next; };
+
+int loop_length(Node* head) {
+    Node *slow = head, *fast = head;
+    while (fast && fast->next) {
+        slow = slow->next; fast = fast->next->next;
+        if (slow == fast) {
+            int len = 1;
+            for (Node* p = slow->next; p != slow; p = p->next) len++;
+            return len;
+        }
+    }
+    return 0;
+}
+
+int main() {
+    Node n[6];
+    for (int i = 0; i < 6; i++) n[i] = {i, i < 5 ? &n[i + 1] : &n[2]};
+    printf("%d\n", loop_length(&n[0]));
+}
+```
+
+```python
+class Node:
+    def __init__(self, value, next=None):
+        self.value, self.next = value, next
+
+
+def loop_length(head):
+    slow = fast = head
+    while fast and fast.next:
+        slow, fast = slow.next, fast.next.next
+        if slow is fast:
+            length, p = 1, slow.next
+            while p is not slow:
+                length, p = length + 1, p.next
+            return length
+    return 0
+
+
+nodes = [Node(i) for i in range(6)]
+for i in range(5):
+    nodes[i].next = nodes[i + 1]
+nodes[5].next = nodes[2]
+print(loop_length(nodes[0]))
+```
+
+```text
+4
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Partition around a value">
+
+Write `partition(head, x)` that rearranges the nodes so all values less than `x` come first, then the rest, each group keeping its original order. Reuse the nodes (no new `Node`s) and return the new head. Two dummy heads make it short.
+
+```python
+class Node:
+    def __init__(self, value, next=None):
+        self.value, self.next = value, next
+
+
+def partition(head, x):
+    return head
+```
+
+```python
+from functools import reduce
+build = lambda vals: reduce(lambda h, v: Node(v, h), reversed(vals), None)
+values = lambda h: [] if h is None else [h.value] + values(h.next)
+values(partition(build([1, 4, 3, 2, 5, 2]), 3)) ==> [1, 2, 2, 4, 3, 5]
+values(partition(build([2, 1]), 2)) ==> [1, 2]
+values(partition(build([]), 0)) ==> []
+values(partition(build([5, 6, 7]), 1)) ==> [5, 6, 7]
+values(partition(build([3, 1, 2]), 9)) ==> [3, 1, 2]
+h = build([4, 1])
+first, second = h, h.next
+p = partition(h, 2)
+(p is second, p.next is first, first.next is None) ==> (True, True, True)
+```
+
+<details>
+<summary>Solution</summary>
+
+Walk once, appending each node to the "less" list or the "rest" list. At the end, join less's tail to rest's head, and cut rest's tail (it may still point into the old order, which would make a cycle).
+
+<Code title="Partition around a value: solution">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+typedef struct Node { int value; struct Node *next; } Node;
+
+Node *partition(Node *head, int x) {
+    Node lo = {0, NULL}, hi = {0, NULL}, *lt = &lo, *ht = &hi;
+    for (Node *p = head; p; p = p->next) {
+        if (p->value < x) { lt->next = p; lt = p; }
+        else { ht->next = p; ht = p; }
+    }
+    ht->next = NULL;                          // cut the old link
+    lt->next = hi.next;
+    return lo.next;
+}
+
+int main(void) {
+    int v[] = {1, 4, 3, 2, 5, 2};
+    Node *head = NULL;
+    for (int i = 5; i >= 0; i--) { Node *n = malloc(sizeof *n); n->value = v[i]; n->next = head; head = n; }
+    head = partition(head, 3);
+    for (Node *p = head; p; p = p->next) printf("%d ", p->value);
+    printf("\n");
+    while (head) { Node *n = head->next; free(head); head = n; }
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <initializer_list>
+
+struct Node { int value; Node* next; };
+
+Node* partition(Node* head, int x) {
+    Node lo{0, nullptr}, hi{0, nullptr};
+    Node *lt = &lo, *ht = &hi;
+    for (Node* p = head; p; p = p->next) {
+        if (p->value < x) { lt->next = p; lt = p; }
+        else { ht->next = p; ht = p; }
+    }
+    ht->next = nullptr;
+    lt->next = hi.next;
+    return lo.next;
+}
+
+int main() {
+    Node* head = nullptr;
+    for (int v : {2, 5, 2, 3, 4, 1}) head = new Node{v, head};   // builds 1 4 3 2 5 2
+    head = partition(head, 3);
+    for (Node* p = head; p; p = p->next) printf("%d ", p->value);
+    printf("\n");
+    while (head) { Node* n = head->next; delete head; head = n; }
+}
+```
+
+```python
+class Node:
+    def __init__(self, value, next=None):
+        self.value, self.next = value, next
+
+
+def partition(head, x):
+    lo = lt = Node(None)
+    hi = ht = Node(None)
+    p = head
+    while p:
+        if p.value < x:
+            lt.next = lt = p
+        else:
+            ht.next = ht = p
+        p = p.next
+    ht.next = None                    # cut the old link
+    lt.next = hi.next
+    return lo.next
+
+
+head = None
+for v in reversed([1, 4, 3, 2, 5, 2]):
+    head = Node(v, head)
+head = partition(head, 3)
+out = []
+while head:
+    out.append(head.value)
+    head = head.next
+print(*out, "")
+```
+
+```text
+1 2 2 4 3 5 
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'In the iterative reverse, what must happen before cur.next = prev?', o:['prev = cur','Save nxt = cur.next','Free the node','Check for a cycle'], a:1, w:'Once cur.next is overwritten, the only path to the rest of the list is the saved pointer.'},
+{q:'With fast moving 2 steps and slow 1, where is slow when fast reaches the end of a 10-node list?', o:['Node 5 (the first middle)','Node 6 (the second middle)','Node 10','Node 1'], a:1, w:'Starting both at the head, slow lands on the second of the two middle nodes for an even length.'},
+{q:'Why must fast and slow meet if there is a cycle?', o:['They start together','Inside the loop the gap between them changes by exactly one each step, so it reaches zero','Fast slows down','The cycle is short'], a:1, w:'Fast gains one node per step, so it cannot jump over slow.'},
+{q:'To remove the 3rd node from the end, how far ahead does fast start (from a dummy node)?', o:['1','2','3','n − 3'], a:2, w:'With fast 3 ahead, when fast is on the last node, slow is just before the third from the end.'},
+{q:'What does the dummy head in merge save you?', o:['Memory','A special case for choosing the first node of the result','Comparisons','Recursion'], a:1, w:'You always append to tail.next, even for the very first node.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Reverse a section.** Reverse only nodes *m* to *n* (1-based) in one pass. Sketch the pointers.
+
+<details>
+<summary>Answer</summary>
+
+Walk a pointer `before` to node *m* − 1 (a dummy handles *m* = 1). Let `first = before.next`. Then *n* − *m* times, take the node after `first` and move it to just after `before`: `nxt = first.next; first.next = nxt.next; nxt.next = before.next; before.next = nxt`. `first` ends up last in the section, still linked to the rest.
+
+</details>
+
+**2. Where do two lists join?** Two singly linked lists merge into a shared tail (a Y shape). Find the first shared node in O(1) memory.
+
+<details>
+<summary>Answer</summary>
+
+Walk pointer `a` through list A then list B, and `b` through B then A. Both travel the same total distance, so they arrive at the junction together (or both reach null if there's none). Alternatively, compute both lengths and advance the longer one by the difference first.
+
+</details>
+
+**3. Why does the cycle-start trick work?** Let the tail before the loop be μ nodes and the loop λ nodes. Explain why, after the meeting, a pointer from the head and a pointer from the meeting point meet at the loop start.
+
+<details>
+<summary>Answer</summary>
+
+At the meeting, slow has walked *k* steps and fast 2*k*; the difference *k* is a multiple of λ. Slow is *k* − μ steps into the loop. Walking μ more steps puts it at *k* steps into the loop measured from its start, which is a multiple of λ: the loop start. A pointer from the head also reaches the loop start after μ steps.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+Linked lists and arrays are the raw material for the next three stops: stacks, then monotonic stacks, then queues and deques.

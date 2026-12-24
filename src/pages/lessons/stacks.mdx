@@ -1,0 +1,713 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Stacks"
+module: b9
+meta: about 55 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "A stack lets you add and remove only at the top: last in, first out. That one rule matches anything nested or undoable: brackets, function calls, the undo button, the back button, and the order an expression must be evaluated. This stop builds stacks on arrays and lists, checks brackets, and writes a calculator that respects precedence using Dijkstra's shunting-yard algorithm."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>Last in, first out
+
+<Fig name="b9-stack" wide caption="<b>Left:</b> a stack on a dynamic array: push writes at index size and pop reads from size − 1, both O(1). <b>Right:</b> checking brackets: each opener is pushed; each closer must match the opener on top, which is popped. A mismatch, a closer with an empty stack, or openers left at the end mean the string is unbalanced." />
+
+Three ideas carry this stop:
+
+1. **Three operations, all O(1).** `push(x)` puts x on top, `pop()` removes and returns the top, `peek()` (or `top()`) looks at it. On a dynamic array the top is the end, so nothing ever shifts.
+2. **Stacks match nesting.** Whatever was opened last must be closed first. That's brackets, HTML tags, function calls and their returns, and recursion turned into a loop.
+3. **Stacks reorder work.** Pushing operators and popping them when something of lower precedence arrives turns `3 + 4 * 2` into the order a machine evaluates: `3 4 2 * +`.
+
+## <span class="sec-tag">The idea</span>Building and using stacks
+
+### Two ways to build one
+
+- **Array (dynamic array)**: push appends at the end, pop removes from the end. Cache-friendly, amortised O(1). Python's `list` (`append`, `pop`), C++'s `std::vector` (`push_back`, `pop_back`, `back`) or `std::stack`.
+- **Singly linked list**: push and pop at the head. Every operation is O(1) worst-case, never a resize, but a node allocation per push.
+
+In C you write it yourself: an array, a `size`, and a check before every pop. **Popping an empty stack** is the classic bug: decide whether it's an error (return a flag) or impossible by construction.
+
+### Balanced brackets
+
+For each character: an opener is pushed; a closer must match the top (then pop it), otherwise fail. At the end the stack must be empty. O(*n*) time, O(*n*) stack in the worst case (`((((((`).
+
+### Expressions: infix, postfix and shunting-yard
+
+People write **infix** (`3 + 4 * 2`); machines prefer **postfix** or RPN (`3 4 2 * +`), which needs no brackets and no precedence rules: read left to right, push numbers, and for an operator pop two values, apply it, push the result.
+
+Dijkstra's **shunting-yard** algorithm converts infix to postfix with an operator stack:
+
+- a number goes straight to the output;
+- an operator first pops to the output every operator on the stack with higher precedence (or equal precedence, for left-associative ones like `-` and `/`), then is pushed;
+- `(` is pushed; `)` pops to the output until the matching `(`, which is discarded;
+- at the end, pop everything left.
+
+You can also evaluate directly with two stacks (values and operators), applying each popped operator to the top two values instead of writing it to the output. That's what the program below does.
+
+<Callout kind="core" title="The call stack is a stack">
+Every function call pushes a frame (its arguments, locals and return address), and every return pops it. That's why recursion depth is limited, and why any recursive algorithm can be rewritten with an explicit stack: you push what the call would have pushed. The Foundations line watched this happen.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Evaluating with two stacks
+
+<Viz kind="shunting" args="3 + 4 * ( 2 - 1 ) * 5" caption="Numbers go on the value stack. An operator first applies any waiting operators of higher or equal precedence, then waits on the operator stack. A closing bracket applies everything back to its opening bracket. Try 2 * 3 + 4 or ( 1 + 2 ) * ( 3 + 4 )." />
+
+## <span class="sec-tag">The code</span>A stack, brackets and a calculator
+
+<Code title="1. An array stack and a bracket checker">
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+typedef struct { char data[256]; int size; } Stack;
+
+int push(Stack *s, char c) { if (s->size == 256) return 0; s->data[s->size++] = c; return 1; }
+int pop(Stack *s, char *out) { if (s->size == 0) return 0; *out = s->data[--s->size]; return 1; }
+
+// returns -1 if balanced, else the index of the first problem (len if openers are left over)
+int check(const char *t) {
+    Stack s = {.size = 0};
+    for (int i = 0; t[i]; i++) {
+        char c = t[i], top;
+        if (strchr("([{", c)) { if (!push(&s, c)) return i; }
+        else if (strchr(")]}", c)) {
+            char want = c == ')' ? '(' : c == ']' ? '[' : '{';
+            if (!pop(&s, &top) || top != want) return i;
+        }
+    }
+    return s.size == 0 ? -1 : (int)strlen(t);
+}
+
+int main(void) {
+    const char *tests[] = {"(a[i] + b) * {c}", "([)]", "((x)", "}", "", "f(g(h[1]), {k: [2, 3]})"};
+    for (int i = 0; i < 6; i++) {
+        int r = check(tests[i]);
+        if (r < 0) printf("%-26s balanced\n", tests[i]);
+        else printf("%-26s problem at index %d\n", tests[i], r);
+    }
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <stack>
+#include <string>
+using namespace std;
+
+int check(const string& t) {
+    stack<char> s;
+    for (int i = 0; i < (int)t.size(); i++) {
+        char c = t[i];
+        if (c == '(' || c == '[' || c == '{') s.push(c);
+        else if (c == ')' || c == ']' || c == '}') {
+            char want = c == ')' ? '(' : c == ']' ? '[' : '{';
+            if (s.empty() || s.top() != want) return i;
+            s.pop();
+        }
+    }
+    return s.empty() ? -1 : (int)t.size();
+}
+
+int main() {
+    for (string t : {"(a[i] + b) * {c}", "([)]", "((x)", "}", "", "f(g(h[1]), {k: [2, 3]})"}) {
+        int r = check(t);
+        if (r < 0) printf("%-26s balanced\n", t.c_str());
+        else printf("%-26s problem at index %d\n", t.c_str(), r);
+    }
+}
+```
+
+```python
+PAIRS = {")": "(", "]": "[", "}": "{"}
+
+
+def check(t):
+    stack = []
+    for i, c in enumerate(t):
+        if c in "([{":
+            stack.append(c)
+        elif c in PAIRS:
+            if not stack or stack.pop() != PAIRS[c]:
+                return i
+    return -1 if not stack else len(t)
+
+
+for t in ["(a[i] + b) * {c}", "([)]", "((x)", "}", "", "f(g(h[1]), {k: [2, 3]})"]:
+    r = check(t)
+    print(f"{t:<26} balanced" if r < 0 else f"{t:<26} problem at index {r}")
+```
+
+```text
+(a[i] + b) * {c}           balanced
+([)]                       problem at index 2
+((x)                       problem at index 4
+}                          problem at index 0
+                           balanced
+f(g(h[1]), {k: [2, 3]})    balanced
+```
+
+</Code>
+
+The calculator handles non-negative integers, `+ - * /` and brackets. `/` is integer division rounding toward zero (C's rule; Python needs a line to match it).
+
+<Code title="2. A calculator with precedence (two-stack evaluation)">
+
+```c
+#include <ctype.h>
+#include <stdio.h>
+
+long vals[100]; int nv = 0;
+char ops[100]; int no = 0;
+
+int prec(char op) { return op == '+' || op == '-' ? 1 : op == '*' || op == '/' ? 2 : 0; }
+
+void apply(void) {
+    long b = vals[--nv], a = vals[--nv];
+    char op = ops[--no];
+    vals[nv++] = op == '+' ? a + b : op == '-' ? a - b : op == '*' ? a * b : a / b;
+}
+
+long eval(const char *s) {
+    nv = no = 0;
+    for (int i = 0; s[i]; i++) {
+        char c = s[i];
+        if (c == ' ') continue;
+        if (isdigit((unsigned char)c)) {
+            long x = 0;
+            while (isdigit((unsigned char)s[i])) x = x * 10 + (s[i++] - '0');
+            i--;
+            vals[nv++] = x;
+        } else if (c == '(') ops[no++] = c;
+        else if (c == ')') { while (ops[no - 1] != '(') apply(); no--; }
+        else {                                    // + - * /, all left-associative
+            while (no && prec(ops[no - 1]) >= prec(c)) apply();
+            ops[no++] = c;
+        }
+    }
+    while (no) apply();
+    return vals[0];
+}
+
+int main(void) {
+    const char *e[] = {"3 + 4 * 2", "(3 + 4) * 2", "10 - 4 - 3", "2 * (3 + 4) * 5 - 6 / 2",
+                       "100 / 7 / 2", "1 - (2 - (3 - (4 - 5)))", "8 - 20 / 3", "(1 - 8) / 2"};
+    for (int i = 0; i < 8; i++) printf("%-26s = %ld\n", e[i], eval(e[i]));
+    return 0;
+}
+```
+
+```cpp
+#include <cctype>
+#include <cstdio>
+#include <stack>
+#include <string>
+using namespace std;
+
+int prec(char op) { return op == '+' || op == '-' ? 1 : op == '*' || op == '/' ? 2 : 0; }
+
+long eval(const string& s) {
+    stack<long> vals;
+    stack<char> ops;
+    auto apply = [&] {
+        long b = vals.top(); vals.pop();
+        long a = vals.top(); vals.pop();
+        char op = ops.top(); ops.pop();
+        vals.push(op == '+' ? a + b : op == '-' ? a - b : op == '*' ? a * b : a / b);
+    };
+    for (size_t i = 0; i < s.size(); i++) {
+        char c = s[i];
+        if (c == ' ') continue;
+        if (isdigit((unsigned char)c)) {
+            long x = 0;
+            while (i < s.size() && isdigit((unsigned char)s[i])) x = x * 10 + (s[i++] - '0');
+            i--;
+            vals.push(x);
+        } else if (c == '(') ops.push(c);
+        else if (c == ')') { while (ops.top() != '(') apply(); ops.pop(); }
+        else {
+            while (!ops.empty() && prec(ops.top()) >= prec(c)) apply();
+            ops.push(c);
+        }
+    }
+    while (!ops.empty()) apply();
+    return vals.top();
+}
+
+int main() {
+    for (string e : {"3 + 4 * 2", "(3 + 4) * 2", "10 - 4 - 3", "2 * (3 + 4) * 5 - 6 / 2",
+                     "100 / 7 / 2", "1 - (2 - (3 - (4 - 5)))", "8 - 20 / 3", "(1 - 8) / 2"})
+        printf("%-26s = %ld\n", e.c_str(), eval(e));
+}
+```
+
+```python
+PREC = {"+": 1, "-": 1, "*": 2, "/": 2, "(": 0}
+
+
+def apply(vals, ops):
+    b, a, op = vals.pop(), vals.pop(), ops.pop()
+    if op == "+": vals.append(a + b)
+    elif op == "-": vals.append(a - b)
+    elif op == "*": vals.append(a * b)
+    else:                                     # round toward zero, like C
+        q = abs(a) // abs(b)
+        vals.append(q if (a < 0) == (b < 0) else -q)
+
+
+def evaluate(s):
+    vals, ops, i = [], [], 0
+    while i < len(s):
+        c = s[i]
+        if c.isdigit():
+            j = i
+            while j < len(s) and s[j].isdigit():
+                j += 1
+            vals.append(int(s[i:j]))
+            i = j
+            continue
+        if c == "(":
+            ops.append(c)
+        elif c == ")":
+            while ops[-1] != "(":
+                apply(vals, ops)
+            ops.pop()
+        elif c in "+-*/":
+            while ops and PREC[ops[-1]] >= PREC[c]:
+                apply(vals, ops)
+            ops.append(c)
+        i += 1
+    while ops:
+        apply(vals, ops)
+    return vals[0]
+
+
+for e in ["3 + 4 * 2", "(3 + 4) * 2", "10 - 4 - 3", "2 * (3 + 4) * 5 - 6 / 2",
+          "100 / 7 / 2", "1 - (2 - (3 - (4 - 5)))", "8 - 20 / 3", "(1 - 8) / 2"]:
+    print(f"{e:<26} = {evaluate(e)}")
+```
+
+```text
+3 + 4 * 2                  = 11
+(3 + 4) * 2                = 14
+10 - 4 - 3                 = 3
+2 * (3 + 4) * 5 - 6 / 2    = 67
+100 / 7 / 2                = 7
+1 - (2 - (3 - (4 - 5)))    = 3
+8 - 20 / 3                 = 2
+(1 - 8) / 2                = -3
+```
+
+</Code>
+
+`10 - 4 - 3` is 3, not 9, because `>=` in the popping rule makes `-` left-associative. Change it to `>` and you'd get right-associativity, which is what `^` (power) wants.
+
+## <span class="sec-tag">Costs at a glance</span>Stack operations
+
+| Operation | Array stack | Linked stack |
+|---|---|---|
+| push | O(1) amortised | O(1), one allocation |
+| pop, peek | O(1) | O(1) |
+| is empty, size | O(1) | O(1) (keep a counter) |
+| find a value inside | O(*n*) | O(*n*) |
+| bracket check of length *n* | O(*n*) time, up to O(*n*) stack | same |
+| evaluate an expression of length *n* | O(*n*) | same |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="A stack that knows its minimum">
+
+Write a class `MinStack` with `push(x)`, `pop()` (removes the top; the tests never pop an empty stack), `top()` and `get_min()`, every one O(1). Hint: keep a second stack of "the minimum so far" alongside the values.
+
+```python
+class MinStack:
+    def __init__(self):
+        self.items = []
+
+    def push(self, x):
+        self.items.append(x)
+
+    def pop(self):
+        self.items.pop()
+
+    def top(self):
+        return self.items[-1]
+
+    def get_min(self):
+        return min(self.items)
+```
+
+```python
+s = MinStack()
+s.push(5)
+s.push(2)
+s.push(8)
+(s.top(), s.get_min()) ==> (8, 2)
+s.pop()
+s.pop()
+(s.top(), s.get_min()) ==> (5, 5)
+s.push(1)
+s.push(1)
+s.pop()
+s.get_min() ==> 1
+t = MinStack()
+for i in range(200000, 0, -1): t.push(i)
+sum(t.get_min() for _ in range(200000)) ==> 200000
+```
+
+<details>
+<summary>Solution</summary>
+
+Each entry stores the value and the minimum of everything at or below it. Pop removes both, so the minimum below is already there. In C, two parallel arrays work the same way.
+
+<Code title="A stack that knows its minimum: solution">
+
+```c
+#include <stdio.h>
+
+#define CAP 1000
+typedef struct { int val[CAP], min[CAP], size; } MinStack;
+
+void push(MinStack *s, int x) {
+    s->val[s->size] = x;
+    s->min[s->size] = (s->size && s->min[s->size - 1] < x) ? s->min[s->size - 1] : x;
+    s->size++;
+}
+void pop(MinStack *s) { s->size--; }
+int top(const MinStack *s) { return s->val[s->size - 1]; }
+int get_min(const MinStack *s) { return s->min[s->size - 1]; }
+
+int main(void) {
+    MinStack s = {.size = 0};
+    push(&s, 5); push(&s, 2); push(&s, 8);
+    printf("top %d min %d\n", top(&s), get_min(&s));
+    pop(&s); pop(&s);
+    printf("top %d min %d\n", top(&s), get_min(&s));
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <utility>
+#include <vector>
+using namespace std;
+
+class MinStack {
+    vector<pair<int, int>> s;                 // (value, minimum so far)
+public:
+    void push(int x) { s.push_back({x, s.empty() ? x : min(x, s.back().second)}); }
+    void pop() { s.pop_back(); }
+    int top() const { return s.back().first; }
+    int get_min() const { return s.back().second; }
+};
+
+int main() {
+    MinStack s;
+    s.push(5); s.push(2); s.push(8);
+    printf("top %d min %d\n", s.top(), s.get_min());
+    s.pop(); s.pop();
+    printf("top %d min %d\n", s.top(), s.get_min());
+}
+```
+
+```python
+class MinStack:
+    def __init__(self):
+        self.s = []                       # (value, minimum so far)
+
+    def push(self, x):
+        self.s.append((x, min(x, self.s[-1][1]) if self.s else x))
+
+    def pop(self):
+        self.s.pop()
+
+    def top(self):
+        return self.s[-1][0]
+
+    def get_min(self):
+        return self.s[-1][1]
+
+
+s = MinStack()
+s.push(5); s.push(2); s.push(8)
+print("top", s.top(), "min", s.get_min())
+s.pop(); s.pop()
+print("top", s.top(), "min", s.get_min())
+```
+
+```text
+top 8 min 2
+top 5 min 5
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="Evaluate postfix">
+
+Write `eval_rpn(tokens)` that evaluates a list of tokens in postfix order. Tokens are integers (as strings, possibly negative like `"-3"`) and the operators `+ - * /`, where `/` divides and rounds toward zero. The expression is always valid.
+
+```python
+def eval_rpn(tokens):
+    stack = []
+    for t in tokens:
+        if t in "+-*/":
+            a, b = stack.pop(), stack.pop()
+            stack.append(eval(f"{a}{t}{b}"))
+        else:
+            stack.append(int(t))
+    return stack[0]
+```
+
+```python
+eval_rpn(["2", "1", "+", "3", "*"]) ==> 9
+eval_rpn(["4", "13", "5", "/", "+"]) ==> 6
+eval_rpn(["10", "6", "9", "3", "+", "-11", "*", "/", "*", "17", "+", "5", "+"]) ==> 22
+eval_rpn(["7"]) ==> 7
+eval_rpn(["3", "-4", "-"]) ==> 7
+eval_rpn(["-7", "2", "/"]) ==> -3
+```
+
+<details>
+<summary>Solution</summary>
+
+The first value popped is the *right* operand. That's the bug in the starter (and the cause of "subtract gives the wrong sign" in many first attempts). For division toward zero in Python, use `int(a / b)` for small numbers or the sign trick for exact results.
+
+<Code title="Evaluate postfix: solution">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+long eval_rpn(const char **t, int n) {
+    long st[100];
+    int sp = 0;
+    for (int i = 0; i < n; i++) {
+        if (strlen(t[i]) == 1 && strchr("+-*/", t[i][0])) {
+            long b = st[--sp], a = st[--sp];
+            char op = t[i][0];
+            st[sp++] = op == '+' ? a + b : op == '-' ? a - b : op == '*' ? a * b : a / b;
+        } else st[sp++] = strtol(t[i], NULL, 10);
+    }
+    return st[0];
+}
+
+int main(void) {
+    const char *t[] = {"10", "6", "9", "3", "+", "-11", "*", "/", "*", "17", "+", "5", "+"};
+    printf("%ld\n", eval_rpn(t, 13));
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <stack>
+#include <string>
+#include <vector>
+using namespace std;
+
+long eval_rpn(const vector<string>& tokens) {
+    stack<long> st;
+    for (const string& t : tokens) {
+        if (t.size() == 1 && string("+-*/").find(t[0]) != string::npos) {
+            long b = st.top(); st.pop();
+            long a = st.top(); st.pop();
+            char op = t[0];
+            st.push(op == '+' ? a + b : op == '-' ? a - b : op == '*' ? a * b : a / b);
+        } else st.push(stol(t));
+    }
+    return st.top();
+}
+
+int main() {
+    printf("%ld\n", eval_rpn({"10", "6", "9", "3", "+", "-11", "*", "/", "*", "17", "+", "5", "+"}));
+}
+```
+
+```python
+def eval_rpn(tokens):
+    stack = []
+    for t in tokens:
+        if t in ("+", "-", "*", "/"):
+            b, a = stack.pop(), stack.pop()
+            if t == "+": stack.append(a + b)
+            elif t == "-": stack.append(a - b)
+            elif t == "*": stack.append(a * b)
+            else:
+                q = abs(a) // abs(b)
+                stack.append(q if (a < 0) == (b < 0) else -q)
+        else:
+            stack.append(int(t))
+    return stack[0]
+
+
+print(eval_rpn(["10", "6", "9", "3", "+", "-11", "*", "/", "*", "17", "+", "5", "+"]))
+```
+
+```text
+22
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Tidy a file path">
+
+Write `simplify(path)` for an absolute Unix-style path: collapse repeated slashes, drop `.` (this folder), and make `..` go up one folder (at the root it stays at the root). Return the canonical path: starts with `/`, no trailing slash unless it is just `/`.
+
+```python
+def simplify(path):
+    parts = [p for p in path.split("/") if p and p != "."]
+    return "/" + "/".join(parts)
+```
+
+```python
+simplify("/home/") ==> "/home"
+simplify("/../") ==> "/"
+simplify("/home//foo/") ==> "/home/foo"
+simplify("/a/./b/../../c/") ==> "/c"
+simplify("/a/../../b/../c//.//") ==> "/c"
+simplify("/...hidden/x/..") ==> "/...hidden"
+simplify("/") ==> "/"
+```
+
+<details>
+<summary>Solution</summary>
+
+Split on `/` and use a stack of folder names: skip empty parts and `.`, pop on `..` (if there's anything to pop), push anything else (including names like `...`). Join what's left.
+
+<Code title="Tidy a file path: solution">
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+void simplify(const char *path, char *out) {
+    char buf[256], *names[128];
+    int n = 0;
+    strcpy(buf, path);
+    for (char *p = strtok(buf, "/"); p; p = strtok(NULL, "/")) {
+        if (strcmp(p, ".") == 0) continue;
+        if (strcmp(p, "..") == 0) { if (n) n--; }
+        else names[n++] = p;
+    }
+    out[0] = '\0';
+    for (int i = 0; i < n; i++) { strcat(out, "/"); strcat(out, names[i]); }
+    if (n == 0) strcpy(out, "/");
+}
+
+int main(void) {
+    char out[256];
+    simplify("/a/../../b/../c//.//", out);
+    printf("%s\n", out);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <sstream>
+#include <string>
+#include <vector>
+using namespace std;
+
+string simplify(const string& path) {
+    vector<string> st;
+    stringstream ss(path);
+    string part;
+    while (getline(ss, part, '/')) {
+        if (part.empty() || part == ".") continue;
+        if (part == "..") { if (!st.empty()) st.pop_back(); }
+        else st.push_back(part);
+    }
+    string out;
+    for (auto& s : st) out += "/" + s;
+    return out.empty() ? "/" : out;
+}
+
+int main() { printf("%s\n", simplify("/a/../../b/../c//.//").c_str()); }
+```
+
+```python
+def simplify(path):
+    stack = []
+    for part in path.split("/"):
+        if part in ("", "."):
+            continue
+        if part == "..":
+            if stack:
+                stack.pop()
+        else:
+            stack.append(part)
+    return "/" + "/".join(stack)
+
+
+print(simplify("/a/../../b/../c//.//"))
+```
+
+```text
+/c
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'Which end of a dynamic array should be the top of a stack?', o:['The start, index 0','The end, index size − 1','Either, the cost is the same','The middle'], a:1, w:'Pushing and popping at the end never shifts anything; at the start every operation is O(n).'},
+{q:'The bracket checker reads "(()". What does it report?', o:['Balanced','A mismatch at index 2','Openers left over at the end','A closer with an empty stack'], a:2, w:'Every closer matched, but one ( is still on the stack.'},
+{q:'What is 3 4 2 * + in infix?', o:['(3 + 4) * 2','3 + 4 * 2','3 * 4 + 2','3 + 4 + 2'], a:1, w:'4 2 * makes 8, then 3 8 + makes 11, the same as 3 + 4 * 2.'},
+{q:'In shunting-yard, why pop operators of EQUAL precedence before pushing a new one?', o:['To save memory','So left-associative operators like − are applied left to right','It is required for brackets','It makes * bind tighter'], a:1, w:'10 − 4 − 3 must be (10 − 4) − 3; applying the first − before pushing the second does that.'},
+{q:'When evaluating postfix, you pop b and then a for the operator −. The result is...', o:['b − a','a − b','either','|a − b|'], a:1, w:'b was pushed last, so it is the right-hand operand.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Undo and redo.** Design undo/redo for a text editor with two stacks. What happens to the redo stack when the user types something new?
+
+<details>
+<summary>Answer</summary>
+
+Each edit is pushed onto `undo`. Undo pops from `undo`, reverts it, and pushes it onto `redo`. Redo pops from `redo`, reapplies, and pushes back onto `undo`. A brand-new edit clears `redo`, because the redo history no longer follows from the current text.
+
+</details>
+
+**2. Recursion to a loop.** Rewrite a recursive "sum all numbers in a nested list" (`[1, [2, [3, 4]], 5]`) with an explicit stack.
+
+<details>
+<summary>Answer</summary>
+
+Start with `stack = [the outer list]`, `total = 0`. While the stack isn't empty, pop an item: if it's a list, push each of its elements; otherwise add it to `total`. The stack holds exactly what the call stack would have held, so the depth limit is now your memory, not the recursion limit.
+
+</details>
+
+**3. Power is different.** Extend the calculator with `^` (power), which is right-associative: `2 ^ 3 ^ 2` is 2⁹ = 512. What one change to the popping rule is needed?
+
+<details>
+<summary>Answer</summary>
+
+Give `^` precedence 3, and when the incoming operator is `^`, pop only operators of strictly *higher* precedence (`>` instead of `>=`). Then the first `^` waits on the stack while the second is pushed above it, so the right one is applied first.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+A stack kept in sorted order answers "what's the next bigger value to my right?" for every item in one pass. That's the monotonic stack, next.

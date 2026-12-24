@@ -1,0 +1,643 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Prefix sums and difference arrays"
+module: b5
+meta: about 50 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "One pass of running totals turns any range sum into a single subtraction. Add a hash map and you can count subarrays with an exact sum, negatives and all. Turn the idea inside out and you get difference arrays, which apply a million range updates in one pass. This stop covers all three, plus the 2D version for grids."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>A range is the difference of two totals
+
+<Fig name="b5-prefix" wide caption="<b>Top:</b> P[i] is the sum of the first i items, so the sum of a[2..4] is P[5] − P[2]. <b>Middle:</b> a difference array D records where a value starts and stops: adding 5 to positions 1..3 is D[1] += 5, D[4] −= 5, and a running total of D rebuilds the array. <b>Bottom:</b> in 2D, a rectangle's sum is four corner lookups." />
+
+Three ideas carry this stop:
+
+1. **P[i] = a[0] + … + a[i−1], with P[0] = 0.** Then sum(a[l..r]) = P[r+1] − P[l]. One O(*n*) pass, then every range query is O(1). The extra leading 0 removes all the "if l is 0" special cases.
+2. **"Subarray sums to k" becomes "two prefixes differ by k".** Walking left to right, count how many earlier prefixes equal P − k, using a hash map. That works with negative numbers, where sliding windows fail.
+3. **Difference arrays are prefix sums run backwards.** To add *v* to a whole range, change only its two ends in D; one running total at the end applies every update. Updates are O(1), the final build O(*n*).
+
+## <span class="sec-tag">The idea</span>Totals, maps and differences
+
+### Range sum queries
+
+```python
+P = [0]
+for x in a:
+    P.append(P[-1] + x)
+def range_sum(l, r):            # inclusive
+    return P[r + 1] - P[l]
+```
+
+Watch the type: the totals can overflow a 32-bit `int` long before any single item does. In C and C++ use `long long` for P.
+
+### Counting subarrays with sum exactly k
+
+Every subarray a[l..r] has sum P[r+1] − P[l]. Fix the right end: the number of good subarrays ending there equals the number of earlier prefix values equal to P[r+1] − k. Keep a count of prefix values seen so far, starting with `{0: 1}`.
+
+```python
+seen = {0: 1}; total = 0; count = 0
+for x in a:
+    total += x
+    count += seen.get(total - k, 0)
+    seen[total] = seen.get(total, 0) + 1
+```
+
+The same trick answers "longest subarray with sum k" (store the *first* index of each prefix value), "subarrays divisible by k" (store prefix mod k), and "equal numbers of 0s and 1s" (count 0 as −1, look for sum 0).
+
+### Difference arrays
+
+Many range updates, then one read of the whole result: hotel bookings per night, buses per minute, paint layers per metre. Make D one longer than the array. For "add *v* to [l, r]": `D[l] += v; D[r+1] -= v`. When the updates are done, a running total over D gives the final array.
+
+### 2D prefix sums
+
+S[i][j] = sum of the rectangle from (0,0) to (i−1, j−1). Build it with S[i][j] = grid[i−1][j−1] + S[i−1][j] + S[i][j−1] − S[i−1][j−1] (inclusion–exclusion: the top-left block was added twice). Then the rectangle (r1,c1)..(r2,c2) sums to S[r2+1][c2+1] − S[r1][c2+1] − S[r2+1][c1] + S[r1][c1].
+
+<Callout kind="interview" title="When to reach for prefix sums">
+"Sum of a range", "how many subarrays sum to", "equal number of", "divisible by", "after all these range updates": these phrases point here. If the question also says "and the array changes between queries", plain prefix sums are too slow to rebuild; that's a Fenwick or segment tree (Range structures line).
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Counting subarrays that sum to k
+
+<Viz kind="prefix-count" args="1 2 1 -1 2 1 | 3" caption="Each step adds the next number to the running total, then asks the map how many earlier totals were exactly total − k: each one marks the start of a subarray summing to k that ends here. Try 3 4 7 2 -3 1 4 2 | 7." />
+
+## <span class="sec-tag">The code</span>Prefix sums and the hash map trick
+
+<Code title="1. Range sums and subarrays summing to k">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+// a tiny hash map from long long to count, open addressing
+#define CAP 4096
+long long keys[CAP]; int vals[CAP]; char used[CAP];
+static int *slot(long long k) {
+    unsigned long long h = (unsigned long long)k * 11400714819323198485ull;
+    int i = h >> 52;
+    while (used[i] && keys[i] != k) i = (i + 1) % CAP;
+    if (!used[i]) { used[i] = 1; keys[i] = k; vals[i] = 0; }
+    return &vals[i];
+}
+
+int count_sum_k(const int *a, int n, long long k) {
+    for (int i = 0; i < CAP; i++) used[i] = 0;
+    long long total = 0;
+    int count = 0;
+    (*slot(0))++;                              // the empty prefix
+    for (int i = 0; i < n; i++) {
+        total += a[i];
+        count += *slot(total - k);
+        (*slot(total))++;
+    }
+    return count;
+}
+
+int main(void) {
+    int a[] = {3, -1, 4, 1, -5, 9, 2, -6};
+    int n = 8;
+    long long P[9] = {0};
+    for (int i = 0; i < n; i++) P[i + 1] = P[i] + a[i];
+    printf("prefix:");
+    for (int i = 0; i <= n; i++) printf(" %lld", P[i]);
+    printf("\n");
+    int q[][2] = {{0, 7}, {2, 4}, {5, 5}, {3, 6}};
+    for (int i = 0; i < 4; i++)
+        printf("sum a[%d..%d] = %lld\n", q[i][0], q[i][1], P[q[i][1] + 1] - P[q[i][0]]);
+    int b[] = {1, 2, 1, -1, 2, 1};
+    printf("subarrays of b summing to 3: %d\n", count_sum_k(b, 6, 3));
+    printf("subarrays of a summing to 5: %d\n", count_sum_k(a, n, 5));
+    int z[] = {0, 0, 0, 0};
+    printf("subarrays of four zeros summing to 0: %d\n", count_sum_k(z, 4, 0));
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <unordered_map>
+#include <vector>
+using namespace std;
+
+int count_sum_k(const vector<int>& a, long long k) {
+    unordered_map<long long, int> seen{{0, 1}};   // the empty prefix
+    long long total = 0;
+    int count = 0;
+    for (int x : a) {
+        total += x;
+        auto it = seen.find(total - k);
+        if (it != seen.end()) count += it->second;
+        seen[total]++;
+    }
+    return count;
+}
+
+int main() {
+    vector<int> a = {3, -1, 4, 1, -5, 9, 2, -6};
+    vector<long long> P(a.size() + 1, 0);
+    for (size_t i = 0; i < a.size(); i++) P[i + 1] = P[i] + a[i];
+    printf("prefix:");
+    for (long long p : P) printf(" %lld", p);
+    printf("\n");
+    for (auto [l, r] : {pair{0, 7}, {2, 4}, {5, 5}, {3, 6}})
+        printf("sum a[%d..%d] = %lld\n", l, r, P[r + 1] - P[l]);
+    printf("subarrays of b summing to 3: %d\n", count_sum_k({1, 2, 1, -1, 2, 1}, 3));
+    printf("subarrays of a summing to 5: %d\n", count_sum_k(a, 5));
+    printf("subarrays of four zeros summing to 0: %d\n", count_sum_k({0, 0, 0, 0}, 0));
+}
+```
+
+```python
+from collections import defaultdict
+from itertools import accumulate
+
+
+def count_sum_k(a, k):
+    seen = defaultdict(int)
+    seen[0] = 1                         # the empty prefix
+    total = count = 0
+    for x in a:
+        total += x
+        count += seen[total - k]
+        seen[total] += 1
+    return count
+
+
+a = [3, -1, 4, 1, -5, 9, 2, -6]
+P = [0, *accumulate(a)]
+print("prefix:", *P)
+for l, r in [(0, 7), (2, 4), (5, 5), (3, 6)]:
+    print(f"sum a[{l}..{r}] = {P[r + 1] - P[l]}")
+print("subarrays of b summing to 3:", count_sum_k([1, 2, 1, -1, 2, 1], 3))
+print("subarrays of a summing to 5:", count_sum_k(a, 5))
+print("subarrays of four zeros summing to 0:", count_sum_k([0, 0, 0, 0], 0))
+```
+
+```text
+prefix: 0 3 2 6 7 2 11 13 7
+sum a[0..7] = 7
+sum a[2..4] = 0
+sum a[5..5] = 9
+sum a[3..6] = 7
+subarrays of b summing to 3: 5
+subarrays of a summing to 5: 4
+subarrays of four zeros summing to 0: 10
+```
+
+</Code>
+
+Four zeros have 4 + 3 + 2 + 1 = 10 subarrays, all summing to 0: the map counts every one, which a sliding window could not.
+
+The second program runs a booking counter with a difference array (rooms booked each night after many bookings) and a 2D prefix sum over a small grid.
+
+<Code title="2. Difference array bookings and 2D rectangle sums">
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    // bookings: first night, last night, rooms
+    int book[][3] = {{1, 3, 10}, {2, 5, 20}, {2, 2, 25}, {4, 6, 5}, {0, 0, 7}};
+    int nights = 7;
+    long long D[8] = {0};
+    for (int i = 0; i < 5; i++) {
+        D[book[i][0]] += book[i][2];
+        D[book[i][1] + 1] -= book[i][2];
+    }
+    long long run = 0;
+    printf("rooms per night:");
+    for (int i = 0; i < nights; i++) { run += D[i]; printf(" %lld", run); }
+    printf("\n");
+
+    int g[4][5] = {{3, 0, 1, 4, 2}, {5, 6, 3, 2, 1}, {1, 2, 0, 1, 5}, {4, 1, 0, 1, 7}};
+    long long S[5][6] = {{0}};
+    for (int i = 1; i <= 4; i++)
+        for (int j = 1; j <= 5; j++)
+            S[i][j] = g[i - 1][j - 1] + S[i - 1][j] + S[i][j - 1] - S[i - 1][j - 1];
+    int q[][4] = {{1, 1, 2, 3}, {0, 0, 3, 4}, {2, 2, 2, 2}, {1, 0, 3, 1}};
+    for (int k = 0; k < 4; k++) {
+        int r1 = q[k][0], c1 = q[k][1], r2 = q[k][2], c2 = q[k][3];
+        long long s = S[r2 + 1][c2 + 1] - S[r1][c2 + 1] - S[r2 + 1][c1] + S[r1][c1];
+        printf("rectangle (%d,%d)-(%d,%d) sums to %lld\n", r1, c1, r2, c2, s);
+    }
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+int main() {
+    struct Booking { int first, last, rooms; };
+    vector<Booking> book = {{1, 3, 10}, {2, 5, 20}, {2, 2, 25}, {4, 6, 5}, {0, 0, 7}};
+    int nights = 7;
+    vector<long long> D(nights + 1, 0);
+    for (auto b : book) { D[b.first] += b.rooms; D[b.last + 1] -= b.rooms; }
+    long long run = 0;
+    printf("rooms per night:");
+    for (int i = 0; i < nights; i++) { run += D[i]; printf(" %lld", run); }
+    printf("\n");
+
+    vector<vector<int>> g = {{3, 0, 1, 4, 2}, {5, 6, 3, 2, 1}, {1, 2, 0, 1, 5}, {4, 1, 0, 1, 7}};
+    int R = g.size(), C = g[0].size();
+    vector<vector<long long>> S(R + 1, vector<long long>(C + 1, 0));
+    for (int i = 1; i <= R; i++)
+        for (int j = 1; j <= C; j++)
+            S[i][j] = g[i - 1][j - 1] + S[i - 1][j] + S[i][j - 1] - S[i - 1][j - 1];
+    auto rect = [&](int r1, int c1, int r2, int c2) {
+        return S[r2 + 1][c2 + 1] - S[r1][c2 + 1] - S[r2 + 1][c1] + S[r1][c1];
+    };
+    int q[][4] = {{1, 1, 2, 3}, {0, 0, 3, 4}, {2, 2, 2, 2}, {1, 0, 3, 1}};
+    for (auto& t : q)
+        printf("rectangle (%d,%d)-(%d,%d) sums to %lld\n", t[0], t[1], t[2], t[3], rect(t[0], t[1], t[2], t[3]));
+}
+```
+
+```python
+bookings = [(1, 3, 10), (2, 5, 20), (2, 2, 25), (4, 6, 5), (0, 0, 7)]   # first, last, rooms
+nights = 7
+D = [0] * (nights + 1)
+for first, last, rooms in bookings:
+    D[first] += rooms
+    D[last + 1] -= rooms
+run, per_night = 0, []
+for i in range(nights):
+    run += D[i]
+    per_night.append(run)
+print("rooms per night:", *per_night)
+
+g = [[3, 0, 1, 4, 2], [5, 6, 3, 2, 1], [1, 2, 0, 1, 5], [4, 1, 0, 1, 7]]
+R, C = len(g), len(g[0])
+S = [[0] * (C + 1) for _ in range(R + 1)]
+for i in range(1, R + 1):
+    for j in range(1, C + 1):
+        S[i][j] = g[i - 1][j - 1] + S[i - 1][j] + S[i][j - 1] - S[i - 1][j - 1]
+
+
+def rect(r1, c1, r2, c2):
+    return S[r2 + 1][c2 + 1] - S[r1][c2 + 1] - S[r2 + 1][c1] + S[r1][c1]
+
+
+for r1, c1, r2, c2 in [(1, 1, 2, 3), (0, 0, 3, 4), (2, 2, 2, 2), (1, 0, 3, 1)]:
+    print(f"rectangle ({r1},{c1})-({r2},{c2}) sums to {rect(r1, c1, r2, c2)}")
+```
+
+```text
+rooms per night: 7 10 55 30 25 25 5
+rectangle (1,1)-(2,3) sums to 14
+rectangle (0,0)-(3,4) sums to 49
+rectangle (2,2)-(2,2) sums to 0
+rectangle (1,0)-(3,1) sums to 19
+```
+
+</Code>
+
+## <span class="sec-tag">Costs at a glance</span>Range questions
+
+| Task | Naive | With prefix sums |
+|---|---|---|
+| *q* range sums on *n* items | O(*n q*) | O(*n* + *q*) |
+| count subarrays with sum *k* | O(*n*²) | O(*n*) expected, hash map |
+| *u* range updates, then read all | O(*n u*) | O(*n* + *u*) with a difference array |
+| rectangle sums on an R × C grid | O(R C) each | O(1) each after O(R C) build |
+| range sums while values change | O(1) update, O(*n*) query | needs a Fenwick or segment tree |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="The balance point">
+
+Write `pivot_index(nums)` returning the smallest index `i` where the sum of everything to the left of `i` equals the sum of everything to the right (both exclude `nums[i]`; an empty side sums to 0), or −1 if there isn't one. Aim for O(*n*): one total, then a running left sum.
+
+```python
+def pivot_index(nums):
+    for i in range(len(nums)):
+        if sum(nums[:i]) == sum(nums[i + 1:]):
+            return i
+    return -1
+```
+
+```python
+pivot_index([1, 7, 3, 6, 5, 6]) ==> 3
+pivot_index([1, 2, 3]) ==> -1
+pivot_index([2, 1, -1]) ==> 0
+pivot_index([0]) ==> 0
+pivot_index([-1, -1, 0, 1, 1, 0]) ==> 5
+big = [1] * 200000 + [5] + [1] * 200000
+pivot_index(big) ==> 200000
+```
+
+<details>
+<summary>Solution</summary>
+
+The right side is total − left − nums[i]. Walk once, keeping `left`.
+
+<Code title="The balance point: solution">
+
+```c
+#include <stdio.h>
+
+int pivot_index(const int *a, int n) {
+    long long total = 0, left = 0;
+    for (int i = 0; i < n; i++) total += a[i];
+    for (int i = 0; i < n; i++) {
+        if (left == total - left - a[i]) return i;
+        left += a[i];
+    }
+    return -1;
+}
+
+int main(void) {
+    int a[] = {1, 7, 3, 6, 5, 6}, b[] = {-1, -1, 0, 1, 1, 0};
+    printf("%d %d\n", pivot_index(a, 6), pivot_index(b, 6));
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <numeric>
+#include <vector>
+using namespace std;
+
+int pivot_index(const vector<int>& a) {
+    long long total = accumulate(a.begin(), a.end(), 0LL), left = 0;
+    for (size_t i = 0; i < a.size(); i++) {
+        if (left == total - left - a[i]) return i;
+        left += a[i];
+    }
+    return -1;
+}
+
+int main() { printf("%d %d\n", pivot_index({1, 7, 3, 6, 5, 6}), pivot_index({-1, -1, 0, 1, 1, 0})); }
+```
+
+```python
+def pivot_index(nums):
+    total, left = sum(nums), 0
+    for i, x in enumerate(nums):
+        if left == total - left - x:
+            return i
+        left += x
+    return -1
+
+
+print(pivot_index([1, 7, 3, 6, 5, 6]), pivot_index([-1, -1, 0, 1, 1, 0]))
+```
+
+```text
+3 5
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="Divisible stretches">
+
+Write `count_divisible(nums, k)` returning how many non-empty subarrays have a sum divisible by `k` (`k ≥ 1`; numbers may be negative). Two prefixes with the same remainder mod `k` bound such a subarray.
+
+```python
+def count_divisible(nums, k):
+    count = 0
+    for i in range(len(nums)):
+        s = 0
+        for j in range(i, len(nums)):
+            s += nums[j]
+            if s % k == 0:
+                count += 1
+    return count
+```
+
+```python
+count_divisible([4, 5, 0, -2, -3, 1], 5) ==> 7
+count_divisible([5], 9) ==> 0
+count_divisible([3, 3, 3], 3) ==> 6
+count_divisible([-1, 2, 9], 2) ==> 2
+count_divisible([7, -7, 7], 1) ==> 6
+big = [(i * 7919) % 101 - 50 for i in range(60000)]
+count_divisible(big, 13) ==> 158244275
+```
+
+<details>
+<summary>Solution</summary>
+
+Count remainders of prefix sums, starting with remainder 0 seen once. Each new prefix pairs with every earlier prefix of the same remainder. In C and C++ fix negative remainders with `((t % k) + k) % k`; Python's `%` already returns a non-negative result for positive `k`.
+
+<Code title="Divisible stretches: solution">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+long long count_divisible(const int *a, int n, int k) {
+    long long *seen = calloc(k, sizeof *seen), count = 0;
+    long long total = 0;
+    seen[0] = 1;
+    for (int i = 0; i < n; i++) {
+        total += a[i];
+        int r = (int)(((total % k) + k) % k);
+        count += seen[r]++;
+    }
+    free(seen);
+    return count;
+}
+
+int main(void) {
+    int a[] = {4, 5, 0, -2, -3, 1};
+    printf("%lld\n", count_divisible(a, 6, 5));
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+long long count_divisible(const vector<int>& a, int k) {
+    vector<long long> seen(k, 0);
+    seen[0] = 1;
+    long long total = 0, count = 0;
+    for (int x : a) {
+        total += x;
+        count += seen[((total % k) + k) % k]++;
+    }
+    return count;
+}
+
+int main() { printf("%lld\n", count_divisible({4, 5, 0, -2, -3, 1}, 5)); }
+```
+
+```python
+def count_divisible(nums, k):
+    seen = [0] * k
+    seen[0] = 1
+    total = count = 0
+    for x in nums:
+        total += x
+        r = total % k
+        count += seen[r]
+        seen[r] += 1
+    return count
+
+
+print(count_divisible([4, 5, 0, -2, -3, 1], 5))
+```
+
+```text
+7
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Seats per flight">
+
+Flights are numbered 1 to `n`. Each booking `(first, last, seats)` reserves `seats` on every flight from `first` to `last` inclusive. Write `seats_per_flight(bookings, n)` returning a list of `n` totals. With up to 200,000 bookings over long ranges, use a difference array.
+
+```python
+def seats_per_flight(bookings, n):
+    out = [0] * n
+    for first, last, seats in bookings:
+        for f in range(first, last + 1):
+            out[f - 1] += seats
+    return out
+```
+
+```python
+seats_per_flight([(1, 2, 10), (2, 3, 20), (2, 5, 25)], 5) ==> [10, 55, 45, 25, 25]
+seats_per_flight([(1, 2, 10), (2, 2, 15)], 2) ==> [10, 25]
+seats_per_flight([], 3) ==> [0, 0, 0]
+seats_per_flight([(3, 3, 4), (1, 3, 1)], 4) ==> [1, 1, 5, 0]
+big = [(1, 100000, 1)] * 100000
+r = seats_per_flight(big, 100000)
+(r[0], r[-1], sum(r)) ==> (100000, 100000, 10000000000)
+```
+
+<details>
+<summary>Solution</summary>
+
+Add at `first − 1`, subtract at `last` (0-based), then one running total. O(*n* + bookings).
+
+<Code title="Seats per flight: solution">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+long long *seats_per_flight(int (*b)[3], int nb, int n) {
+    long long *d = calloc(n + 1, sizeof *d);
+    for (int i = 0; i < nb; i++) { d[b[i][0] - 1] += b[i][2]; d[b[i][1]] -= b[i][2]; }
+    for (int i = 1; i < n; i++) d[i] += d[i - 1];
+    return d;                                  // the first n entries are the answer
+}
+
+int main(void) {
+    int b[][3] = {{1, 2, 10}, {2, 3, 20}, {2, 5, 25}};
+    long long *r = seats_per_flight(b, 3, 5);
+    for (int i = 0; i < 5; i++) printf("%lld ", r[i]);
+    printf("\n");
+    free(r);
+    return 0;
+}
+```
+
+```cpp
+#include <array>
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+vector<long long> seats_per_flight(const vector<array<int, 3>>& bookings, int n) {
+    vector<long long> d(n + 1, 0);
+    for (auto [first, last, seats] : bookings) { d[first - 1] += seats; d[last] -= seats; }
+    for (int i = 1; i < n; i++) d[i] += d[i - 1];
+    d.pop_back();
+    return d;
+}
+
+int main() {
+    for (long long x : seats_per_flight({{1, 2, 10}, {2, 3, 20}, {2, 5, 25}}, 5)) printf("%lld ", x);
+    printf("\n");
+}
+```
+
+```python
+from itertools import accumulate
+
+
+def seats_per_flight(bookings, n):
+    d = [0] * (n + 1)
+    for first, last, seats in bookings:
+        d[first - 1] += seats
+        d[last] -= seats
+    return list(accumulate(d[:n]))
+
+
+print(*seats_per_flight([(1, 2, 10), (2, 3, 20), (2, 5, 25)], 5), "")
+```
+
+```text
+10 55 45 25 25 
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'With P[0] = 0 and P[i+1] = P[i] + a[i], the sum of a[l..r] inclusive is...', o:['P[r] − P[l]','P[r+1] − P[l]','P[r+1] − P[l+1]','P[r] − P[l−1]'], a:1, w:'P[r+1] covers a[0..r]; subtract P[l], which covers a[0..l−1].'},
+{q:'Why start the hash map for "subarrays summing to k" with {0: 1}?', o:['To avoid a KeyError','So subarrays that start at index 0 are counted','Because k could be 0','It makes the loop faster'], a:1, w:'A subarray a[0..r] has sum P[r+1] − P[0], and P[0] = 0 is the empty prefix.'},
+{q:'To add 5 to positions 2..6 with a difference array D, you do...', o:['D[2] += 5 and D[6] −= 5','D[2] += 5 and D[7] −= 5','D[1] += 5 and D[6] −= 5','add 5 to D[2..6]'], a:1, w:'The running total picks up +5 at index 2 and drops it again at 7, just after the range ends.'},
+{q:'The 2D rectangle formula subtracts two strips and adds S[r1][c1] back. Why add it back?', o:['It is the answer','The top-left block was subtracted twice','To handle negative numbers','To avoid overflow'], a:1, w:'Inclusion–exclusion: both strips contain the top-left block.'},
+{q:'Prefix sums are the wrong tool when...', o:['numbers are negative','you need the sum of many ranges','values keep changing between queries','the array is very long'], a:2, w:'Each change would force an O(n) rebuild. Fenwick and segment trees handle updates in O(log n).'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Longest balanced stretch.** A string of `0`s and `1`s. Find the longest substring with equal numbers of each in O(*n*).
+
+<details>
+<summary>Answer</summary>
+
+Count `1` as +1 and `0` as −1. A balanced substring has sum 0, so two equal prefix values bound one. Store the *first* index where each prefix value appears (starting with value 0 at index −1); at each position, if the value has been seen, the length is `i − first[value]`. Keep the maximum.
+
+</details>
+
+**2. Product of everything else.** For each index, the product of all other numbers, without division, in O(*n*).
+
+<details>
+<summary>Answer</summary>
+
+Prefix products from the left and suffix products from the right: answer[i] = left[i] × right[i], where left[i] is the product of a[0..i−1] and right[i] of a[i+1..]. You can do it with one output array: fill it with left products, then multiply in a running right product walking backwards.
+
+</details>
+
+**3. Difference arrays in 2D.** How would you add *v* to every cell of a rectangle (r1,c1)..(r2,c2) in O(1), many times, and then read the grid?
+
+<details>
+<summary>Answer</summary>
+
+Mark four corners: D[r1][c1] += v, D[r1][c2+1] −= v, D[r2+1][c1] −= v, D[r2+1][c2+1] += v. At the end, take 2D prefix sums of D (rows then columns, or the inclusion–exclusion formula). Each cell then holds the total of every rectangle covering it.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+The 2D prefix sum was a taste of grids. Next stop: matrices and grids in their own right, how they sit in memory, walking neighbours, spirals and rotations.

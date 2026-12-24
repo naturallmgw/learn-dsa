@@ -1,0 +1,724 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Arrays and dynamic arrays"
+module: b1
+meta: about 50 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "The array is the most important data structure there is: a block of equal-sized slots side by side in memory, so any slot can be found with one multiplication. This stop covers why indexing is O(1), why inserting in the middle is O(n), how static arrays differ in C, C++ and Python, and builds a complete dynamic array in all three languages."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>Slots side by side
+
+<Fig name="b1-array" wide caption="<b>Top:</b> an array of 4-byte ints starting at address 1000. Slot <i>i</i> lives at 1000 + 4<i>i</i>, so reaching any slot is one multiply and one add, whatever its index. <b>Bottom:</b> inserting 7 at index 2 means shifting every later item one place right first: the cost grows with the number of items after the insertion point." />
+
+Three ideas carry this stop:
+
+1. **Indexing is O(1) because of arithmetic.** All slots have the same size and sit next to each other, so the address of slot *i* is `base + i × size`. No searching is involved, whether *i* is 3 or 3 million.
+2. **Inserting or deleting in the middle is O(*n*).** There are no gaps in an array, so making room or closing a gap means moving every item after it. At the end it's O(1); at the front it's the full *n*.
+3. **A dynamic array is a static array plus spare room.** It tracks size and capacity and moves to a bigger block when full (the amortised analysis stop showed why that's still O(1) per append). `std::vector` and Python's `list` are dynamic arrays.
+
+## <span class="sec-tag">The idea</span>What an array can and can't do cheaply
+
+### Operations and their costs
+
+| Operation | Cost | Why |
+|---|---|---|
+| read or write `a[i]` | O(1) | address arithmetic |
+| append at the end (dynamic) | O(1) amortised | spare capacity; occasional resize |
+| remove from the end | O(1) | just shrink the size |
+| insert or remove at index *i* | O(*n* − *i*) | shift the items after *i* |
+| insert or remove at the front | O(*n*) | shift everything |
+| search for a value (unsorted) | O(*n*) | check each slot |
+| search in a sorted array | O(log *n*) | binary search |
+
+### Static arrays in each language
+
+- **C**: `int a[10];` has a fixed size known at compile time (or a variable-length array, best avoided). An array doesn't know its own length: pass the length alongside it. Indexing past the end isn't checked; it's undefined behaviour and a classic security bug. For a size chosen at run time, `malloc(n * sizeof(int))`.
+- **C++**: `std::array<int, 10>` is a fixed array that knows its size; `a.at(i)` checks bounds, `a[i]` doesn't. `std::vector<int>` is the dynamic array and is what you'll use almost always.
+- **Python**: `list` is the dynamic array (of references). Indexing checks bounds and allows negatives (`a[-1]` is the last item). The `array` module and NumPy store raw numbers compactly when memory or speed matters.
+
+### Inserting and deleting by shifting
+
+To insert `x` at index *i* in an array holding *n* items (with room for one more): move items *n* − 1 down to *i* one place right (starting from the end, so nothing is overwritten), then write `x` at *i*. Deleting at *i* moves items *i* + 1 up to *n* − 1 one place left. In C this is a loop or `memmove`; C++ has `v.insert(it, x)` and `v.erase(it)`; Python has `lst.insert(i, x)` and `del lst[i]`. They're all O(*n*), however short they look.
+
+### When order doesn't matter: swap-remove
+
+If the array is just a bag of items, delete at *i* in O(1) by copying the **last** item into slot *i* and shrinking by one. Games use this all the time to remove entities.
+
+### Two-dimensional arrays
+
+A grid with *R* rows and *C* columns can be stored as one block with `a[r * C + c]` (row-major), which is what C's `int a[R][C]` does. The Matrices and grids stop covers this properly.
+
+<Callout kind="warn" title="Off by one">
+Valid indexes run from 0 to <i>n</i> − 1. Loops are <code>for (i = 0; i &lt; n; i++)</code>, never <code>i &lt;= n</code>. When shifting right to insert, loop from the end down; when shifting left to delete, loop from <i>i</i> upwards. Getting either direction backwards overwrites data you haven't moved yet.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Shifting to insert and delete
+
+<Viz kind="array-insert" args="3 8 1 9 4 | insert 2 7" caption="Write the array, then an operation: insert INDEX VALUE, delete INDEX, or swapremove INDEX. Each step moves one item. Compare delete 0 with swapremove 0 on the same array." />
+
+## <span class="sec-tag">The code</span>A static array by hand, then a full dynamic array
+
+The first program does the shifting by hand on a fixed-size array and counts the moves, so you can see the cost of position: inserting at the end moves nothing, at the front moves everything.
+
+<Code title="1. Insert and delete by shifting, counting moves">
+
+```c
+#include <stdio.h>
+
+#define CAP 16
+int a[CAP], n = 0;
+
+int insert_at(int i, int x) {            // returns how many items moved
+    int moved = 0;
+    for (int k = n; k > i; k--) { a[k] = a[k - 1]; moved++; }   // from the end down
+    a[i] = x;
+    n++;
+    return moved;
+}
+
+int delete_at(int i) {
+    int moved = 0;
+    for (int k = i; k < n - 1; k++) { a[k] = a[k + 1]; moved++; }  // from i up
+    n--;
+    return moved;
+}
+
+void show(const char *what, int moved) {
+    printf("%-18s moved %d: [", what, moved);
+    for (int i = 0; i < n; i++) printf(i ? ", %d" : "%d", a[i]);
+    printf("]\n");
+}
+
+int main(void) {
+    for (int x = 10; x <= 50; x += 10) a[n++] = x;
+    show("start", 0);
+    show("insert 99 at end", insert_at(n, 99));
+    show("insert 7 at 2", insert_at(2, 7));
+    show("insert 1 at front", insert_at(0, 1));
+    show("delete index 3", delete_at(3));
+    show("delete front", delete_at(0));
+    show("delete end", delete_at(n - 1));
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+vector<int> a = {10, 20, 30, 40, 50};
+
+// vector::insert and erase shift for us; size() - i items move each time
+int insert_at(size_t i, int x) { int moved = a.size() - i; a.insert(a.begin() + i, x); return moved; }
+int delete_at(size_t i) { int moved = a.size() - 1 - i; a.erase(a.begin() + i); return moved; }
+
+void show(const char* what, int moved) {
+    printf("%-18s moved %d: [", what, moved);
+    for (size_t i = 0; i < a.size(); i++) printf(i ? ", %d" : "%d", a[i]);
+    printf("]\n");
+}
+
+int main() {
+    show("start", 0);
+    show("insert 99 at end", insert_at(a.size(), 99));
+    show("insert 7 at 2", insert_at(2, 7));
+    show("insert 1 at front", insert_at(0, 1));
+    show("delete index 3", delete_at(3));
+    show("delete front", delete_at(0));
+    show("delete end", delete_at(a.size() - 1));
+}
+```
+
+```python
+a = [10, 20, 30, 40, 50]
+
+
+def insert_at(i, x):          # list.insert shifts for us; len(a) - i items move
+    moved = len(a) - i
+    a.insert(i, x)
+    return moved
+
+
+def delete_at(i):
+    moved = len(a) - 1 - i
+    del a[i]
+    return moved
+
+
+def show(what, moved):
+    print(f"{what:<18} moved {moved}: [{', '.join(map(str, a))}]")
+
+
+show("start", 0)
+show("insert 99 at end", insert_at(len(a), 99))
+show("insert 7 at 2", insert_at(2, 7))
+show("insert 1 at front", insert_at(0, 1))
+show("delete index 3", delete_at(3))
+show("delete front", delete_at(0))
+show("delete end", delete_at(len(a) - 1))
+```
+
+```text
+start              moved 0: [10, 20, 30, 40, 50]
+insert 99 at end   moved 0: [10, 20, 30, 40, 50, 99]
+insert 7 at 2      moved 4: [10, 20, 7, 30, 40, 50, 99]
+insert 1 at front  moved 7: [1, 10, 20, 7, 30, 40, 50, 99]
+delete index 3     moved 4: [1, 10, 20, 30, 40, 50, 99]
+delete front       moved 6: [10, 20, 30, 40, 50, 99]
+delete end         moved 0: [10, 20, 30, 40, 50]
+```
+
+</Code>
+
+The second program is a complete dynamic array of ints with bounds checking: `push`, `pop`, `get`, `set`, `insert`, `erase` and `swap_remove`. In C it's a struct and functions; in C++ a small class template with an owned buffer; in Python a class over a fixed-size list. It's what `std::vector` and `list` do inside, minus a lot of polish.
+
+<Code title="2. A dynamic array from scratch">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+typedef struct { int *data; size_t size, cap; } Vec;
+
+void vec_init(Vec *v) { v->size = 0; v->cap = 4; v->data = malloc(v->cap * sizeof *v->data); }
+void vec_free(Vec *v) { free(v->data); v->data = NULL; v->size = v->cap = 0; }
+
+static void reserve(Vec *v, size_t cap) {
+    int *d = realloc(v->data, cap * sizeof *d);      // realloc copies into the new block
+    if (!d) { fprintf(stderr, "out of memory\n"); exit(1); }
+    v->data = d; v->cap = cap;
+}
+void push(Vec *v, int x) { if (v->size == v->cap) reserve(v, v->cap * 2); v->data[v->size++] = x; }
+int pop(Vec *v) { return v->data[--v->size]; }
+int get(const Vec *v, size_t i) {
+    if (i >= v->size) { fprintf(stderr, "index %zu out of range\n", i); exit(1); }
+    return v->data[i];
+}
+void insert(Vec *v, size_t i, int x) {
+    if (v->size == v->cap) reserve(v, v->cap * 2);
+    for (size_t k = v->size; k > i; k--) v->data[k] = v->data[k - 1];
+    v->data[i] = x; v->size++;
+}
+void erase(Vec *v, size_t i) {
+    for (size_t k = i; k + 1 < v->size; k++) v->data[k] = v->data[k + 1];
+    v->size--;
+}
+void swap_remove(Vec *v, size_t i) { v->data[i] = v->data[--v->size]; }
+
+void print(const Vec *v) {
+    printf("size %zu cap %zu: [", v->size, v->cap);
+    for (size_t i = 0; i < v->size; i++) printf(i ? ", %d" : "%d", v->data[i]);
+    printf("]\n");
+}
+
+int main(void) {
+    Vec v; vec_init(&v);
+    for (int i = 1; i <= 6; i++) push(&v, i * i);
+    print(&v);
+    insert(&v, 0, -1);  print(&v);
+    erase(&v, 3);       print(&v);
+    swap_remove(&v, 1); print(&v);
+    printf("popped %d, v[2] = %d\n", pop(&v), get(&v, 2));
+    print(&v);
+    vec_free(&v);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <memory>
+#include <stdexcept>
+
+template <typename T>
+class Vec {
+    std::unique_ptr<T[]> data_ = std::make_unique<T[]>(4);
+    size_t size_ = 0, cap_ = 4;
+    void reserve(size_t cap) {
+        auto d = std::make_unique<T[]>(cap);
+        for (size_t i = 0; i < size_; i++) d[i] = std::move(data_[i]);
+        data_ = std::move(d); cap_ = cap;
+    }
+public:
+    size_t size() const { return size_; }
+    size_t capacity() const { return cap_; }
+    void push(T x) { if (size_ == cap_) reserve(cap_ * 2); data_[size_++] = std::move(x); }
+    T pop() { return std::move(data_[--size_]); }
+    T& at(size_t i) { if (i >= size_) throw std::out_of_range("index out of range"); return data_[i]; }
+    void insert(size_t i, T x) {
+        if (size_ == cap_) reserve(cap_ * 2);
+        for (size_t k = size_; k > i; k--) data_[k] = std::move(data_[k - 1]);
+        data_[i] = std::move(x); size_++;
+    }
+    void erase(size_t i) { for (size_t k = i; k + 1 < size_; k++) data_[k] = std::move(data_[k + 1]); size_--; }
+    void swap_remove(size_t i) { data_[i] = std::move(data_[--size_]); }
+    void print() {
+        printf("size %zu cap %zu: [", size_, cap_);
+        for (size_t i = 0; i < size_; i++) printf(i ? ", %d" : "%d", data_[i]);
+        printf("]\n");
+    }
+};
+
+int main() {
+    Vec<int> v;
+    for (int i = 1; i <= 6; i++) v.push(i * i);
+    v.print();
+    v.insert(0, -1);  v.print();
+    v.erase(3);       v.print();
+    v.swap_remove(1); v.print();
+    int p = v.pop();
+    printf("popped %d, v[2] = %d\n", p, v.at(2));
+    v.print();
+}
+```
+
+```python
+class Vec:
+    def __init__(self):
+        self._data = [None] * 4          # a fixed block that we grow ourselves
+        self._size = 0
+
+    def __len__(self):
+        return self._size
+
+    def _reserve(self, cap):
+        d = [None] * cap
+        d[:self._size] = self._data[:self._size]
+        self._data = d
+
+    def push(self, x):
+        if self._size == len(self._data):
+            self._reserve(2 * len(self._data))
+        self._data[self._size] = x
+        self._size += 1
+
+    def pop(self):
+        self._size -= 1
+        return self._data[self._size]
+
+    def get(self, i):
+        if not 0 <= i < self._size:
+            raise IndexError("index out of range")
+        return self._data[i]
+
+    def insert(self, i, x):
+        if self._size == len(self._data):
+            self._reserve(2 * len(self._data))
+        for k in range(self._size, i, -1):
+            self._data[k] = self._data[k - 1]
+        self._data[i] = x
+        self._size += 1
+
+    def erase(self, i):
+        for k in range(i, self._size - 1):
+            self._data[k] = self._data[k + 1]
+        self._size -= 1
+
+    def swap_remove(self, i):
+        self._size -= 1
+        self._data[i] = self._data[self._size]
+
+    def print(self):
+        items = ", ".join(str(self._data[i]) for i in range(self._size))
+        print(f"size {self._size} cap {len(self._data)}: [{items}]")
+
+
+v = Vec()
+for i in range(1, 7):
+    v.push(i * i)
+v.print()
+v.insert(0, -1); v.print()
+v.erase(3); v.print()
+v.swap_remove(1); v.print()
+p = v.pop()
+print(f"popped {p}, v[2] = {v.get(2)}")
+v.print()
+```
+
+```text
+size 6 cap 8: [1, 4, 9, 16, 25, 36]
+size 7 cap 8: [-1, 1, 4, 9, 16, 25, 36]
+size 6 cap 8: [-1, 1, 4, 16, 25, 36]
+size 5 cap 8: [-1, 36, 4, 16, 25]
+popped 25, v[2] = 4
+size 4 cap 8: [-1, 36, 4, 16]
+```
+
+</Code>
+
+<Callout kind="lang">
+C's <code>realloc</code> may grow the block where it is or move it, copying the contents for you; any pointer into the old block is then invalid. C++ uses <code>std::move</code> when relocating so that expensive items (strings, vectors) are moved, not copied. Python's list stores references, so "moving" an item is just copying an 8-byte pointer.
+</Callout>
+
+## <span class="sec-tag">Costs at a glance</span>The standard dynamic arrays
+
+| | C (by hand) | C++ `std::vector` | Python `list` |
+|---|---|---|---|
+| index | `a[i]` (unchecked) | `v[i]`, `v.at(i)` checked | `a[i]` checked, negatives allowed |
+| append | your `push` | `push_back`, `emplace_back` | `append` |
+| remove last | `size--` | `pop_back` | `pop()` |
+| insert at *i* | shift loop or `memmove` | `insert(v.begin() + i, x)` | `insert(i, x)` |
+| remove at *i* | shift loop | `erase(v.begin() + i)` | `del a[i]`, `pop(i)` |
+| length | track it yourself | `size()` | `len(a)` |
+| reserve room | `malloc`/`realloc` | `reserve(n)` | (none; `[None] * n`) |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="Rotate in place">
+
+Write `rotate(nums, k)` that rotates the list right by `k` steps **in place** (modify `nums`, return nothing) using O(1) extra memory. `[1, 2, 3, 4, 5]` rotated by 2 becomes `[4, 5, 1, 2, 3]`. `k` may be larger than the length. The trick: reverse the whole list, then reverse the first `k` items and the rest separately.
+
+```python
+def rotate(nums, k):
+    for _ in range(k):                 # O(n * k): too slow for big k
+        nums.insert(0, nums.pop())
+```
+
+```python
+a = [1, 2, 3, 4, 5]; rotate(a, 2)
+a ==> [4, 5, 1, 2, 3]
+b = [1, 2]; rotate(b, 5)
+b ==> [2, 1]
+c = [7]; rotate(c, 3)
+c ==> [7]
+d = []; rotate(d, 4)
+d ==> []
+e = list(range(10)); rotate(e, 10)
+e ==> list(range(10))
+big = list(range(200000)); rotate(big, 123457)
+(big[0], big[123457], big[-1]) ==> (76543, 0, 76542)
+```
+
+<details>
+<summary>Solution</summary>
+
+Reduce `k` modulo the length first. Reversing everything puts the last `k` items at the front, but backwards; reversing each part fixes the order. Three reversals, O(*n*) time, O(1) extra memory.
+
+<Code title="Rotate in place: solution">
+
+```c
+#include <stdio.h>
+
+static void reverse(int *a, int lo, int hi) {         // reverse a[lo..hi]
+    while (lo < hi) { int t = a[lo]; a[lo++] = a[hi]; a[hi--] = t; }
+}
+
+void rotate(int *a, int n, int k) {
+    if (n == 0) return;
+    k %= n;
+    reverse(a, 0, n - 1);
+    reverse(a, 0, k - 1);
+    reverse(a, k, n - 1);
+}
+
+int main(void) {
+    int a[] = {1, 2, 3, 4, 5};
+    rotate(a, 5, 2);
+    for (int i = 0; i < 5; i++) printf("%d ", a[i]);
+    printf("\n");
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+void rotate_right(vector<int>& a, size_t k) {
+    if (a.empty()) return;
+    k %= a.size();
+    reverse(a.begin(), a.end());
+    reverse(a.begin(), a.begin() + k);
+    reverse(a.begin() + k, a.end());
+    // the library way: std::rotate(a.begin(), a.end() - k, a.end());
+}
+
+int main() {
+    vector<int> a = {1, 2, 3, 4, 5};
+    rotate_right(a, 2);
+    for (int x : a) printf("%d ", x);
+    printf("\n");
+}
+```
+
+```python
+def rotate(nums, k):
+    n = len(nums)
+    if n == 0:
+        return
+    k %= n
+
+    def rev(lo, hi):
+        while lo < hi:
+            nums[lo], nums[hi] = nums[hi], nums[lo]
+            lo, hi = lo + 1, hi - 1
+
+    rev(0, n - 1)
+    rev(0, k - 1)
+    rev(k, n - 1)
+
+
+a = [1, 2, 3, 4, 5]
+rotate(a, 2)
+print(*a, "")
+```
+
+```text
+4 5 1 2 3 
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="Remove a value in place">
+
+Write `remove_value(nums, val)` that removes every copy of `val` from `nums` **in place** and returns the new length `k`; the first `k` items of `nums` must be the kept values in their original order (what's after them doesn't matter). Don't create another list. Use two indices: one reading every item, one marking where the next kept item goes.
+
+```python
+def remove_value(nums, val):
+    while val in nums:          # each remove is O(n): O(n^2) overall
+        nums.remove(val)
+    return len(nums)
+```
+
+```python
+a = [3, 2, 2, 3]; k = remove_value(a, 3)
+(k, a[:k]) ==> (2, [2, 2])
+b = [0, 1, 2, 2, 3, 0, 4, 2]; k = remove_value(b, 2)
+(k, b[:k]) ==> (5, [0, 1, 3, 0, 4])
+c = []
+remove_value(c, 1) ==> 0
+d = [5, 5, 5]
+remove_value(d, 5) ==> 0
+big = [i % 3 for i in range(300000)]; k = remove_value(big, 0)
+(k, big[:4], len(big)) ==> (200000, [1, 2, 1, 2], 300000)
+```
+
+<details>
+<summary>Solution</summary>
+
+`write` points to the next slot for a kept value. Every value not equal to `val` is copied to `nums[write]`, and `write` moves on. Each item is read once and written at most once: O(*n*), O(1) extra memory. This "read pointer, write pointer" idea is the first two-pointer technique; the next stop has many more.
+
+<Code title="Remove a value in place: solution">
+
+```c
+#include <stdio.h>
+
+int remove_value(int *a, int n, int val) {
+    int write = 0;
+    for (int read = 0; read < n; read++)
+        if (a[read] != val) a[write++] = a[read];
+    return write;
+}
+
+int main(void) {
+    int b[] = {0, 1, 2, 2, 3, 0, 4, 2};
+    int k = remove_value(b, 8, 2);
+    for (int i = 0; i < k; i++) printf("%d ", b[i]);
+    printf("(k = %d)\n", k);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+size_t remove_value(vector<int>& a, int val) {
+    size_t write = 0;
+    for (int x : a)
+        if (x != val) a[write++] = x;
+    return write;
+    // the library does exactly this: std::remove(a.begin(), a.end(), val) - a.begin()
+}
+
+int main() {
+    vector<int> b = {0, 1, 2, 2, 3, 0, 4, 2};
+    size_t k = remove_value(b, 2);
+    for (size_t i = 0; i < k; i++) printf("%d ", b[i]);
+    printf("(k = %zu)\n", k);
+}
+```
+
+```python
+def remove_value(nums, val):
+    write = 0
+    for x in nums:
+        if x != val:
+            nums[write] = x
+            write += 1
+    return write
+
+
+b = [0, 1, 2, 2, 3, 0, 4, 2]
+k = remove_value(b, 2)
+print(*b[:k], f"(k = {k})")
+```
+
+```text
+0 1 3 0 4 (k = 5)
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Merge into the bigger array">
+
+`a` has length `m + n`: its first `m` items are sorted and the last `n` are spare slots (zeros). `b` holds `n` sorted items. Write `merge_into(a, m, b, n)` that merges `b` into `a` so all `m + n` items are sorted, **in place**, with O(1) extra memory. Hint: filling from the front would overwrite items of `a` you still need, so fill from the back, taking the larger of the two last items each time.
+
+```python
+def merge_into(a, m, b, n):
+    a[m:] = b                 # copies b in, but doesn't merge
+```
+
+```python
+a = [1, 2, 3, 0, 0, 0]; merge_into(a, 3, [2, 5, 6], 3)
+a ==> [1, 2, 2, 3, 5, 6]
+a = [1]; merge_into(a, 1, [], 0)
+a ==> [1]
+a = [0]; merge_into(a, 0, [1], 1)
+a ==> [1]
+a = [4, 5, 6, 0, 0, 0]; merge_into(a, 3, [1, 2, 3], 3)
+a ==> [1, 2, 3, 4, 5, 6]
+a = [2, 0]; merge_into(a, 1, [1], 1)
+a ==> [1, 2]
+import random; rng = random.Random(5); x = sorted(rng.randrange(1000) for _ in range(500)); y = sorted(rng.randrange(1000) for _ in range(300))
+a = x + [0] * 300; merge_into(a, 500, y, 300)
+a == sorted(x + y) ==> True
+```
+
+<details>
+<summary>Solution</summary>
+
+Three indices: `i` at the last real item of `a`, `j` at the last of `b`, `w` at the last slot. Put the larger of `a[i]` and `b[j]` at `w` and step back. When `b` runs out, the rest of `a` is already in place. Writes never overtake unread items of `a`, because `w` is always at least `i` + 1 while `b` has items left. O(*m* + *n*), O(1) extra.
+
+<Code title="Merge into the bigger array: solution">
+
+```c
+#include <stdio.h>
+
+void merge_into(int *a, int m, const int *b, int n) {
+    int i = m - 1, j = n - 1, w = m + n - 1;
+    while (j >= 0) {
+        if (i >= 0 && a[i] > b[j]) a[w--] = a[i--];
+        else a[w--] = b[j--];
+    }
+}
+
+int main(void) {
+    int a[] = {1, 2, 3, 0, 0, 0}, b[] = {2, 5, 6};
+    merge_into(a, 3, b, 3);
+    for (int k = 0; k < 6; k++) printf("%d ", a[k]);
+    printf("\n");
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+void merge_into(vector<int>& a, int m, const vector<int>& b, int n) {
+    int i = m - 1, j = n - 1, w = m + n - 1;
+    while (j >= 0) {
+        if (i >= 0 && a[i] > b[j]) a[w--] = a[i--];
+        else a[w--] = b[j--];
+    }
+}
+
+int main() {
+    vector<int> a = {1, 2, 3, 0, 0, 0};
+    merge_into(a, 3, {2, 5, 6}, 3);
+    for (int x : a) printf("%d ", x);
+    printf("\n");
+}
+```
+
+```python
+def merge_into(a, m, b, n):
+    i, j, w = m - 1, n - 1, m + n - 1
+    while j >= 0:
+        if i >= 0 and a[i] > b[j]:
+            a[w] = a[i]
+            i -= 1
+        else:
+            a[w] = b[j]
+            j -= 1
+        w -= 1
+
+
+a = [1, 2, 3, 0, 0, 0]
+merge_into(a, 3, [2, 5, 6], 3)
+print(*a, "")
+```
+
+```text
+1 2 2 3 5 6 
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'An int array starts at address 2000 and ints are 4 bytes. Where is a[25]?', o:['2025','2100','2104','2125'], a:1, w:'2000 + 25 × 4 = 2100.'},
+{q:'What does inserting at the front of a dynamic array of n items cost?', o:['O(1)','O(log n)','O(n)','O(1) amortised'], a:2, w:'Every existing item must shift one place to the right.'},
+{q:'When is swap-remove (copy the last item into the hole) a valid way to delete?', o:['Always','When the order of the items does not matter','Only for sorted arrays','Only in C'], a:1, w:'It is O(1) but changes the order: the last item jumps into the gap.'},
+{q:'In C, what happens if you read a[10] from int a[10]?', o:['You get 0','A run-time error is reported','Undefined behaviour: anything can happen','The array grows'], a:2, w:'C does no bounds checking. It may read a neighbour, crash, or seem to work; all are allowed.'},
+{q:'To insert at index i you shift items right. In which order must you move them?', o:['From index i upwards','From the last item downwards to i','Any order works','Middle first'], a:1, w:'Moving from the end first means each item is copied before its old slot is overwritten.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Costs.** A Python program builds a list of 100,000 items with `lst.insert(0, x)` for each new item. Roughly how many item moves happen? How would you build the same list cheaply?
+
+<details>
+<summary>Answer</summary>
+
+Insert number *k* shifts *k* existing items, so the total is 0 + 1 + … + 99,999 ≈ 5 × 10⁹ moves. Append each item instead and reverse once at the end (O(*n*) total), or use `collections.deque`, whose `appendleft` is O(1).
+
+</details>
+
+**2. Bounds in C.** Write a C function `int get(const int *a, size_t n, size_t i, int *out)` that returns 1 and stores `a[i]` in `*out` if `i` is valid, and returns 0 otherwise. Why is `size_t` a good type for `i`?
+
+<details>
+<summary>Answer</summary>
+
+`if (i >= n) return 0; *out = a[i]; return 1;` Because `size_t` is unsigned, a negative index passed by mistake becomes a huge number, which the single `i >= n` test also rejects. It's also the type `sizeof` and array sizes use, so it can hold any valid index.
+
+</details>
+
+**3. Design.** You need a list supporting: append, remove any item by index in O(1) when order doesn't matter, and look up an item by index. Which representation and operations would you use?
+
+<details>
+<summary>Answer</summary>
+
+A dynamic array with swap-remove: append at the end in O(1) amortised, index in O(1), and remove at *i* by moving the last item into slot *i* and shrinking, O(1). If something else stores indexes into the array, remember that the moved item's index changes and update it.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+Text is an array too, of characters, with a few twists of its own: encodings, immutability and the cost of building strings in a loop. That's the next stop.

@@ -1,0 +1,606 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Strings"
+module: b2
+meta: about 50 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "A string is an array of characters with extra rules. This stop covers how C, C++ and Python store text, what UTF-8 does to lengths, why Python strings can't be changed, why building a string with += in a loop can be quadratic, and the everyday string algorithms: comparing, counting, splitting, reversing and checking anagrams."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>Three ways to hold "café"
+
+<Fig name="b2-strings" wide caption="<b>Top:</b> in C, a string is bytes ending in a zero byte. In UTF-8, <code>é</code> takes two bytes, so the 4-character word is 5 bytes plus the terminator. <b>Middle:</b> a C++ <code>std::string</code> stores the same bytes but also remembers its size and capacity. <b>Bottom:</b> a Python <code>str</code> is an immutable sequence of characters: <code>s += '!'</code> builds a brand-new string and copies everything into it." />
+
+Three ideas carry this stop:
+
+1. **A string is an array, so array costs apply.** Reading character *i* is O(1) (in Python and for byte strings), comparing two strings is O(length), finding a substring naively is O(*n* × *m*).
+2. **Characters aren't always bytes.** Text today is Unicode, usually stored as UTF-8, where a character takes 1 to 4 bytes. C's `strlen` and C++'s `size()` count bytes; Python's `len` counts characters (code points).
+3. **Building strings needs a builder.** Python strings are immutable and C strings have a fixed buffer, so appending in a loop can copy the whole string every time: O(*n*²). Collect the pieces and join once, or use a growable buffer.
+
+## <span class="sec-tag">The idea</span>Text in three languages
+
+### C strings
+
+A C string is a `char` array ending in `'\0'`. The language knows nothing more: `strlen` walks until it finds the zero (O(*n*) every call!), `strcpy` and `strcat` assume the destination is big enough (a buffer overflow if it isn't), and comparing with `==` compares addresses, not text; use `strcmp`. Prefer `snprintf`, `strncpy`-style bounded functions, and keep track of lengths yourself.
+
+### C++ `std::string`
+
+A dynamic array of `char` that knows its length (O(1) `size()`), grows by itself, compares with `==` and `<`, and appends cheaply with `+=` (amortised O(1) per character, like `push_back`). `s.substr(i, k)` copies *k* characters; `std::string_view` refers to part of a string without copying. Like C, it stores bytes: UTF-8 text is fine to store and compare, but `s[i]` is a byte, not a character.
+
+### Python `str`
+
+An immutable sequence of Unicode code points. `len(s)` counts code points, `s[i]` is one character, slicing copies. Because strings can't change, `s += "x"` creates a new string each time; CPython sometimes extends in place as an optimisation, but you can't rely on it (and other Pythons don't). The idiom is to collect parts in a list and finish with `"".join(parts)`, which is O(total length). For raw bytes there's `bytes` (immutable) and `bytearray` (mutable).
+
+### Encodings in one paragraph
+
+Unicode gives every character a number (a code point): `A` is 65, `é` is 233, `中` is 20013, an emoji can be over 100,000. UTF-8 stores code points 0 to 127 in one byte (so plain ASCII text is unchanged), and larger ones in 2, 3 or 4 bytes whose leading bits say how many follow. Continuation bytes always start with the bits `10`, so counting the bytes that don't start with `10` counts characters. Many algorithm problems say "lowercase English letters", which keeps everything to one byte and lets you use a 26-slot counting array.
+
+### The everyday algorithms
+
+| Task | Method | Cost |
+|---|---|---|
+| compare two strings | character by character until a difference | O(min length) |
+| is it a palindrome? | two indices from both ends | O(*n*) |
+| anagram check | count letters in a 26-slot (or 256-slot) array, compare | O(*n*) |
+| reverse words | reverse everything, then reverse each word | O(*n*), in place |
+| split on spaces | scan, cut at each space | O(*n*) |
+| find substring (naive) | try every start | O(*n* × *m*) worst |
+| find substring (fast) | KMP, Z-algorithm, rolling hash | O(*n* + *m*), see the String algorithms line |
+
+<Callout kind="warn" title="Hidden quadratic loops">
+<code>for i in range(n): s = s + c</code> in Python, <code>strcat</code> in a C loop (each call walks to the end to find the zero), <code>strlen(s)</code> in a loop condition, and repeated <code>s.substr(1)</code> in C++ all look innocent and cost O(<i>n</i>²). Each one has a linear version: join a list, track the end pointer, compute the length once, keep an index.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Reversing the words of a sentence in place
+
+<Viz kind="reverse-words" args="the sky is blue" caption="Step 1 reverses the whole string; step 2 reverses each word back. Every character is swapped at most twice, so it's O(n) with no extra array. Try your own sentence (lowercase letters and single spaces)." />
+
+## <span class="sec-tag">The code</span>Bytes, characters and builders
+
+The first program shows the basics side by side: bytes versus characters for UTF-8 text, comparison, searching, splitting into words, and changing case. C counts characters by skipping UTF-8 continuation bytes.
+
+<Code title="1. Lengths, comparing, searching and splitting">
+
+```c
+#include <ctype.h>
+#include <stdio.h>
+#include <string.h>
+
+size_t utf8_chars(const char *s) {          // count bytes that are not 10xxxxxx continuation bytes
+    size_t n = 0;
+    for (; *s; s++) if (((unsigned char)*s & 0xC0) != 0x80) n++;
+    return n;
+}
+
+int main(void) {
+    const char *word = "café";
+    printf("\"%s\": %zu bytes, %zu characters\n", word, strlen(word), utf8_chars(word));
+
+    printf("compare apple/apricot: %s\n", strcmp("apple", "apricot") < 0 ? "apple first" : "apricot first");
+
+    const char *text = "the quick brown fox jumps over the lazy dog";
+    const char *hit = strstr(text, "fox");
+    printf("\"fox\" found at index %ld\n", hit ? (long)(hit - text) : -1L);
+
+    char buf[64];
+    strcpy(buf, text);                       // strtok changes its input, so work on a copy
+    int words = 0;
+    for (char *w = strtok(buf, " "); w; w = strtok(NULL, " ")) words++;
+    printf("%d words\n", words);
+
+    char upper[64];
+    size_t i = 0;
+    for (; text[i] && i < 15; i++) upper[i] = (char)toupper((unsigned char)text[i]);
+    upper[i] = '\0';
+    printf("first 15 in capitals: %s\n", upper);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cctype>
+#include <cstdio>
+#include <sstream>
+#include <string>
+using namespace std;
+
+size_t utf8_chars(const string& s) {        // count bytes that are not 10xxxxxx continuation bytes
+    return count_if(s.begin(), s.end(), [](unsigned char c) { return (c & 0xC0) != 0x80; });
+}
+
+int main() {
+    string word = "café";
+    printf("\"%s\": %zu bytes, %zu characters\n", word.c_str(), word.size(), utf8_chars(word));
+
+    printf("compare apple/apricot: %s\n", string("apple") < string("apricot") ? "apple first" : "apricot first");
+
+    string text = "the quick brown fox jumps over the lazy dog";
+    size_t hit = text.find("fox");
+    printf("\"fox\" found at index %ld\n", hit == string::npos ? -1L : (long)hit);
+
+    istringstream in(text);
+    string w;
+    int words = 0;
+    while (in >> w) words++;
+    printf("%d words\n", words);
+
+    string upper = text.substr(0, 15);
+    transform(upper.begin(), upper.end(), upper.begin(), [](unsigned char c) { return toupper(c); });
+    printf("first 15 in capitals: %s\n", upper.c_str());
+}
+```
+
+```python
+word = "café"
+print(f'"{word}": {len(word.encode("utf-8"))} bytes, {len(word)} characters')
+
+print("compare apple/apricot:", "apple first" if "apple" < "apricot" else "apricot first")
+
+text = "the quick brown fox jumps over the lazy dog"
+print(f'"fox" found at index {text.find("fox")}')
+
+print(f"{len(text.split())} words")
+
+print("first 15 in capitals:", text[:15].upper())
+```
+
+```text
+"café": 5 bytes, 4 characters
+compare apple/apricot: apple first
+"fox" found at index 16
+9 words
+first 15 in capitals: THE QUICK BROWN
+```
+
+</Code>
+
+The second program counts what string building really costs. It "builds" a 20,000-character string by appending one character at a time, in a way that copies the whole string on every append (what immutable strings force on you) and in a way that uses a growable buffer, and counts the characters copied. Then it checks anagrams with a counting array.
+
+<Code title="2. The cost of building strings, and an anagram check">
+
+```c
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+bool is_anagram(const char *a, const char *b) {     // lowercase letters only
+    int count[26] = {0};
+    for (; *a; a++) count[*a - 'a']++;
+    for (; *b; b++) count[*b - 'a']--;
+    for (int i = 0; i < 26; i++) if (count[i]) return false;
+    return true;
+}
+
+int main(void) {
+    int n = 20000;
+    long long naive = 0;
+    for (int len = 0; len < n; len++) naive += len + 1;   // a new string: copy len old chars + 1 new
+    char *buf = malloc(2);
+    size_t cap = 1, size = 0;                              // cap counts characters; +1 byte for '\0'
+    long long builder = 0;
+    for (int k = 0; k < n; k++) {
+        if (size == cap) {                                 // full: move to a block twice the size
+            cap *= 2;
+            char *bigger = malloc(cap + 1);
+            memcpy(bigger, buf, size);
+            builder += size;                               // the copy
+            free(buf);
+            buf = bigger;
+        }
+        buf[size++] = 'a' + k % 26;
+        builder++;                                         // the new character
+    }
+    buf[size] = '\0';
+    printf("%d appends: copy-every-time %lld chars, doubling buffer %lld chars\n", n, naive, builder);
+    printf("built %zu chars, starting \"%.10s\"\n", strlen(buf), buf);
+    free(buf);
+
+    const char *pairs[][2] = {{"listen", "silent"}, {"triangle", "integral"}, {"apple", "papel"}, {"rat", "car"}};
+    for (int i = 0; i < 4; i++)
+        printf("%s / %s: %s\n", pairs[i][0], pairs[i][1], is_anagram(pairs[i][0], pairs[i][1]) ? "anagrams" : "not anagrams");
+    return 0;
+}
+```
+
+```cpp
+#include <array>
+#include <cstdio>
+#include <string>
+using namespace std;
+
+bool is_anagram(const string& a, const string& b) {     // lowercase letters only
+    array<int, 26> count{};
+    for (char c : a) count[c - 'a']++;
+    for (char c : b) count[c - 'a']--;
+    for (int c : count) if (c) return false;
+    return true;
+}
+
+int main() {
+    int n = 20000;
+    long long naive = 0;
+    for (int len = 0; len < n; len++) naive += len + 1;   // a new string: copy len old chars + 1 new
+    string buf;
+    long long builder = 0;
+    for (long long cap = 1, size = 0; size < n; size++) {   // count what a doubling buffer copies
+        if (size == cap) { builder += size; cap *= 2; }      // (std::string grows its own way)
+        builder++;
+    }
+    for (int k = 0; k < n; k++) buf.push_back('a' + k % 26);
+    printf("%d appends: copy-every-time %lld chars, doubling buffer %lld chars\n", n, naive, builder);
+    printf("built %zu chars, starting \"%s\"\n", buf.size(), buf.substr(0, 10).c_str());
+    for (auto [a, b] : {pair<string, string>{"listen", "silent"}, {"triangle", "integral"}, {"apple", "papel"}, {"rat", "car"}})
+        printf("%s / %s: %s\n", a.c_str(), b.c_str(), is_anagram(a, b) ? "anagrams" : "not anagrams");
+}
+```
+
+```python
+from collections import Counter
+
+
+def is_anagram(a, b):
+    return Counter(a) == Counter(b)
+
+
+n = 20000
+naive = sum(length + 1 for length in range(n))   # a new string: copy len old chars + 1 new
+builder, cap = 0, 1
+for size in range(n):                            # count what a doubling buffer copies
+    if size == cap:
+        builder += size
+        cap *= 2
+    builder += 1
+parts = []                                       # Python's builder: a list of pieces, joined once
+for k in range(n):
+    parts.append(chr(ord("a") + k % 26))
+built = "".join(parts)
+print(f"{n} appends: copy-every-time {naive} chars, doubling buffer {builder} chars")
+print(f'built {len(built)} chars, starting "{built[:10]}"')
+for a, b in [("listen", "silent"), ("triangle", "integral"), ("apple", "papel"), ("rat", "car")]:
+    print(f"{a} / {b}: {'anagrams' if is_anagram(a, b) else 'not anagrams'}")
+```
+
+```text
+20000 appends: copy-every-time 200010000 chars, doubling buffer 52767 chars
+built 20000 chars, starting "abcdefghij"
+listen / silent: anagrams
+triangle / integral: anagrams
+apple / papel: anagrams
+rat / car: not anagrams
+```
+
+</Code>
+
+The doubling buffer copies 32,767 characters across 15 resizes plus the 20,000 writes: under 3*n*, as the amortised analysis stop promised. The copy-every-time total is 200 million character copies for the same 20,000-character string, about four thousand times more. (C++'s `std::string` and Python's `join` use their own growth rules, so the C++ and Python versions count what a doubling buffer would copy.)
+
+## <span class="sec-tag">Costs at a glance</span>String operations
+
+| | C | C++ `std::string` | Python `str` |
+|---|---|---|---|
+| length | `strlen` O(*n*) | `size()` O(1) | `len` O(1) |
+| char *i* | `s[i]` (a byte) | `s[i]` (a byte) | `s[i]` (a character) |
+| append | `strcat` O(*n*) each | `+=`, `push_back` O(1) amortised | `+=` new string; use `"".join` |
+| compare | `strcmp` | `==`, `<` | `==`, `<` |
+| find | `strstr` | `find` | `find`, `in` |
+| substring | copy by hand | `substr` (copies), `string_view` (doesn't) | slicing (copies) |
+| change in place | yes | yes | no (immutable) |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="Anagrams">
+
+Write `is_anagram(a, b)` returning `True` if `b` uses exactly the same letters as `a`, each the same number of times. The inputs can be long, so avoid sorting inside a loop or repeated `count` calls: count once.
+
+```python
+def is_anagram(a, b):
+    return all(a.count(c) == b.count(c) for c in a)   # O(n^2), and wrong if b is longer
+```
+
+```python
+is_anagram("listen", "silent") ==> True
+is_anagram("rat", "car") ==> False
+is_anagram("aab", "abb") ==> False
+is_anagram("", "") ==> True
+is_anagram("ab", "abc") ==> False
+is_anagram("Dormitory", "dirtyroom") ==> False
+big = "abcdefghij" * 20000
+is_anagram(big, big[::-1]) ==> True
+is_anagram(big, big[:-1] + "k") ==> False
+```
+
+<details>
+<summary>Solution</summary>
+
+Different lengths can't be anagrams. Otherwise count the letters of one and subtract the other: every count must end at zero. O(*n*) time and O(alphabet) memory. Case matters here: `"D"` and `"d"` are different characters.
+
+<Code title="Anagrams: solution">
+
+```c
+#include <stdbool.h>
+#include <stdio.h>
+#include <string.h>
+
+bool is_anagram(const char *a, const char *b) {
+    if (strlen(a) != strlen(b)) return false;
+    int count[256] = {0};                        // any byte, not just lowercase
+    for (; *a; a++) count[(unsigned char)*a]++;
+    for (; *b; b++) if (--count[(unsigned char)*b] < 0) return false;
+    return true;
+}
+
+int main(void) {
+    printf("%d %d %d\n", is_anagram("listen", "silent"), is_anagram("rat", "car"), is_anagram("aab", "abb"));
+    return 0;
+}
+```
+
+```cpp
+#include <array>
+#include <cstdio>
+#include <string>
+using namespace std;
+
+bool is_anagram(const string& a, const string& b) {
+    if (a.size() != b.size()) return false;
+    array<int, 256> count{};
+    for (unsigned char c : a) count[c]++;
+    for (unsigned char c : b) if (--count[c] < 0) return false;
+    return true;
+}
+
+int main() { printf("%d %d %d\n", is_anagram("listen", "silent"), is_anagram("rat", "car"), is_anagram("aab", "abb")); }
+```
+
+```python
+from collections import Counter
+
+
+def is_anagram(a, b):
+    return len(a) == len(b) and Counter(a) == Counter(b)
+
+
+print(int(is_anagram("listen", "silent")), int(is_anagram("rat", "car")), int(is_anagram("aab", "abb")))
+```
+
+```text
+1 0 0
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="Reverse the words">
+
+Write `reverse_words(s)` returning the words of `s` in reverse order, separated by single spaces, with no spaces at the ends. Words are separated by one or more spaces, and `s` may start or end with spaces.
+
+```python
+def reverse_words(s):
+    return s[::-1]
+```
+
+```python
+reverse_words("the sky is blue") ==> "blue is sky the"
+reverse_words("  hello world  ") ==> "world hello"
+reverse_words("a good   example") ==> "example good a"
+reverse_words("one") ==> "one"
+reverse_words("   ") ==> ""
+reverse_words(" ".join(str(i) for i in range(50000)))[:17] ==> "49999 49998 49997"
+```
+
+<details>
+<summary>Solution</summary>
+
+In Python, `split()` with no argument splits on runs of whitespace and drops empty pieces, so the whole job is a split, a reverse and a join: O(*n*). In C, the in-place version from the animation works on a writable buffer: squeeze extra spaces, reverse everything, then reverse each word.
+
+<Code title="Reverse the words: solution">
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+static void rev(char *s, int i, int j) { while (i < j) { char t = s[i]; s[i++] = s[j]; s[j--] = t; } }
+
+void reverse_words(char *s) {
+    int n = 0, len = (int)strlen(s);
+    for (int i = 0; i < len; i++)                     // squeeze: single spaces, none at the ends
+        if (s[i] != ' ' || (n > 0 && s[n - 1] != ' ')) s[n++] = s[i];
+    if (n > 0 && s[n - 1] == ' ') n--;
+    s[n] = '\0';
+    rev(s, 0, n - 1);                                 // reverse everything
+    for (int i = 0, start = 0; i <= n; i++)           // then each word
+        if (i == n || s[i] == ' ') { rev(s, start, i - 1); start = i + 1; }
+}
+
+int main(void) {
+    char s[] = "  a good   example ";
+    reverse_words(s);
+    printf("[%s]\n", s);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <sstream>
+#include <string>
+#include <vector>
+using namespace std;
+
+string reverse_words(const string& s) {
+    istringstream in(s);
+    vector<string> words;
+    for (string w; in >> w;) words.push_back(w);      // >> skips any amount of whitespace
+    string out;
+    for (size_t i = words.size(); i-- > 0;) {
+        out += words[i];
+        if (i) out += ' ';
+    }
+    return out;
+}
+
+int main() { printf("[%s]\n", reverse_words("  a good   example ").c_str()); }
+```
+
+```python
+def reverse_words(s):
+    return " ".join(reversed(s.split()))
+
+
+print(f"[{reverse_words('  a good   example ')}]")
+```
+
+```text
+[example good a]
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Run-length encoding">
+
+Write `encode(s)` that replaces each run of the same character with the character followed by the run length, but leaves the count off for runs of length 1: `"aaabccdddd"` becomes `"a3bc2d4"`. The tests include a string of 300,000 characters, so build the result with a list and `join`, not `+=` on a string.
+
+```python
+def encode(s):
+    out = ""
+    return out
+```
+
+```python
+encode("aaabccdddd") ==> "a3bc2d4"
+encode("abc") ==> "abc"
+encode("") ==> ""
+encode("zzzzzzzzzzzz") ==> "z12"
+encode("aabbaa") ==> "a2b2a2"
+encode("ab" * 150000)[:6] ==> "ababab"
+encode("x" * 100000 + "y" * 200000) ==> "x100000y200000"
+```
+
+<details>
+<summary>Solution</summary>
+
+Walk with two indices: `i` at the start of a run, `j` moving forward while the character repeats. Emit the character, and the count `j − i` if it's more than 1, then jump `i` to `j`. Each character is looked at once, and the pieces are joined once: O(*n*).
+
+<Code title="Run-length encoding: solution">
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+// out must have room for up to 2 * strlen(s) + 1 bytes in the worst case
+void encode(const char *s, char *out) {
+    size_t n = strlen(s), w = 0;
+    for (size_t i = 0, j; i < n; i = j) {
+        for (j = i; j < n && s[j] == s[i]; j++) {}
+        out[w++] = s[i];
+        if (j - i > 1) w += sprintf(out + w, "%zu", j - i);
+    }
+    out[w] = '\0';
+}
+
+int main(void) {
+    char out[64];
+    encode("aaabccdddd", out);
+    printf("%s\n", out);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <string>
+using namespace std;
+
+string encode(const string& s) {
+    string out;
+    for (size_t i = 0, j; i < s.size(); i = j) {
+        for (j = i; j < s.size() && s[j] == s[i]; j++) {}
+        out += s[i];
+        if (j - i > 1) out += to_string(j - i);
+    }
+    return out;
+}
+
+int main() { printf("%s\n", encode("aaabccdddd").c_str()); }
+```
+
+```python
+def encode(s):
+    parts, i, n = [], 0, len(s)
+    while i < n:
+        j = i
+        while j < n and s[j] == s[i]:
+            j += 1
+        parts.append(s[i] if j - i == 1 else f"{s[i]}{j - i}")
+        i = j
+    return "".join(parts)
+
+
+print(encode("aaabccdddd"))
+```
+
+```text
+a3bc2d4
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'In UTF-8, how many bytes does strlen report for "naïve" (5 characters, ï is non-ASCII)?', o:['5','6','10','It depends on the compiler'], a:1, w:'ï takes two bytes in UTF-8, the other four letters one each.'},
+{q:'Why is s = s + c inside a loop slow for Python strings?', o:['Python strings are linked lists','Strings are immutable, so each + may build a new string and copy the old one','The + operator is not implemented in C','Characters must be decoded each time'], a:1, w:'Copying 1 + 2 + … + n characters is O(n²). Collect pieces in a list and join once.'},
+{q:'In C, what does s1 == s2 compare for two char pointers?', o:['The text','The lengths','The addresses','The first characters'], a:2, w:'== compares pointers. Use strcmp to compare the text.'},
+{q:'Which method checks whether two lowercase words are anagrams in O(n)?', o:['Compare every permutation','Sort both and compare (O(n log n))','Count letters in a 26-slot array and compare counts','Check that the first and last letters match'], a:2, w:'Counting is linear. Sorting also works but costs n log n.'},
+{q:'Calling strlen(s) in the condition of a for loop over s makes the loop...', o:['O(1)','O(n)','O(n²)','O(log n)'], a:2, w:'strlen walks the whole string on every iteration. Compute the length once before the loop.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Case-insensitive palindromes.** Describe an O(*n*) algorithm, using no extra copy of the string, that decides whether a sentence is a palindrome when you ignore case and every character that isn't a letter or digit ("A man, a plan, a canal: Panama" is one).
+
+<details>
+<summary>Answer</summary>
+
+Two indices, `i` from the start and `j` from the end. Move `i` forward past non-alphanumeric characters and `j` backward likewise; compare the lowercase versions of `s[i]` and `s[j]`; if they differ it's not a palindrome, otherwise step both inwards. Stop when `i >= j`. Each character is visited at most once.
+
+</details>
+
+**2. Bytes or characters?** A C program truncates user names to their first 10 bytes for display. What can go wrong with names that aren't plain English, and how would you fix it?
+
+<details>
+<summary>Answer</summary>
+
+The cut can land in the middle of a multi-byte UTF-8 character, leaving an invalid byte sequence that displays as a replacement character or garbage. Fix: back up from the cut while the byte at the cut is a continuation byte (`(b & 0xC0) == 0x80`), so you only cut between characters. (Even then, combining accents or emoji made of several code points can be split; a proper Unicode library handles "grapheme clusters".)
+
+</details>
+
+**3. Builder in C.** Sketch a `StringBuilder` in C with `sb_append(sb, const char *text)` that is amortised O(length of text) per call. What fields does it need?
+
+<details>
+<summary>Answer</summary>
+
+`char *data; size_t len, cap;`. To append text of length *k*: if `len + k + 1 > cap`, double `cap` (or more, until it fits) and `realloc`; then `memcpy(data + len, text, k)`, `len += k`, `data[len] = '\0'`. Tracking `len` avoids `strlen` on every append, and doubling gives amortised O(*k*) per call.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+Several solutions here used two indices moving through a string: from both ends for palindromes, a reader and a writer for squeezing spaces. That's the two-pointer technique, the next stop, and one of the most useful patterns in the whole course.

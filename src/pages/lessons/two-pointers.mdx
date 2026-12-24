@@ -1,0 +1,731 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Two pointers"
+module: b3
+meta: about 50 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "Many problems that look like they need every pair can be solved with two indices walking through the data. This stop covers pointers that start at both ends and close in (pair sums, container with most water, three-sum), pointers that move in the same direction (removing duplicates, partitioning), and the reasoning that proves no pair is skipped."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>Closing in from both ends
+
+<Fig name="b3-pointers" wide caption="<b>Top:</b> finding two numbers that add to 14 in a sorted array. The sum of the two ends is too small, so the left pointer moves right (the smallest number can't be in any pair that works); too big, so the right pointer moves left. Every step throws away one number for good. <b>Bottom:</b> same-direction pointers: <code>read</code> visits every item, <code>write</code> marks where the next kept item goes." />
+
+Three ideas carry this stop:
+
+1. **Sorted order lets you discard.** In a sorted array, if `a[lo] + a[hi]` is too small, then `a[lo]` plus *anything* in range is too small, so `lo` can never be part of the answer: move it. One comparison rules out a whole row of pairs, which is why *n*² pairs collapse to *n* steps.
+2. **Opposite-end pointers close in; same-direction pointers form a pipeline.** Opposite ends: pair sums, palindromes, reversing, container with most water. Same direction: a fast `read` pointer and a slow `write` pointer that compacts the array in place.
+3. **Every two-pointer algorithm needs an argument for why nothing is skipped.** State what each move rules out. If you can't say it, the algorithm is probably wrong.
+
+## <span class="sec-tag">The idea</span>Two families of pointer walks
+
+### Opposite ends: the pair sum
+
+Given a sorted array and a target, find two numbers adding to the target.
+
+```python
+lo, hi = 0, len(a) - 1
+while lo < hi:
+    s = a[lo] + a[hi]
+    if s == target: return lo, hi
+    if s < target: lo += 1      # a[lo] is too small to pair with anything left
+    else: hi -= 1               # a[hi] is too big to pair with anything left
+```
+
+**Why it's correct:** suppose the answer is (*i*, *j*). The pointers start outside or at it, and can only pass *i* by moving `lo` when `lo == i`, which happens only if `a[i] + a[hi] < target` for the current `hi ≥ j`; but then `a[i] + a[j] ≤ a[i] + a[hi] < target`, a contradiction. The same argument protects *j*. So the pointers meet the answer before either passes it. Each step moves one pointer, so at most *n* − 1 steps: **O(*n*)**, against O(*n*²) for every pair, and no extra memory (unlike the hash set version, which also works on unsorted data).
+
+### Opposite ends: container with most water
+
+Given heights, choose two lines that, with the floor, hold the most water: area = (*j* − *i*) × min(*h*[*i*], *h*[*j*]). Start with the widest pair. Moving the **taller** side inwards can't help: the width shrinks and the height is still capped by the shorter side. So always move the **shorter** side. Each step rules out every pair that uses the shorter line with a narrower partner: O(*n*).
+
+### Three-sum: sort, fix one, two-pointer the rest
+
+To find all unique triples adding to 0: sort, then for each `i` run the pair sum on `a[i+1:]` with target `−a[i]`. That's O(*n*²) instead of O(*n*³). Skip equal neighbours for `i`, and after a hit skip equal values for `lo` and `hi`, so each triple is reported once.
+
+### Same direction: read and write
+
+To remove duplicates from a sorted array in place: `write` is where the next distinct value goes. `read` scans everything; whenever `a[read]` differs from the last written value, copy it to `a[write]` and advance `write`. The invariant: `a[0:write]` holds the distinct values seen so far, in order. O(*n*), O(1) extra.
+
+The same shape removes a value, moves zeros to the end, or partitions around a pivot (the heart of quicksort, on the Searching and sorting line).
+
+### Fast and slow on a list
+
+Two pointers moving at different speeds find the middle of a linked list (fast moves two, slow moves one) and detect cycles (if fast ever meets slow, there's a loop). Those appear on the Linked list techniques stop.
+
+<Callout kind="tip" title="When to reach for two pointers">
+The input is sorted (or you're allowed to sort it), you're looking for a pair or triple with some sum or property, or you must transform an array in place with O(1) extra memory. If the data isn't sorted and you need original positions, a hash map is often the better tool.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Pair sum on a sorted array
+
+<Viz kind="two-pointer-sum" args="1 3 4 6 8 11 15 | 14" caption="Each step compares the sum of the two ends with the target and moves one pointer. Grey cells are ruled out for good. Try a target that doesn't exist, like 2." />
+
+## <span class="sec-tag">The code</span>Both families
+
+The first program runs the pair sum (counting steps against the number of pairs) and the container with most water.
+
+<Code title="1. Pair sum and container with most water">
+
+```c
+#include <stdio.h>
+
+int pair_sum(const int *a, int n, int target, int *i, int *j, int *steps) {
+    int lo = 0, hi = n - 1;
+    *steps = 0;
+    while (lo < hi) {
+        (*steps)++;
+        int s = a[lo] + a[hi];
+        if (s == target) { *i = lo; *j = hi; return 1; }
+        if (s < target) lo++; else hi--;
+    }
+    return 0;
+}
+
+long max_area(const int *h, int n) {
+    int lo = 0, hi = n - 1;
+    long best = 0;
+    while (lo < hi) {
+        int height = h[lo] < h[hi] ? h[lo] : h[hi];
+        long area = (long)(hi - lo) * height;
+        if (area > best) best = area;
+        if (h[lo] < h[hi]) lo++; else hi--;      // move the shorter side
+    }
+    return best;
+}
+
+int main(void) {
+    int a[] = {1, 3, 4, 6, 8, 11, 15};
+    int targets[] = {14, 19, 2};
+    for (int k = 0; k < 3; k++) {
+        int i, j, steps;
+        if (pair_sum(a, 7, targets[k], &i, &j, &steps))
+            printf("target %2d: a[%d] + a[%d] = %d + %d after %d steps (21 pairs exist)\n", targets[k], i, j, a[i], a[j], steps);
+        else
+            printf("target %2d: no pair, %d steps\n", targets[k], steps);
+    }
+    int h[] = {1, 8, 6, 2, 5, 4, 8, 3, 7};
+    printf("most water: %ld\n", max_area(h, 9));
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <optional>
+#include <utility>
+#include <vector>
+using namespace std;
+
+optional<pair<int, int>> pair_sum(const vector<int>& a, int target, int& steps) {
+    int lo = 0, hi = (int)a.size() - 1;
+    steps = 0;
+    while (lo < hi) {
+        steps++;
+        int s = a[lo] + a[hi];
+        if (s == target) return pair{lo, hi};
+        if (s < target) lo++; else hi--;
+    }
+    return nullopt;
+}
+
+long max_area(const vector<int>& h) {
+    int lo = 0, hi = (int)h.size() - 1;
+    long best = 0;
+    while (lo < hi) {
+        best = max(best, (long)(hi - lo) * min(h[lo], h[hi]));
+        if (h[lo] < h[hi]) lo++; else hi--;      // move the shorter side
+    }
+    return best;
+}
+
+int main() {
+    vector<int> a = {1, 3, 4, 6, 8, 11, 15};
+    for (int t : {14, 19, 2}) {
+        int steps;
+        if (auto r = pair_sum(a, t, steps))
+            printf("target %2d: a[%d] + a[%d] = %d + %d after %d steps (21 pairs exist)\n", t, r->first, r->second, a[r->first], a[r->second], steps);
+        else
+            printf("target %2d: no pair, %d steps\n", t, steps);
+    }
+    printf("most water: %ld\n", max_area({1, 8, 6, 2, 5, 4, 8, 3, 7}));
+}
+```
+
+```python
+def pair_sum(a, target):
+    lo, hi, steps = 0, len(a) - 1, 0
+    while lo < hi:
+        steps += 1
+        s = a[lo] + a[hi]
+        if s == target:
+            return (lo, hi), steps
+        if s < target:
+            lo += 1
+        else:
+            hi -= 1
+    return None, steps
+
+
+def max_area(h):
+    lo, hi, best = 0, len(h) - 1, 0
+    while lo < hi:
+        best = max(best, (hi - lo) * min(h[lo], h[hi]))
+        if h[lo] < h[hi]:            # move the shorter side
+            lo += 1
+        else:
+            hi -= 1
+    return best
+
+
+a = [1, 3, 4, 6, 8, 11, 15]
+for t in (14, 19, 2):
+    r, steps = pair_sum(a, t)
+    if r:
+        i, j = r
+        print(f"target {t:2d}: a[{i}] + a[{j}] = {a[i]} + {a[j]} after {steps} steps (21 pairs exist)")
+    else:
+        print(f"target {t:2d}: no pair, {steps} steps")
+print("most water:", max_area([1, 8, 6, 2, 5, 4, 8, 3, 7]))
+```
+
+```text
+target 14: a[1] + a[5] = 3 + 11 after 3 steps (21 pairs exist)
+target 19: a[2] + a[6] = 4 + 15 after 3 steps (21 pairs exist)
+target  2: no pair, 6 steps
+most water: 49
+```
+
+</Code>
+
+The second program does the same-direction family (removing duplicates in place and moving zeros to the end while keeping order) and three-sum.
+
+<Code title="2. Remove duplicates, move zeros, three-sum">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+int dedup_sorted(int *a, int n) {             // returns the new length
+    if (n == 0) return 0;
+    int write = 1;
+    for (int read = 1; read < n; read++)
+        if (a[read] != a[write - 1]) a[write++] = a[read];
+    return write;
+}
+
+void zeros_to_end(int *a, int n) {
+    int write = 0;
+    for (int read = 0; read < n; read++)
+        if (a[read] != 0) { int t = a[write]; a[write++] = a[read]; a[read] = t; }
+}
+
+static int cmp(const void *x, const void *y) { return *(const int *)x - *(const int *)y; }
+
+void three_sum(int *a, int n) {
+    qsort(a, n, sizeof a[0], cmp);
+    for (int i = 0; i < n - 2; i++) {
+        if (i > 0 && a[i] == a[i - 1]) continue;        // same first number: skip
+        int lo = i + 1, hi = n - 1;
+        while (lo < hi) {
+            int s = a[i] + a[lo] + a[hi];
+            if (s < 0) lo++;
+            else if (s > 0) hi--;
+            else {
+                printf("  [%d, %d, %d]\n", a[i], a[lo], a[hi]);
+                while (lo < hi && a[lo] == a[lo + 1]) lo++;   // skip repeats
+                while (lo < hi && a[hi] == a[hi - 1]) hi--;
+                lo++; hi--;
+            }
+        }
+    }
+}
+
+void show(const char *label, const int *a, int n) {
+    printf("%s[", label);
+    for (int i = 0; i < n; i++) printf(i ? ", %d" : "%d", a[i]);
+    printf("]\n");
+}
+
+int main(void) {
+    int a[] = {1, 1, 2, 3, 3, 3, 4, 7, 7};
+    show("dedup: ", a, dedup_sorted(a, 9));
+    int z[] = {0, 5, 0, 3, 12, 0, 8};
+    zeros_to_end(z, 7);
+    show("zeros: ", z, 7);
+    int t[] = {-1, 0, 1, 2, -1, -4, 2, -2};
+    printf("three-sum to 0:\n");
+    three_sum(t, 8);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+size_t dedup_sorted(vector<int>& a) {
+    if (a.empty()) return 0;
+    size_t write = 1;
+    for (size_t read = 1; read < a.size(); read++)
+        if (a[read] != a[write - 1]) a[write++] = a[read];
+    return write;                              // std::unique does the same
+}
+
+void zeros_to_end(vector<int>& a) {
+    size_t write = 0;
+    for (size_t read = 0; read < a.size(); read++)
+        if (a[read] != 0) swap(a[write++], a[read]);
+}
+
+void three_sum(vector<int> a) {
+    sort(a.begin(), a.end());
+    int n = a.size();
+    for (int i = 0; i < n - 2; i++) {
+        if (i > 0 && a[i] == a[i - 1]) continue;
+        int lo = i + 1, hi = n - 1;
+        while (lo < hi) {
+            int s = a[i] + a[lo] + a[hi];
+            if (s < 0) lo++;
+            else if (s > 0) hi--;
+            else {
+                printf("  [%d, %d, %d]\n", a[i], a[lo], a[hi]);
+                while (lo < hi && a[lo] == a[lo + 1]) lo++;
+                while (lo < hi && a[hi] == a[hi - 1]) hi--;
+                lo++; hi--;
+            }
+        }
+    }
+}
+
+void show(const char* label, const vector<int>& a, size_t n) {
+    printf("%s[", label);
+    for (size_t i = 0; i < n; i++) printf(i ? ", %d" : "%d", a[i]);
+    printf("]\n");
+}
+
+int main() {
+    vector<int> a = {1, 1, 2, 3, 3, 3, 4, 7, 7};
+    show("dedup: ", a, dedup_sorted(a));
+    vector<int> z = {0, 5, 0, 3, 12, 0, 8};
+    zeros_to_end(z);
+    show("zeros: ", z, z.size());
+    printf("three-sum to 0:\n");
+    three_sum({-1, 0, 1, 2, -1, -4, 2, -2});
+}
+```
+
+```python
+def dedup_sorted(a):
+    if not a:
+        return 0
+    write = 1
+    for read in range(1, len(a)):
+        if a[read] != a[write - 1]:
+            a[write] = a[read]
+            write += 1
+    return write
+
+
+def zeros_to_end(a):
+    write = 0
+    for read in range(len(a)):
+        if a[read] != 0:
+            a[write], a[read] = a[read], a[write]
+            write += 1
+
+
+def three_sum(nums):
+    a, n = sorted(nums), len(nums)
+    for i in range(n - 2):
+        if i > 0 and a[i] == a[i - 1]:
+            continue
+        lo, hi = i + 1, n - 1
+        while lo < hi:
+            s = a[i] + a[lo] + a[hi]
+            if s < 0:
+                lo += 1
+            elif s > 0:
+                hi -= 1
+            else:
+                print(f"  [{a[i]}, {a[lo]}, {a[hi]}]")
+                while lo < hi and a[lo] == a[lo + 1]:
+                    lo += 1
+                while lo < hi and a[hi] == a[hi - 1]:
+                    hi -= 1
+                lo, hi = lo + 1, hi - 1
+
+
+a = [1, 1, 2, 3, 3, 3, 4, 7, 7]
+print(f"dedup: [{', '.join(map(str, a[:dedup_sorted(a)]))}]")
+z = [0, 5, 0, 3, 12, 0, 8]
+zeros_to_end(z)
+print(f"zeros: [{', '.join(map(str, z))}]")
+print("three-sum to 0:")
+three_sum([-1, 0, 1, 2, -1, -4, 2, -2])
+```
+
+```text
+dedup: [1, 2, 3, 4, 7]
+zeros: [5, 3, 12, 8, 0, 0, 0]
+three-sum to 0:
+  [-4, 2, 2]
+  [-2, 0, 2]
+  [-1, -1, 2]
+  [-1, 0, 1]
+```
+
+</Code>
+
+## <span class="sec-tag">Costs at a glance</span>Two pointers versus the alternatives
+
+| Problem | Brute force | Two pointers | Other |
+|---|---|---|---|
+| pair sum, sorted | O(*n*²) | O(*n*), O(1) memory | hash set O(*n*), O(*n*) memory |
+| pair sum, unsorted | O(*n*²) | sort first: O(*n* log *n*) | hash set O(*n*) |
+| three-sum | O(*n*³) | O(*n*²) | |
+| container with most water | O(*n*²) | O(*n*) | |
+| remove duplicates in place | O(*n*²) with deletes | O(*n*) | |
+| palindrome check | | O(*n*) | |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="Palindrome, ignoring the noise">
+
+Write `is_palindrome(s)` that returns whether `s` reads the same both ways when you ignore case and every character that isn't a letter or digit. Use two indices from the ends; don't build a cleaned copy. `ch.isalnum()` and `ch.lower()` help.
+
+```python
+def is_palindrome(s):
+    return s == s[::-1]
+```
+
+```python
+is_palindrome("A man, a plan, a canal: Panama") ==> True
+is_palindrome("race a car") ==> False
+is_palindrome("") ==> True
+is_palindrome(" ,.") ==> True
+is_palindrome("0P") ==> False
+is_palindrome("No 'x' in Nixon") ==> True
+is_palindrome("ab" * 50000 + "a") ==> True
+```
+
+<details>
+<summary>Solution</summary>
+
+Skip non-alphanumeric characters from each side, compare lowercased characters, move both inwards. Each character is visited once: O(*n*) time, O(1) extra space.
+
+<Code title="Palindrome, ignoring the noise: solution">
+
+```c
+#include <ctype.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <string.h>
+
+bool is_palindrome(const char *s) {
+    int lo = 0, hi = (int)strlen(s) - 1;
+    while (lo < hi) {
+        if (!isalnum((unsigned char)s[lo])) { lo++; continue; }
+        if (!isalnum((unsigned char)s[hi])) { hi--; continue; }
+        if (tolower((unsigned char)s[lo]) != tolower((unsigned char)s[hi])) return false;
+        lo++; hi--;
+    }
+    return true;
+}
+
+int main(void) {
+    printf("%d %d\n", is_palindrome("A man, a plan, a canal: Panama"), is_palindrome("race a car"));
+    return 0;
+}
+```
+
+```cpp
+#include <cctype>
+#include <cstdio>
+#include <string>
+using namespace std;
+
+bool is_palindrome(const string& s) {
+    int lo = 0, hi = (int)s.size() - 1;
+    while (lo < hi) {
+        if (!isalnum((unsigned char)s[lo])) { lo++; continue; }
+        if (!isalnum((unsigned char)s[hi])) { hi--; continue; }
+        if (tolower((unsigned char)s[lo]) != tolower((unsigned char)s[hi])) return false;
+        lo++; hi--;
+    }
+    return true;
+}
+
+int main() { printf("%d %d\n", is_palindrome("A man, a plan, a canal: Panama"), is_palindrome("race a car")); }
+```
+
+```python
+def is_palindrome(s):
+    lo, hi = 0, len(s) - 1
+    while lo < hi:
+        if not s[lo].isalnum():
+            lo += 1
+        elif not s[hi].isalnum():
+            hi -= 1
+        elif s[lo].lower() != s[hi].lower():
+            return False
+        else:
+            lo, hi = lo + 1, hi - 1
+    return True
+
+
+print(int(is_palindrome("A man, a plan, a canal: Panama")), int(is_palindrome("race a car")))
+```
+
+```text
+1 0
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="Most water">
+
+Write `max_area(heights)` returning the largest area (width × the shorter of the two heights) over all pairs of lines. One test has 200,000 lines, so the O(*n*²) starter is too slow.
+
+```python
+def max_area(heights):
+    best = 0
+    for i in range(len(heights)):
+        for j in range(i + 1, len(heights)):
+            best = max(best, (j - i) * min(heights[i], heights[j]))
+    return best
+```
+
+```python
+max_area([1, 8, 6, 2, 5, 4, 8, 3, 7]) ==> 49
+max_area([1, 1]) ==> 1
+max_area([4, 3, 2, 1, 4]) ==> 16
+max_area([1, 2, 1]) ==> 2
+max_area([5]) ==> 0
+big = [(i * 7919) % 10007 for i in range(200000)]
+max_area(big) ==> 1993075566
+```
+
+<details>
+<summary>Solution</summary>
+
+Start at both ends and always move the shorter line inwards, as explained above. One pass: O(*n*).
+
+<Code title="Most water: solution">
+
+```c
+#include <stdio.h>
+
+long max_area(const int *h, int n) {
+    int lo = 0, hi = n - 1;
+    long best = 0;
+    while (lo < hi) {
+        int m = h[lo] < h[hi] ? h[lo] : h[hi];
+        if ((long)(hi - lo) * m > best) best = (long)(hi - lo) * m;
+        if (h[lo] < h[hi]) lo++; else hi--;
+    }
+    return best;
+}
+
+int main(void) {
+    int h[] = {4, 3, 2, 1, 4};
+    printf("%ld\n", max_area(h, 5));
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+long max_area(const vector<int>& h) {
+    int lo = 0, hi = (int)h.size() - 1;
+    long best = 0;
+    while (lo < hi) {
+        best = max(best, (long)(hi - lo) * min(h[lo], h[hi]));
+        if (h[lo] < h[hi]) lo++; else hi--;
+    }
+    return best;
+}
+
+int main() { printf("%ld\n", max_area({4, 3, 2, 1, 4})); }
+```
+
+```python
+def max_area(heights):
+    lo, hi, best = 0, len(heights) - 1, 0
+    while lo < hi:
+        best = max(best, (hi - lo) * min(heights[lo], heights[hi]))
+        if heights[lo] < heights[hi]:
+            lo += 1
+        else:
+            hi -= 1
+    return best
+
+
+print(max_area([4, 3, 2, 1, 4]))
+```
+
+```text
+16
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Squares of a sorted array">
+
+`nums` is sorted and may contain negatives. Write `sorted_squares(nums)` returning the squares, sorted, in O(*n*) (no sorting). The biggest square is always at one of the two ends, so fill the result from the back with two pointers.
+
+```python
+def sorted_squares(nums):
+    return [x * x for x in nums]
+```
+
+```python
+sorted_squares([-4, -1, 0, 3, 10]) ==> [0, 1, 9, 16, 100]
+sorted_squares([-7, -3, 2, 3, 11]) ==> [4, 9, 9, 49, 121]
+sorted_squares([]) ==> []
+sorted_squares([-2]) ==> [4]
+sorted_squares([-3, -2, -1]) ==> [1, 4, 9]
+big = list(range(-100000, 100001))
+r = sorted_squares(big)
+(r[0], r[1], r[2], r[-1], len(r)) ==> (0, 1, 1, 10000000000, 200001)
+```
+
+<details>
+<summary>Solution</summary>
+
+Compare the absolute values at `lo` and `hi`; the larger square goes in the last unfilled slot, and that pointer moves inwards. O(*n*) time, O(*n*) for the output.
+
+<Code title="Squares of a sorted array: solution">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+void sorted_squares(const int *a, int n, long *out) {
+    int lo = 0, hi = n - 1;
+    for (int w = n - 1; w >= 0; w--) {
+        long l = (long)a[lo] * a[lo], h = (long)a[hi] * a[hi];
+        if (l > h) { out[w] = l; lo++; } else { out[w] = h; hi--; }
+    }
+}
+
+int main(void) {
+    int a[] = {-7, -3, 2, 3, 11};
+    long out[5];
+    sorted_squares(a, 5, out);
+    for (int i = 0; i < 5; i++) printf("%ld ", out[i]);
+    printf("\n");
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+vector<long> sorted_squares(const vector<int>& a) {
+    int n = a.size(), lo = 0, hi = n - 1;
+    vector<long> out(n);
+    for (int w = n - 1; w >= 0; w--) {
+        long l = (long)a[lo] * a[lo], h = (long)a[hi] * a[hi];
+        if (l > h) { out[w] = l; lo++; } else { out[w] = h; hi--; }
+    }
+    return out;
+}
+
+int main() {
+    for (long x : sorted_squares({-7, -3, 2, 3, 11})) printf("%ld ", x);
+    printf("\n");
+}
+```
+
+```python
+def sorted_squares(nums):
+    n = len(nums)
+    out = [0] * n
+    lo, hi = 0, n - 1
+    for w in range(n - 1, -1, -1):
+        if abs(nums[lo]) > abs(nums[hi]):
+            out[w] = nums[lo] ** 2
+            lo += 1
+        else:
+            out[w] = nums[hi] ** 2
+            hi -= 1
+    return out
+
+
+print(*sorted_squares([-7, -3, 2, 3, 11]), "")
+```
+
+```text
+4 9 9 49 121 
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'In the sorted pair-sum walk, a[lo] + a[hi] is less than the target. Why is it safe to move lo right?', o:['a[lo] is the smallest, so it cannot be in any valid pair with an index ≤ hi','a[hi] is too big','The answer must be on the right half','It is not safe; you must try both'], a:0, w:'a[lo] + a[hi] is the largest sum a[lo] can make with anything still in range, and it is still too small.'},
+{q:'Container with most water: why move the shorter line?', o:['It is faster','Moving the taller line can only shrink the width without raising the height limit','The shorter line is always wrong','To keep the pointers balanced'], a:1, w:'The area is limited by the shorter line; keeping it while narrowing can never give more water.'},
+{q:'What is the time cost of three-sum with sorting plus two pointers?', o:['O(n log n)','O(n²)','O(n² log n)','O(n³)'], a:1, w:'Sorting is O(n log n); then n outer choices, each with an O(n) two-pointer walk.'},
+{q:'Removing duplicates from a sorted array with read/write pointers keeps which invariant?', o:['a[write:] is sorted','a[0:write] holds the distinct values seen so far, in order','read and write are always equal','write points at the largest value'], a:1, w:'Each new distinct value is copied to a[write], extending the clean prefix by one.'},
+{q:'Two pointers on an unsorted array to find a pair sum...', o:['works the same','works only for positive numbers','does not work unless you sort first (losing the original indices)','is faster than a hash set'], a:2, w:'The discard argument relies on sorted order. Sort first (and keep the original indices if you need them), or use a hash set.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Prove it.** Explain why the container-with-most-water algorithm never skips the best pair.
+
+<details>
+<summary>Answer</summary>
+
+Let the best pair be (*i*, *j*). Suppose the pointers first stop covering it, say `lo` moves past *i* while `hi = h ≥ j`. That happens only if `height[i] < height[h]` (we move the shorter side). Then every pair (*i*, *k*) with *k* ≤ *h* has width ≤ *h* − *i* and height ≤ `height[i]`, so the area of (*i*, *h*), already computed, is at least as large as (*i*, *j*)'s. So the best value was already recorded. The symmetric argument covers `hi`.
+
+</details>
+
+**2. Pair with a given difference.** Given a sorted array and *k* > 0, find two items whose difference is exactly *k*. Describe an O(*n*) two-pointer method.
+
+<details>
+<summary>Answer</summary>
+
+Both pointers start at the left (`i = 0`, `j = 1`). If `a[j] − a[i] < k`, move `j` right (grow the gap); if `> k`, move `i` right (shrink it), keeping `i < j` (if they meet, move `j`); if equal, found. Both pointers only move right, so at most 2*n* steps. Same-direction pointers, opposite-end logic.
+
+</details>
+
+**3. Dutch flag preview.** An array holds only 0s, 1s and 2s. Describe how three pointers sort it in one pass with O(1) memory.
+
+<details>
+<summary>Answer</summary>
+
+Keep `low` (next place for a 0), `mid` (the scanner) and `high` (next place for a 2, from the end). At `a[mid]`: a 0 swaps with `a[low]`, then both advance; a 1 just advances `mid`; a 2 swaps with `a[high]` and `high` moves left, but `mid` stays, because the swapped-in value hasn't been looked at. Stop when `mid > high`. You'll write it on the Quicksort stop.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+When the pointers both move right and you care about everything *between* them, you have a window. The sliding window, next, solves "longest", "shortest" and "count" questions about runs of consecutive items in O(*n*).
