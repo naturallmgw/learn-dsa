@@ -1,0 +1,741 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Simple sorts"
+module: d3
+meta: about 50 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "Bubble, selection and insertion sort are O(n²) in the worst case, too slow for big inputs, and still worth knowing well. They show what sorting algorithms actually do (compare and move), they introduce stability and in-place sorting, and insertion sort is genuinely the fastest choice for small or nearly sorted arrays, which is why the best library sorts use it inside."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>Three ways to grow a sorted part
+
+<Fig name="d3-simple" wide caption="<b>Bubble:</b> swap neighbours that are out of order; after each pass the largest remaining value has bubbled to the end. <b>Selection:</b> find the smallest remaining value and swap it to the front of the unsorted part. <b>Insertion:</b> take the next value and shift bigger ones right until it slots into the sorted part on the left." />
+
+Three ideas carry this stop:
+
+1. **Each sort keeps a sorted part and grows it by one.** Bubble sort grows a sorted suffix, selection and insertion sort a sorted prefix. After *n* steps everything is sorted.
+2. **Count comparisons and moves, not just Big-O.** All three are O(*n*²) in the worst case, but they differ: selection sort always does about *n*²/2 comparisons and only *n* swaps; insertion sort does as many shifts as there are *inversions* (out-of-order pairs), so it's O(*n*) on sorted input.
+3. **Stability matters when records have several fields.** A stable sort keeps items with equal keys in their original order. Insertion and bubble sort are stable; selection sort (as usually written) is not.
+
+## <span class="sec-tag">The idea</span>How they compare
+
+### The three algorithms
+
+```python
+def bubble(a):
+    for end in range(len(a) - 1, 0, -1):
+        swapped = False
+        for i in range(end):
+            if a[i] > a[i + 1]:
+                a[i], a[i + 1] = a[i + 1], a[i]
+                swapped = True
+        if not swapped: break          # already sorted: stop early
+
+def selection(a):
+    for i in range(len(a)):
+        m = min(range(i, len(a)), key=a.__getitem__)
+        a[i], a[m] = a[m], a[i]
+
+def insertion(a):
+    for i in range(1, len(a)):
+        x, j = a[i], i - 1
+        while j >= 0 and a[j] > x:     # shift bigger values right
+            a[j + 1] = a[j]
+            j -= 1
+        a[j + 1] = x
+```
+
+### Inversions
+
+An **inversion** is a pair of positions `i < j` with `a[i] > a[j]`. A sorted array has 0, a reversed one has *n*(*n* − 1)/2. Every adjacent swap fixes exactly one inversion, so bubble sort swaps and insertion sort shifts exactly as many times as there are inversions. That's why insertion sort is fast on nearly sorted data: few inversions, few moves.
+
+### Stability and in-place
+
+All three sort **in place** (O(1) extra memory). **Stable** means equal keys keep their order: sort a list of people by age with a stable sort, and people of the same age stay in whatever order they were (for example, by name, if you sorted by name first). Selection sort's long-distance swap can jump an item over an equal one, so it's unstable.
+
+### When simple sorts win
+
+For tiny arrays (say under 16 to 32 items), insertion sort beats merge sort and quicksort because it has almost no overhead and reads memory in order. Python's Timsort, C++'s `std::sort` (introsort) and many others switch to insertion sort for small pieces. Selection sort's one advantage is the fewest writes, which once mattered on flash memory.
+
+<Callout kind="core" title="Best, average and worst">
+Bubble with early exit: O(*n*) on sorted input, O(*n*²) otherwise. Selection: always Θ(*n*²) comparisons. Insertion: Θ(*n* + inversions), so O(*n*) best and O(*n*²) worst and average. "Average" here means a random order, which has about *n*²/4 inversions.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Insertion sort
+
+<Viz kind="insertion-sort" args="5 2 9 1 5 6 3" caption="The green part on the left is sorted. Each step takes the next value (orange) and shifts larger values one place right until it fits. Notice that the second 5 stays after the first one: the sort is stable. Try 1 2 3 4 5 (no shifts) or 5 4 3 2 1 (every pair shifts)." />
+
+## <span class="sec-tag">The code</span>Counting the work
+
+All three versions generate the same pseudo-random data with a tiny linear congruential generator, so the counts match exactly.
+
+<Code title="1. Three sorts on sorted, reversed and random input, with counts">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct { long cmp, moves; } Count;
+
+Count bubble(int *a, int n) {
+    Count c = {0, 0};
+    for (int end = n - 1; end > 0; end--) {
+        int swapped = 0;
+        for (int i = 0; i < end; i++) {
+            c.cmp++;
+            if (a[i] > a[i + 1]) { int t = a[i]; a[i] = a[i + 1]; a[i + 1] = t; c.moves++; swapped = 1; }
+        }
+        if (!swapped) break;
+    }
+    return c;
+}
+Count selection(int *a, int n) {
+    Count c = {0, 0};
+    for (int i = 0; i < n - 1; i++) {
+        int m = i;
+        for (int j = i + 1; j < n; j++) { c.cmp++; if (a[j] < a[m]) m = j; }
+        if (m != i) { int t = a[i]; a[i] = a[m]; a[m] = t; c.moves++; }
+    }
+    return c;
+}
+Count insertion(int *a, int n) {
+    Count c = {0, 0};
+    for (int i = 1; i < n; i++) {
+        int x = a[i], j = i - 1;
+        while (j >= 0) {
+            c.cmp++;
+            if (a[j] <= x) break;
+            a[j + 1] = a[j]; j--; c.moves++;          // one shift
+        }
+        a[j + 1] = x;
+    }
+    return c;
+}
+
+int main(void) {
+    enum { N = 2000 };
+    static int base[3][N], a[N];
+    unsigned seed = 12345;
+    for (int i = 0; i < N; i++) {
+        base[0][i] = i;
+        base[1][i] = N - i;
+        seed = seed * 1103515245u + 12345u;
+        base[2][i] = (seed >> 16) % 10000;
+    }
+    const char *names[] = {"sorted", "reversed", "random"};
+    Count (*sorts[])(int *, int) = {bubble, selection, insertion};
+    const char *sname[] = {"bubble", "selection", "insertion"};
+    for (int s = 0; s < 3; s++)
+        for (int k = 0; k < 3; k++) {
+            memcpy(a, base[k], sizeof a);
+            Count c = sorts[s](a, N);
+            printf("%-9s on %-8s: %8ld comparisons, %8ld moves\n", sname[s], names[k], c.cmp, c.moves);
+        }
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <functional>
+#include <string>
+#include <utility>
+#include <vector>
+using namespace std;
+
+struct Count { long cmp = 0, moves = 0; };
+
+Count bubble(vector<int>& a) {
+    Count c;
+    for (int end = (int)a.size() - 1; end > 0; end--) {
+        bool swapped = false;
+        for (int i = 0; i < end; i++) {
+            c.cmp++;
+            if (a[i] > a[i + 1]) { swap(a[i], a[i + 1]); c.moves++; swapped = true; }
+        }
+        if (!swapped) break;
+    }
+    return c;
+}
+Count selection(vector<int>& a) {
+    Count c;
+    for (size_t i = 0; i + 1 < a.size(); i++) {
+        size_t m = i;
+        for (size_t j = i + 1; j < a.size(); j++) { c.cmp++; if (a[j] < a[m]) m = j; }
+        if (m != i) { swap(a[i], a[m]); c.moves++; }
+    }
+    return c;
+}
+Count insertion(vector<int>& a) {
+    Count c;
+    for (int i = 1; i < (int)a.size(); i++) {
+        int x = a[i], j = i - 1;
+        while (j >= 0) {
+            c.cmp++;
+            if (a[j] <= x) break;
+            a[j + 1] = a[j]; j--; c.moves++;
+        }
+        a[j + 1] = x;
+    }
+    return c;
+}
+
+int main() {
+    const int N = 2000;
+    vector<vector<int>> base(3, vector<int>(N));
+    unsigned seed = 12345;
+    for (int i = 0; i < N; i++) {
+        base[0][i] = i;
+        base[1][i] = N - i;
+        seed = seed * 1103515245u + 12345u;
+        base[2][i] = (seed >> 16) % 10000;
+    }
+    const char* names[] = {"sorted", "reversed", "random"};
+    vector<pair<string, function<Count(vector<int>&)>>> sorts = {{"bubble", bubble}, {"selection", selection}, {"insertion", insertion}};
+    for (auto& [sname, sort_fn] : sorts)
+        for (int k = 0; k < 3; k++) {
+            vector<int> a = base[k];
+            Count c = sort_fn(a);
+            printf("%-9s on %-8s: %8ld comparisons, %8ld moves\n", sname.c_str(), names[k], c.cmp, c.moves);
+        }
+}
+```
+
+```python
+def bubble(a):
+    cmp = moves = 0
+    for end in range(len(a) - 1, 0, -1):
+        swapped = False
+        for i in range(end):
+            cmp += 1
+            if a[i] > a[i + 1]:
+                a[i], a[i + 1] = a[i + 1], a[i]
+                moves += 1
+                swapped = True
+        if not swapped:
+            break
+    return cmp, moves
+
+
+def selection(a):
+    cmp = moves = 0
+    for i in range(len(a) - 1):
+        m = i
+        for j in range(i + 1, len(a)):
+            cmp += 1
+            if a[j] < a[m]:
+                m = j
+        if m != i:
+            a[i], a[m] = a[m], a[i]
+            moves += 1
+    return cmp, moves
+
+
+def insertion(a):
+    cmp = moves = 0
+    for i in range(1, len(a)):
+        x, j = a[i], i - 1
+        while j >= 0:
+            cmp += 1
+            if a[j] <= x:
+                break
+            a[j + 1] = a[j]
+            j -= 1
+            moves += 1
+        a[j + 1] = x
+    return cmp, moves
+
+
+N = 2000
+seed, rnd = 12345, []
+for i in range(N):
+    seed = (seed * 1103515245 + 12345) % 2 ** 32
+    rnd.append((seed >> 16) % 10000)
+base = {"sorted": list(range(N)), "reversed": [N - i for i in range(N)], "random": rnd}
+for sname, sort_fn in [("bubble", bubble), ("selection", selection), ("insertion", insertion)]:
+    for k, data in base.items():
+        cmp, moves = sort_fn(data[:])
+        print(f"{sname:<9} on {k:<8}: {cmp:8d} comparisons, {moves:8d} moves")
+```
+
+```text
+bubble    on sorted  :     1999 comparisons,        0 moves
+bubble    on reversed:  1999000 comparisons,  1999000 moves
+bubble    on random  :  1998405 comparisons,  1010641 moves
+selection on sorted  :  1999000 comparisons,        0 moves
+selection on reversed:  1999000 comparisons,     1000 moves
+selection on random  :  1999000 comparisons,     1990 moves
+insertion on sorted  :     1999 comparisons,        0 moves
+insertion on reversed:  1999000 comparisons,  1999000 moves
+insertion on random  :  1012628 comparisons,  1010641 moves
+```
+
+</Code>
+
+Bubble and insertion sort make exactly the same number of moves on each input: both equal the number of inversions (about 1,000,000 for random data of 2000). Selection sort makes at most 1999 swaps but always about 2 million comparisons, even on sorted input.
+
+<Code title="2. Stability: sorting records that share keys">
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+typedef struct { const char *name; int age; } Person;
+
+void insertion_by_age(Person *p, int n) {          // stable
+    for (int i = 1; i < n; i++) {
+        Person x = p[i];
+        int j = i - 1;
+        while (j >= 0 && p[j].age > x.age) { p[j + 1] = p[j]; j--; }   // strictly greater: equal ages stay put
+        p[j + 1] = x;
+    }
+}
+void selection_by_age(Person *p, int n) {          // not stable
+    for (int i = 0; i < n - 1; i++) {
+        int m = i;
+        for (int j = i + 1; j < n; j++) if (p[j].age < p[m].age) m = j;
+        Person t = p[i]; p[i] = p[m]; p[m] = t;
+    }
+}
+void show(const char *what, const Person *p, int n) {
+    printf("%-10s", what);
+    for (int i = 0; i < n; i++) printf(" %s(%d)", p[i].name, p[i].age);
+    printf("\n");
+}
+
+int main(void) {
+    // already in alphabetical order
+    Person people[] = {{"Ada", 30}, {"Ben", 25}, {"Cy", 30}, {"Dee", 25}, {"Eve", 20}};
+    Person a[5], b[5];
+    memcpy(a, people, sizeof a);
+    memcpy(b, people, sizeof b);
+    insertion_by_age(a, 5);
+    selection_by_age(b, 5);
+    show("start:", people, 5);
+    show("insertion:", a, 5);
+    show("selection:", b, 5);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <string>
+#include <utility>
+#include <vector>
+using namespace std;
+
+struct Person { string name; int age; };
+
+void insertion_by_age(vector<Person>& p) {
+    for (size_t i = 1; i < p.size(); i++) {
+        Person x = p[i];
+        int j = i - 1;
+        while (j >= 0 && p[j].age > x.age) { p[j + 1] = p[j]; j--; }
+        p[j + 1] = x;
+    }
+}
+void selection_by_age(vector<Person>& p) {
+    for (size_t i = 0; i + 1 < p.size(); i++) {
+        size_t m = i;
+        for (size_t j = i + 1; j < p.size(); j++) if (p[j].age < p[m].age) m = j;
+        swap(p[i], p[m]);
+    }
+}
+void show(const char* what, const vector<Person>& p) {
+    printf("%-10s", what);
+    for (auto& x : p) printf(" %s(%d)", x.name.c_str(), x.age);
+    printf("\n");
+}
+
+int main() {
+    vector<Person> people = {{"Ada", 30}, {"Ben", 25}, {"Cy", 30}, {"Dee", 25}, {"Eve", 20}};
+    auto a = people, b = people;
+    insertion_by_age(a);
+    selection_by_age(b);
+    show("start:", people);
+    show("insertion:", a);
+    show("selection:", b);
+}
+```
+
+```python
+def insertion_by_age(p):                    # stable
+    for i in range(1, len(p)):
+        x, j = p[i], i - 1
+        while j >= 0 and p[j][1] > x[1]:    # strictly greater: equal ages stay put
+            p[j + 1] = p[j]
+            j -= 1
+        p[j + 1] = x
+
+
+def selection_by_age(p):                    # not stable
+    for i in range(len(p) - 1):
+        m = i
+        for j in range(i + 1, len(p)):
+            if p[j][1] < p[m][1]:
+                m = j
+        p[i], p[m] = p[m], p[i]
+
+
+def show(what, p):
+    print(f"{what:<10}", *(f"{n}({a})" for n, a in p))
+
+
+people = [("Ada", 30), ("Ben", 25), ("Cy", 30), ("Dee", 25), ("Eve", 20)]
+a, b = people[:], people[:]
+insertion_by_age(a)
+selection_by_age(b)
+show("start:", people)
+show("insertion:", a)
+show("selection:", b)
+```
+
+```text
+start:     Ada(30) Ben(25) Cy(30) Dee(25) Eve(20)
+insertion: Eve(20) Ben(25) Dee(25) Ada(30) Cy(30)
+selection: Eve(20) Ben(25) Dee(25) Cy(30) Ada(30)
+```
+
+</Code>
+
+Selection sort's first swap sends Ada to Eve's place at the end, past Cy, so the two 30-year-olds come out in the wrong order.
+
+## <span class="sec-tag">Costs at a glance</span>The simple sorts
+
+| | Bubble (early exit) | Selection | Insertion |
+|---|---|---|---|
+| comparisons, best | *n* − 1 | *n*(*n* − 1)/2 | *n* − 1 |
+| comparisons, worst | *n*(*n* − 1)/2 | *n*(*n* − 1)/2 | *n*(*n* − 1)/2 |
+| moves | = inversions (swaps) | at most *n* − 1 swaps | = inversions (shifts) |
+| extra memory | O(1) | O(1) | O(1) |
+| stable | yes | no | yes |
+| good for | teaching | few writes | small or nearly sorted arrays |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="Count the inversions">
+
+Write `count_inversions(a)` returning the number of pairs `i < j` with `a[i] > a[j]`. An O(*n*²) double loop is fine here (inputs are at most 2,000 long); the merge sort stop does it in O(*n* log *n*).
+
+```python
+def count_inversions(a):
+    return sum(1 for i in range(len(a) - 1) if a[i] > a[i + 1])
+```
+
+```python
+count_inversions([1, 2, 3]) ==> 0
+count_inversions([3, 2, 1]) ==> 3
+count_inversions([2, 4, 1, 3, 5]) ==> 3
+count_inversions([5, 5, 5]) ==> 0
+count_inversions([]) ==> 0
+count_inversions(list(range(2000, 0, -1))) ==> 1999000
+```
+
+<details>
+<summary>Solution</summary>
+
+Check every pair. The starter only counts *adjacent* inversions, which is the number of "descents", not inversions: [2, 4, 1, 3, 5] has one descent (4 > 1) but three inversions (2 > 1, 4 > 1, 4 > 3).
+
+<Code title="Count the inversions: solution">
+
+```c
+#include <stdio.h>
+
+long count_inversions(const int *a, int n) {
+    long c = 0;
+    for (int i = 0; i < n; i++)
+        for (int j = i + 1; j < n; j++)
+            if (a[i] > a[j]) c++;
+    return c;
+}
+
+int main(void) {
+    int a[] = {2, 4, 1, 3, 5};
+    printf("%ld\n", count_inversions(a, 5));
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+long count_inversions(const vector<int>& a) {
+    long c = 0;
+    for (size_t i = 0; i < a.size(); i++)
+        for (size_t j = i + 1; j < a.size(); j++)
+            if (a[i] > a[j]) c++;
+    return c;
+}
+
+int main() { printf("%ld\n", count_inversions({2, 4, 1, 3, 5})); }
+```
+
+```python
+def count_inversions(a):
+    return sum(1 for i in range(len(a)) for j in range(i + 1, len(a)) if a[i] > a[j])
+
+
+print(count_inversions([2, 4, 1, 3, 5]))
+```
+
+```text
+3
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="Insertion sort with a count">
+
+Write `insertion_sort(a)` that sorts the list **in place** with insertion sort and returns the number of shifts it made (each time a value moves one place right). The count must equal the number of inversions.
+
+```python
+def insertion_sort(a):
+    shifts = 0
+    for i in range(1, len(a)):
+        x, j = a[i], i - 1
+        while j >= 0 and a[j] >= x:
+            a[j + 1] = a[j]
+            j -= 1
+            shifts += 1
+        a[j + 1] = x
+    return shifts
+```
+
+```python
+a = [4, 3, 1, 2]
+(insertion_sort(a), a) ==> (5, [1, 2, 3, 4])
+b = [2, 1, 2, 1]
+(insertion_sort(b), b) ==> (3, [1, 1, 2, 2])
+c = []
+(insertion_sort(c), c) ==> (0, [])
+d = list(range(1000))
+insertion_sort(d) ==> 0
+e = [(i * 37) % 101 for i in range(101)]
+insertion_sort(e) ==> 2448
+```
+
+<details>
+<summary>Solution</summary>
+
+Shift only while the value on the left is *strictly* greater. With `>=`, equal values get shifted past each other: extra moves, and the sort is no longer stable.
+
+<Code title="Insertion sort with a count: solution">
+
+```c
+#include <stdio.h>
+
+long insertion_sort(int *a, int n) {
+    long shifts = 0;
+    for (int i = 1; i < n; i++) {
+        int x = a[i], j = i - 1;
+        while (j >= 0 && a[j] > x) { a[j + 1] = a[j]; j--; shifts++; }
+        a[j + 1] = x;
+    }
+    return shifts;
+}
+
+int main(void) {
+    int b[] = {2, 1, 2, 1};
+    long s = insertion_sort(b, 4);
+    printf("%ld: %d %d %d %d\n", s, b[0], b[1], b[2], b[3]);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+long insertion_sort(vector<int>& a) {
+    long shifts = 0;
+    for (int i = 1; i < (int)a.size(); i++) {
+        int x = a[i], j = i - 1;
+        while (j >= 0 && a[j] > x) { a[j + 1] = a[j]; j--; shifts++; }
+        a[j + 1] = x;
+    }
+    return shifts;
+}
+
+int main() {
+    vector<int> b = {2, 1, 2, 1};
+    long s = insertion_sort(b);
+    printf("%ld: %d %d %d %d\n", s, b[0], b[1], b[2], b[3]);
+}
+```
+
+```python
+def insertion_sort(a):
+    shifts = 0
+    for i in range(1, len(a)):
+        x, j = a[i], i - 1
+        while j >= 0 and a[j] > x:
+            a[j + 1] = a[j]
+            j -= 1
+            shifts += 1
+        a[j + 1] = x
+    return shifts
+
+
+b = [2, 1, 2, 1]
+s = insertion_sort(b)
+print(f"{s}:", *b)
+```
+
+```text
+3: 1 1 2 2
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Nearly sorted">
+
+Every value in `a` is at most `k` places away from where it belongs in sorted order. Write `sort_nearly(a, k)` returning a new sorted list. Insertion sort does this in O(*n k*), because each value shifts at most `k` places. (A heap does it in O(*n* log *k*); see the Trees line.)
+
+```python
+def sort_nearly(a, k):
+    out = []
+    for i in range(0, len(a), k + 1):
+        out += sorted(a[i:i + k + 1])
+    return out
+```
+
+```python
+sort_nearly([2, 1, 4, 3, 6, 5], 1) ==> [1, 2, 3, 4, 5, 6]
+sort_nearly([1, 3, 2, 5, 4], 1) ==> [1, 2, 3, 4, 5]
+sort_nearly([1, 2, 3], 0) ==> [1, 2, 3]
+sort_nearly([], 3) ==> []
+sort_nearly([10, 9, 8, 7, 4, 70, 60, 50], 4) ==> [4, 7, 8, 9, 10, 50, 60, 70]
+```
+
+<details>
+<summary>Solution</summary>
+
+Plain insertion sort on a copy. Sorting fixed blocks (the starter) fails when a value needs to cross a block boundary, as 2 and 3 do in the second test.
+
+<Code title="Nearly sorted: solution">
+
+```c
+#include <stdio.h>
+
+void sort_nearly(int *a, int n) {                 // each value moves at most k places: O(n k)
+    for (int i = 1; i < n; i++) {
+        int x = a[i], j = i - 1;
+        while (j >= 0 && a[j] > x) { a[j + 1] = a[j]; j--; }
+        a[j + 1] = x;
+    }
+}
+
+int main(void) {
+    int a[] = {10, 9, 8, 7, 4, 70, 60, 50};
+    sort_nearly(a, 8);
+    for (int i = 0; i < 8; i++) printf("%d ", a[i]);
+    printf("\n");
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+vector<int> sort_nearly(vector<int> a) {
+    for (int i = 1; i < (int)a.size(); i++) {
+        int x = a[i], j = i - 1;
+        while (j >= 0 && a[j] > x) { a[j + 1] = a[j]; j--; }
+        a[j + 1] = x;
+    }
+    return a;
+}
+
+int main() {
+    for (int x : sort_nearly({10, 9, 8, 7, 4, 70, 60, 50})) printf("%d ", x);
+    printf("\n");
+}
+```
+
+```python
+def sort_nearly(a, k):
+    a = list(a)
+    for i in range(1, len(a)):
+        x, j = a[i], i - 1
+        while j >= 0 and a[j] > x:
+            a[j + 1] = a[j]
+            j -= 1
+        a[j + 1] = x
+    return a
+
+
+print(*sort_nearly([10, 9, 8, 7, 4, 70, 60, 50], 4), "")
+```
+
+```text
+4 7 8 9 10 50 60 70 
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'How many comparisons does selection sort make on an already sorted array of n items?', o:['n − 1','n(n − 1)/2','0','n log n'], a:1, w:'It always scans the whole unsorted part for the minimum.'},
+{q:'Insertion sort makes as many shifts as...', o:['there are items','there are inversions in the input','n log n','n²'], a:1, w:'Each shift moves one bigger value past the item being inserted: one inversion fixed.'},
+{q:'Which of these is NOT stable as usually written?', o:['bubble sort','insertion sort','selection sort','all are stable'], a:2, w:'Its long-distance swap can carry an item past an equal one.'},
+{q:'Why do library sorts switch to insertion sort for small pieces?', o:['It is O(n log n)','For tiny arrays its low overhead and in-order memory access beat the fancier algorithms','It uses less memory than merge sort for large arrays','It is the only stable sort'], a:1, w:'Constant factors dominate when n is small.'},
+{q:'A reversed array of 100 items has how many inversions?', o:['100','99','4950','10000'], a:2, w:'Every pair is inverted: 100 × 99 / 2 = 4950.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Make selection sort stable.** How could you change selection sort so that equal keys keep their order? What does it cost?
+
+<details>
+<summary>Answer</summary>
+
+Instead of swapping the minimum into place, remove it and shift everything between `i` and its position one place right (like insertion), then put it at `i`. Equal items never jump over each other. The cost is O(*n*) moves per step instead of one swap, losing selection sort's only advantage. Choosing the *first* minimum (`<`, not `<=`) is also required.
+
+</details>
+
+**2. Odd-even transposition.** Bubble sort compares pairs (0,1), (1,2), (2,3)… in order. What if each round compares all even pairs (0,1), (2,3)… at once, then all odd pairs (1,2), (3,4)…? Why might a parallel machine like this?
+
+<details>
+<summary>Answer</summary>
+
+That's odd-even transposition sort: *n* rounds sort any input. All comparisons in a round touch different positions, so they can run at the same time: with *n* processors, it sorts in O(*n*) time instead of O(*n*²). It's used as a simple example of a parallel sorting network.
+
+</details>
+
+**3. Choose.** You have a sorted list of 10,000 scores and 5 new scores arrive. Which simple sort is best to restore order, and how much work is it?
+
+<details>
+<summary>Answer</summary>
+
+Append the 5 and run insertion sort: the first 10,000 cost one comparison each, and each new score shifts at most 10,000 places, so at most about 60,000 steps, far below a full re-sort's worst case. Better still, binary-search each new score's position and insert it (O(log *n*) to find, O(*n*) to shift).
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+To beat O(*n*²) you need to split the work. Merge sort sorts each half and merges them, guaranteeing O(*n* log *n*), and the same merge step counts inversions fast.

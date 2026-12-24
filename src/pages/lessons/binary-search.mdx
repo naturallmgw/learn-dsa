@@ -1,0 +1,686 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Binary search"
+module: d1
+meta: about 55 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "Looking for a value in a sorted array of a million items takes at most 20 comparisons if you always check the middle and throw away the half that can't contain it. Binary search is simple to describe and famously easy to get wrong by one. This stop writes it with a clear loop invariant, builds lower and upper bound, and uses the library versions in all three languages."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>Halving the search range
+
+<Fig name="d1-bsearch" wide caption="<b>Top:</b> looking for 37 in 16 sorted numbers. Each comparison with the middle of the range [lo, hi) throws away about half: 16, 7, 3, then 1 candidate. <b>Bottom:</b> lower bound and upper bound for 5 in an array with three 5s: the first index whose value is at least 5, and the first index whose value is greater than 5. Their difference is the count of 5s." />
+
+Three ideas carry this stop:
+
+1. **Each step halves the range.** After *k* comparisons, at most *n* / 2ᵏ candidates remain, so the search ends after about log₂ *n* steps. A billion sorted items need about 30.
+2. **Write down the invariant, then the code follows.** Use a half-open range `[lo, hi)`: everything left of `lo` is too small, everything from `hi` on is big enough. The loop runs while `lo < hi`; when it stops, `lo == hi` is the answer.
+3. **Lower bound is the version to learn.** "The first index whose value is ≥ x" answers *is x present*, *where would x be inserted*, *how many are less than x* and, with upper bound, *how many equal x*. It never returns "not found", which removes a whole class of bugs.
+
+## <span class="sec-tag">The idea</span>One template, used carefully
+
+### Linear search first
+
+On an unsorted array, the only option is to check each item: O(*n*). Binary search needs the array **sorted** (or, more generally, a yes/no question whose answers go no, no, …, no, yes, yes, …, yes). Sorting costs O(*n* log *n*), so it pays off when you search the same data many times.
+
+### Lower bound with a half-open range
+
+```python
+def lower_bound(a, x):
+    lo, hi = 0, len(a)              # answer is somewhere in [lo, hi]
+    while lo < hi:
+        mid = (lo + hi) // 2        # lo <= mid < hi
+        if a[mid] < x:
+            lo = mid + 1            # a[mid] and everything before it are too small
+        else:
+            hi = mid                # a[mid] is big enough; it might be the answer
+    return lo                       # first index with a[i] >= x, or len(a)
+```
+
+Change `<` to `<=` and you get **upper bound** (first index with `a[i] > x`). Then:
+
+- `x` is present if `lo < n and a[lo] == x`;
+- the number of copies of `x` is `upper_bound − lower_bound`;
+- the last copy is at `upper_bound − 1`.
+
+### Off-by-one traps
+
+- **Mixing range styles.** If `hi` is inclusive (`len(a) − 1`), the loop must be `lo <= hi` and the moves `hi = mid − 1`. Pick one style and stick to it.
+- **Infinite loops.** With `lo = mid` (not `mid + 1`) and `mid` rounding down, a range of two never shrinks.
+- **Overflow in C and C++.** `(lo + hi) / 2` can overflow `int` for huge arrays; write `lo + (hi − lo) / 2`. (This exact bug sat in Java's standard library for nine years.)
+
+### The library versions
+
+| | Python | C++ | C |
+|---|---|---|---|
+| first ≥ x | `bisect.bisect_left(a, x)` | `std::lower_bound(b, e, x)` | write it (as above) |
+| first > x | `bisect.bisect_right(a, x)` | `std::upper_bound(b, e, x)` | write it |
+| is x present | `i < n and a[i] == x` | `std::binary_search(b, e, x)` | `bsearch` (any matching index) |
+| insert keeping order | `bisect.insort(a, x)` (O(*n*) shift) | `v.insert(lower_bound(...), x)` | |
+
+C's `bsearch` returns a pointer to *some* matching element, not necessarily the first, so it can't do bounds.
+
+<Callout kind="core" title="Binary search on any yes/no question">
+Nothing above needs an array. If a question `ok(i)` is false for small `i` and true from some point on, the same loop finds the first `i` where it becomes true. That idea, searching over possible answers, is the whole of the next stop.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Lower bound step by step
+
+<Viz kind="lower-bound" args="1 3 5 5 5 8 13 21 34 | 5" caption="Grey cells are ruled out. Each step compares the middle with the target and keeps the half that can still hold the first value ≥ target. Try a target that isn't there, like 6, or one bigger than everything." />
+
+## <span class="sec-tag">The code</span>Bounds by hand, and the library versions
+
+<Code title="1. Lower and upper bound by hand, checked against the library">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+int lower_bound(const int *a, int n, int x) {
+    int lo = 0, hi = n;
+    while (lo < hi) {
+        int mid = lo + (hi - lo) / 2;          // no overflow
+        if (a[mid] < x) lo = mid + 1; else hi = mid;
+    }
+    return lo;
+}
+int upper_bound(const int *a, int n, int x) {
+    int lo = 0, hi = n;
+    while (lo < hi) {
+        int mid = lo + (hi - lo) / 2;
+        if (a[mid] <= x) lo = mid + 1; else hi = mid;
+    }
+    return lo;
+}
+static int cmp(const void *k, const void *e) { return (*(const int *)k > *(const int *)e) - (*(const int *)k < *(const int *)e); }
+
+int main(void) {
+    int a[] = {1, 3, 5, 5, 5, 8, 13, 21, 34}, n = 9;
+    int qs[] = {5, 6, 0, 34, 40};
+    for (int i = 0; i < 5; i++) {
+        int x = qs[i], lb = lower_bound(a, n, x), ub = upper_bound(a, n, x);
+        int present = bsearch(&x, a, n, sizeof(int), cmp) != NULL;
+        printf("x=%2d: lower %d, upper %d, count %d, present %s\n", x, lb, ub, ub - lb, present ? "yes" : "no");
+    }
+    // how many comparisons does a big search take?
+    int big = 1000000, *b = malloc(sizeof(int) * big), steps = 0;
+    for (int i = 0; i < big; i++) b[i] = 2 * i;
+    int lo = 0, hi = big, x = 1234567;
+    while (lo < hi) { int mid = lo + (hi - lo) / 2; steps++; if (b[mid] < x) lo = mid + 1; else hi = mid; }
+    printf("1000000 items: %d steps, insert %d at index %d\n", steps, x, lo);
+    free(b);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+int lower_bound_by_hand(const vector<int>& a, int x) {
+    int lo = 0, hi = a.size();
+    while (lo < hi) {
+        int mid = lo + (hi - lo) / 2;
+        if (a[mid] < x) lo = mid + 1; else hi = mid;
+    }
+    return lo;
+}
+
+int main() {
+    vector<int> a = {1, 3, 5, 5, 5, 8, 13, 21, 34};
+    for (int x : {5, 6, 0, 34, 40}) {
+        int lb = lower_bound(a.begin(), a.end(), x) - a.begin();
+        int ub = upper_bound(a.begin(), a.end(), x) - a.begin();
+        if (lb != lower_bound_by_hand(a, x)) printf("mismatch!\n");
+        printf("x=%2d: lower %d, upper %d, count %d, present %s\n", x, lb, ub, ub - lb,
+               binary_search(a.begin(), a.end(), x) ? "yes" : "no");
+    }
+    vector<int> b(1000000);
+    for (int i = 0; i < 1000000; i++) b[i] = 2 * i;
+    int lo = 0, hi = b.size(), x = 1234567, steps = 0;
+    while (lo < hi) { int mid = lo + (hi - lo) / 2; steps++; if (b[mid] < x) lo = mid + 1; else hi = mid; }
+    printf("1000000 items: %d steps, insert %d at index %d\n", steps, x, lo);
+}
+```
+
+```python
+from bisect import bisect_left, bisect_right
+
+
+def lower_bound(a, x):
+    lo, hi = 0, len(a)
+    while lo < hi:
+        mid = (lo + hi) // 2          # Python ints never overflow
+        if a[mid] < x:
+            lo = mid + 1
+        else:
+            hi = mid
+    return lo
+
+
+a = [1, 3, 5, 5, 5, 8, 13, 21, 34]
+for x in [5, 6, 0, 34, 40]:
+    lb, ub = bisect_left(a, x), bisect_right(a, x)
+    assert lb == lower_bound(a, x)
+    present = lb < len(a) and a[lb] == x
+    print(f"x={x:2d}: lower {lb}, upper {ub}, count {ub - lb}, present {'yes' if present else 'no'}")
+
+b = list(range(0, 2000000, 2))
+lo, hi, x, steps = 0, len(b), 1234567, 0
+while lo < hi:
+    mid = (lo + hi) // 2
+    steps += 1
+    if b[mid] < x:
+        lo = mid + 1
+    else:
+        hi = mid
+print(f"1000000 items: {steps} steps, insert {x} at index {lo}")
+```
+
+```text
+x= 5: lower 2, upper 5, count 3, present yes
+x= 6: lower 5, upper 5, count 0, present no
+x= 0: lower 0, upper 0, count 0, present no
+x=34: lower 8, upper 9, count 1, present yes
+x=40: lower 9, upper 9, count 0, present no
+1000000 items: 20 steps, insert 1234567 at index 617284
+```
+
+</Code>
+
+The same "find the first yes" loop works on questions that aren't about one sorted array. The second program finds the smallest value in a rotated sorted array (whose question is "is `a[mid]` in the lower, rotated part?") and the integer square root (whose question is "is `mid²` > n?").
+
+<Code title="2. Minimum of a rotated array and the integer square root">
+
+```c
+#include <stdio.h>
+
+int rotation_point(const int *a, int n) {     // index of the smallest value
+    int lo = 0, hi = n - 1;                    // the answer is in [lo, hi]
+    while (lo < hi) {
+        int mid = lo + (hi - lo) / 2;
+        if (a[mid] > a[hi]) lo = mid + 1;      // the drop is to the right of mid
+        else hi = mid;                         // mid is in the low part; the answer is at mid or left
+    }
+    return lo;
+}
+
+long long isqrt(long long n) {                 // largest r with r*r <= n
+    if (n < 2) return n;
+    long long lo = 1, hi = n < 3037000500LL ? n : 3037000500LL;   // lo*lo <= n < hi*hi
+    while (hi - lo > 1) {
+        long long mid = lo + (hi - lo) / 2;
+        if (mid <= n / mid) lo = mid; else hi = mid;   // mid*mid <= n, written to avoid overflow
+    }
+    return lo;
+}
+
+int main(void) {
+    int a[] = {15, 18, 22, 31, 2, 5, 8, 11}, b[] = {1, 2, 3, 4}, c[] = {4, 1, 2, 3}, d[] = {7};
+    printf("rotation point: %d %d %d %d\n", rotation_point(a, 8), rotation_point(b, 4), rotation_point(c, 4), rotation_point(d, 1));
+    long long ns[] = {0, 1, 15, 16, 17, 1000000, 999999999999LL, 9223372036854775807LL};
+    for (int i = 0; i < 8; i++) printf("isqrt(%lld) = %lld\n", ns[i], isqrt(ns[i]));
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+int rotation_point(const vector<int>& a) {
+    int lo = 0, hi = a.size() - 1;
+    while (lo < hi) {
+        int mid = lo + (hi - lo) / 2;
+        if (a[mid] > a[hi]) lo = mid + 1; else hi = mid;
+    }
+    return lo;
+}
+
+long long isqrt(long long n) {                 // largest r with r*r <= n
+    if (n < 2) return n;
+    long long lo = 1, hi = n < 3037000500LL ? n : 3037000500LL;   // lo*lo <= n < hi*hi
+    while (hi - lo > 1) {
+        long long mid = lo + (hi - lo) / 2;
+        if (mid <= n / mid) lo = mid; else hi = mid;
+    }
+    return lo;
+}
+
+int main() {
+    printf("rotation point: %d %d %d %d\n", rotation_point({15, 18, 22, 31, 2, 5, 8, 11}),
+           rotation_point({1, 2, 3, 4}), rotation_point({4, 1, 2, 3}), rotation_point({7}));
+    for (long long n : {0LL, 1LL, 15LL, 16LL, 17LL, 1000000LL, 999999999999LL, 9223372036854775807LL})
+        printf("isqrt(%lld) = %lld\n", n, isqrt(n));
+}
+```
+
+```python
+def rotation_point(a):
+    lo, hi = 0, len(a) - 1
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if a[mid] > a[hi]:
+            lo = mid + 1
+        else:
+            hi = mid
+    return lo
+
+
+def isqrt(n):                               # math.isqrt does this for you
+    lo, hi = 0, n + 1
+    while hi - lo > 1:
+        mid = (lo + hi) // 2
+        if mid * mid <= n:
+            lo = mid
+        else:
+            hi = mid
+    return lo
+
+
+print("rotation point:", rotation_point([15, 18, 22, 31, 2, 5, 8, 11]), rotation_point([1, 2, 3, 4]),
+      rotation_point([4, 1, 2, 3]), rotation_point([7]))
+for n in [0, 1, 15, 16, 17, 1000000, 999999999999, 9223372036854775807]:
+    print(f"isqrt({n}) = {isqrt(n)}")
+```
+
+```text
+rotation point: 4 0 1 0
+isqrt(0) = 0
+isqrt(1) = 1
+isqrt(15) = 3
+isqrt(16) = 4
+isqrt(17) = 4
+isqrt(1000000) = 1000
+isqrt(999999999999) = 999999
+isqrt(9223372036854775807) = 3037000499
+```
+
+</Code>
+
+`mid <= n / mid` is `mid * mid <= n` rewritten so that it can't overflow a 64-bit integer, and the upper end starts at 3,037,000,500 (just above the square root of the largest 64-bit value) for the same reason. Python's integers grow as needed, so the plain form is safe there.
+
+## <span class="sec-tag">Costs at a glance</span>Searching
+
+| Task | Time | Notes |
+|---|---|---|
+| linear search, unsorted | O(*n*) | works on anything |
+| binary search, sorted array | O(log *n*) | 20 steps for a million, 30 for a billion |
+| sort once, then *q* searches | O(*n* log *n* + *q* log *n*) | worth it when *q* is large |
+| insert into a sorted array | O(log *n*) to find + O(*n*) to shift | use a tree for many inserts |
+| binary search on a linked list | O(*n*) | no random access: use a tree or skip list |
+| search via hash set | O(1) average | but no order, bounds or ranges |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="Lower bound by hand">
+
+Write `lower_bound(a, x)` returning the first index `i` with `a[i] >= x` in a sorted list, or `len(a)` if there is none. Don't use `bisect`. It must be O(log *n*).
+
+```python
+def lower_bound(a, x):
+    for i, v in enumerate(a):
+        if v >= x:
+            return i
+    return len(a)
+```
+
+```python
+lower_bound([1, 3, 5, 5, 5, 8], 5) ==> 2
+lower_bound([1, 3, 5, 5, 5, 8], 6) ==> 5
+lower_bound([1, 3, 5, 5, 5, 8], 0) ==> 0
+lower_bound([1, 3, 5, 5, 5, 8], 9) ==> 6
+lower_bound([], 4) ==> 0
+big = list(range(0, 3000000, 3))
+sum(lower_bound(big, x) for x in range(0, 3000000, 1000)) ==> 1499501000
+```
+
+<details>
+<summary>Solution</summary>
+
+The half-open template from this stop. The starter is correct but O(*n*), so the last test (3000 searches in a million items) is too slow for it.
+
+<Code title="Lower bound by hand: solution">
+
+```c
+#include <stdio.h>
+
+int lower_bound(const int *a, int n, int x) {
+    int lo = 0, hi = n;
+    while (lo < hi) {
+        int mid = lo + (hi - lo) / 2;
+        if (a[mid] < x) lo = mid + 1; else hi = mid;
+    }
+    return lo;
+}
+
+int main(void) {
+    int a[] = {1, 3, 5, 5, 5, 8};
+    printf("%d %d %d %d\n", lower_bound(a, 6, 5), lower_bound(a, 6, 6), lower_bound(a, 6, 0), lower_bound(a, 6, 9));
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+int lower_bound_by_hand(const vector<int>& a, int x) {
+    int lo = 0, hi = a.size();
+    while (lo < hi) {
+        int mid = lo + (hi - lo) / 2;
+        if (a[mid] < x) lo = mid + 1; else hi = mid;
+    }
+    return lo;
+}
+
+int main() {
+    vector<int> a = {1, 3, 5, 5, 5, 8};
+    printf("%d %d %d %d\n", lower_bound_by_hand(a, 5), lower_bound_by_hand(a, 6), lower_bound_by_hand(a, 0), lower_bound_by_hand(a, 9));
+}
+```
+
+```python
+def lower_bound(a, x):
+    lo, hi = 0, len(a)
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if a[mid] < x:
+            lo = mid + 1
+        else:
+            hi = mid
+    return lo
+
+
+a = [1, 3, 5, 5, 5, 8]
+print(lower_bound(a, 5), lower_bound(a, 6), lower_bound(a, 0), lower_bound(a, 9))
+```
+
+```text
+2 5 0 6
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="First and last position">
+
+Write `first_last(a, x)` returning `(first, last)`, the indices of the first and last copies of `x` in the sorted list `a`, or `(-1, -1)` if `x` isn't there. Two binary searches, O(log *n*).
+
+```python
+def first_last(a, x):
+    if x not in a:
+        return (-1, -1)
+    i = a.index(x)
+    return (i, i)
+```
+
+```python
+first_last([5, 7, 7, 8, 8, 10], 8) ==> (3, 4)
+first_last([5, 7, 7, 8, 8, 10], 6) ==> (-1, -1)
+first_last([], 0) ==> (-1, -1)
+first_last([2, 2, 2], 2) ==> (0, 2)
+first_last([1, 2, 3], 3) ==> (2, 2)
+big = [1] * 400000 + [2] * 300000 + [3] * 300000
+[first_last(big, 2) for _ in range(300)][-1] ==> (400000, 699999)
+```
+
+<details>
+<summary>Solution</summary>
+
+`first` is the lower bound of `x`; `last` is the upper bound minus one. Check that `first` is in range and holds `x` before trusting either.
+
+<Code title="First and last position: solution">
+
+```c
+#include <stdio.h>
+
+static int bound(const int *a, int n, int x, int strict) {   // strict: first a[i] > x
+    int lo = 0, hi = n;
+    while (lo < hi) {
+        int mid = lo + (hi - lo) / 2;
+        if (a[mid] < x || (strict && a[mid] == x)) lo = mid + 1; else hi = mid;
+    }
+    return lo;
+}
+
+void first_last(const int *a, int n, int x, int *first, int *last) {
+    int lb = bound(a, n, x, 0);
+    if (lb == n || a[lb] != x) { *first = *last = -1; return; }
+    *first = lb;
+    *last = bound(a, n, x, 1) - 1;
+}
+
+int main(void) {
+    int a[] = {5, 7, 7, 8, 8, 10}, f, l;
+    first_last(a, 6, 8, &f, &l);
+    printf("(%d, %d)\n", f, l);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <utility>
+#include <vector>
+using namespace std;
+
+pair<int, int> first_last(const vector<int>& a, int x) {
+    auto [lo, hi] = equal_range(a.begin(), a.end(), x);   // lower and upper bound together
+    if (lo == hi) return {-1, -1};
+    return {int(lo - a.begin()), int(hi - a.begin()) - 1};
+}
+
+int main() {
+    auto [f, l] = first_last({5, 7, 7, 8, 8, 10}, 8);
+    printf("(%d, %d)\n", f, l);
+}
+```
+
+```python
+from bisect import bisect_left, bisect_right
+
+
+def first_last(a, x):
+    lo = bisect_left(a, x)
+    if lo == len(a) or a[lo] != x:
+        return (-1, -1)
+    return (lo, bisect_right(a, x) - 1)
+
+
+print(first_last([5, 7, 7, 8, 8, 10], 8))
+```
+
+```text
+(3, 4)
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Search a rotated array">
+
+A sorted list of distinct numbers was rotated: some prefix moved to the end, like [4, 5, 6, 7, 0, 1, 2]. Write `search_rotated(a, x)` returning the index of `x` or −1, in O(log *n*). At every step, one of the two halves around `mid` is sorted; check whether `x` lies in that half.
+
+```python
+def search_rotated(a, x):
+    lo, hi = 0, len(a) - 1
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        if a[mid] == x:
+            return mid
+        if a[mid] < x:
+            lo = mid + 1
+        else:
+            hi = mid - 1
+    return -1
+```
+
+```python
+search_rotated([4, 5, 6, 7, 0, 1, 2], 0) ==> 4
+search_rotated([4, 5, 6, 7, 0, 1, 2], 3) ==> -1
+search_rotated([4, 5, 6, 7, 0, 1, 2], 4) ==> 0
+search_rotated([1], 1) ==> 0
+search_rotated([3, 1], 1) ==> 1
+search_rotated([5, 1, 3], 5) ==> 0
+search_rotated([], 7) ==> -1
+big = list(range(600000, 1000000)) + list(range(0, 600000))
+[search_rotated(big, x) for x in (0, 599999, 600000, 999999, 1000000)] ==> [400000, 999999, 0, 399999, -1]
+```
+
+<details>
+<summary>Solution</summary>
+
+If `a[lo] <= a[mid]`, the left half `[lo, mid]` is sorted: go left exactly when `a[lo] <= x < a[mid]`. Otherwise the right half `[mid, hi]` is sorted: go right exactly when `a[mid] < x <= a[hi]`. The starter treats the whole array as sorted.
+
+<Code title="Search a rotated array: solution">
+
+```c
+#include <stdio.h>
+
+int search_rotated(const int *a, int n, int x) {
+    int lo = 0, hi = n - 1;
+    while (lo <= hi) {
+        int mid = lo + (hi - lo) / 2;
+        if (a[mid] == x) return mid;
+        if (a[lo] <= a[mid]) {                     // left half sorted
+            if (a[lo] <= x && x < a[mid]) hi = mid - 1; else lo = mid + 1;
+        } else {                                   // right half sorted
+            if (a[mid] < x && x <= a[hi]) lo = mid + 1; else hi = mid - 1;
+        }
+    }
+    return -1;
+}
+
+int main(void) {
+    int a[] = {4, 5, 6, 7, 0, 1, 2};
+    printf("%d %d %d\n", search_rotated(a, 7, 0), search_rotated(a, 7, 3), search_rotated(a, 7, 4));
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+int search_rotated(const vector<int>& a, int x) {
+    int lo = 0, hi = (int)a.size() - 1;
+    while (lo <= hi) {
+        int mid = lo + (hi - lo) / 2;
+        if (a[mid] == x) return mid;
+        if (a[lo] <= a[mid]) {
+            if (a[lo] <= x && x < a[mid]) hi = mid - 1; else lo = mid + 1;
+        } else {
+            if (a[mid] < x && x <= a[hi]) lo = mid + 1; else hi = mid - 1;
+        }
+    }
+    return -1;
+}
+
+int main() {
+    vector<int> a = {4, 5, 6, 7, 0, 1, 2};
+    printf("%d %d %d\n", search_rotated(a, 0), search_rotated(a, 3), search_rotated(a, 4));
+}
+```
+
+```python
+def search_rotated(a, x):
+    lo, hi = 0, len(a) - 1
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        if a[mid] == x:
+            return mid
+        if a[lo] <= a[mid]:                      # left half sorted
+            if a[lo] <= x < a[mid]:
+                hi = mid - 1
+            else:
+                lo = mid + 1
+        else:                                    # right half sorted
+            if a[mid] < x <= a[hi]:
+                lo = mid + 1
+            else:
+                hi = mid - 1
+    return -1
+
+
+a = [4, 5, 6, 7, 0, 1, 2]
+print(search_rotated(a, 0), search_rotated(a, 3), search_rotated(a, 4))
+```
+
+```text
+4 -1 0
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'At most how many comparisons does binary search need on 1,000,000 sorted items?', o:['about 1000','about 20','about 100','1,000,000'], a:1, w:'2^20 is just over a million, so about 20 halvings reach a single item.'},
+{q:'With lo = 0, hi = len(a) and the loop while lo < hi, what does lo hold at the end of lower_bound?', o:['the index of x or −1','the first index i with a[i] ≥ x, or len(a)','the last index with a[i] < x','the middle of the array'], a:1, w:'Everything left of lo is < x; everything from hi on is ≥ x; and they meet.'},
+{q:'The count of x in a sorted array is...', o:['lower_bound − upper_bound','upper_bound(x) − lower_bound(x)','upper_bound(x)','lower_bound(x) + 1'], a:1, w:'Copies of x sit in [lower_bound, upper_bound).'},
+{q:'Why write mid = lo + (hi − lo) / 2 in C?', o:['It is faster','lo + hi can overflow int for very large arrays','It rounds up','It is required by the standard'], a:1, w:'hi − lo never overflows when both are valid indices.'},
+{q:'Which one of these can NOT be done with binary search directly?', o:['find x in a sorted array','find the first day a monotonic counter passes 1000','find x in an unsorted array','find the integer square root of n'], a:2, w:'Without order, comparing with the middle tells you nothing about which half holds x.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Find the bug.** This loop is meant to find x. What goes wrong when the array is [1, 3] and x is 3?
+
+```python
+lo, hi = 0, len(a) - 1
+while lo < hi:
+    mid = (lo + hi) // 2
+    if a[mid] < x: lo = mid
+    else: hi = mid
+```
+
+<details>
+<summary>Answer</summary>
+
+`mid` is 0, `a[0] = 1 < 3`, so `lo = mid = 0` again: the range never shrinks and the loop runs forever. When the "too small" branch fires, `mid` itself is ruled out, so it must be `lo = mid + 1`.
+
+</details>
+
+**2. Closest value.** Given a sorted array and x, find the value closest to x in O(log *n*).
+
+<details>
+<summary>Answer</summary>
+
+Let `i = lower_bound(a, x)`. The closest value is `a[i]` (the first ≥ x) or `a[i − 1]` (the last < x), whichever exists and is nearer. Check both boundaries: `i == 0` and `i == len(a)`.
+
+</details>
+
+**3. Unknown length.** You can call `get(i)` on a sorted list of unknown length (it returns infinity past the end). How do you search it in O(log *n*)?
+
+<details>
+<summary>Answer</summary>
+
+Exponential search: check `get(1), get(2), get(4), …` until a value ≥ x (or infinity) appears at index `2ᵏ`. Then binary search in `[2ᵏ⁻¹, 2ᵏ]`. Both phases take O(log *n*) steps.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+Binary search works on any yes/no question that flips once. Next stop: searching over *answers* (the smallest ship that carries everything in *d* days, the slowest eating speed that still finishes) instead of over array positions.

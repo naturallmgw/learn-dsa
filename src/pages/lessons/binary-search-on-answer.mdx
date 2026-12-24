@@ -1,0 +1,723 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Binary search on the answer"
+module: d2
+meta: about 55 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "Many optimisation problems ask for the smallest value that works or the largest value that still works: the slowest speed that finishes on time, the smallest box that fits everything. When 'it works' only ever flips once as the value grows, you can binary search over the possible answers and check each guess with a simple greedy test. This stop turns that into a template, covers minimising the largest part, and searches over real numbers too."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>A line of answers that flips once
+
+<Fig name="d2-answer" wide caption="<b>Top:</b> possible answers on a line. A check says no, no, no, then yes from some point on and stays yes. Binary search finds the first yes in about log₂(range) checks. <b>Bottom:</b> the check for 'can 3 machines make 10 items by time t?': each machine makes ⌊t ÷ its time per item⌋, and more time never makes fewer items." />
+
+Three ideas carry this stop:
+
+1. **Look for monotonicity.** If an answer `t` works, does every bigger `t` also work (or every smaller one)? Then the set of working answers is a prefix or a suffix of the line, and binary search finds its edge.
+2. **Split the problem into "guess" and "check".** Finding the best answer directly may be hard; checking whether a given guess works is often a simple greedy pass in O(*n*). Binary search calls the check O(log range) times.
+3. **Get the range right.** The low end must be a value that surely fails (or the smallest possible), the high end one that surely works. Then the template from the last stop finds the first yes.
+
+## <span class="sec-tag">The idea</span>The template and its variations
+
+```python
+def first_yes(lo, hi, ok):        # smallest x in [lo, hi] with ok(x), assuming ok(hi) is True
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if ok(mid):
+            hi = mid              # mid works; maybe something smaller does too
+        else:
+            lo = mid + 1          # mid fails, and so does everything below it
+    return lo
+```
+
+The total cost is O(log(hi − lo)) × (cost of `ok`). With answers up to 10⁹ and a check of O(*n*), that's about 30 × *n* steps.
+
+### "Minimise the maximum" and "maximise the minimum"
+
+These phrases are the signal. *Split an array into k parts so that the largest part sum is as small as possible*: guess a limit `L` and ask whether a greedy pass (start a new part whenever the next number would push the sum over `L`) needs at most `k` parts. *Place k cows in stalls so the closest pair is as far apart as possible*: guess a distance `d` and greedily place cows at the first stall at least `d` from the last one; if you fit `k`, every smaller `d` fits too, so search for the **last** yes.
+
+### Searching real numbers
+
+For a real-valued answer, stop after a fixed number of halvings rather than testing `lo < hi`: 100 iterations shrink any reasonable range below floating-point precision. Or stop when `hi − lo < 1e-9`.
+
+### Why the greedy checks are right
+
+Each check needs its own small argument. For splitting an array: making each part as long as possible (without passing `L`) never needs more parts than any other split, because a longer earlier part leaves less for the later ones. Say the argument; don't just trust it.
+
+<Callout kind="interview" title="Recognising it">
+"What is the minimum speed / capacity / time so that…", "minimise the largest…", "maximise the smallest gap…", "the k-th smallest of something you can count". If you can answer *"is X enough?"* quickly and the answers flip once, it's binary search on the answer.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Guess and check
+
+<Viz kind="answer-search" args="7 2 5 10 8 | 2" caption="Split the numbers into the given number of consecutive parts, making the largest part sum as small as possible. Each guess runs the greedy check. Watch the range of possible answers shrink. Try 1 2 3 4 5 | 2 or 1 4 4 | 3." />
+
+## <span class="sec-tag">The code</span>Guess and check, on integers and on reals
+
+<Code title="1. Earliest finish time and the widest spacing">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+// machines[i] takes machines[i] minutes per item; can they make `need` items by time t?
+int enough_items(const int *m, int n, long long t, long long need) {
+    long long made = 0;
+    for (int i = 0; i < n && made < need; i++) made += t / m[i];
+    return made >= need;
+}
+
+long long earliest(const int *m, int n, long long need) {
+    long long lo = 1, hi = (long long)m[0] * need;   // machine 0 alone surely finishes by then
+    while (lo < hi) {
+        long long mid = lo + (hi - lo) / 2;
+        if (enough_items(m, n, mid, need)) hi = mid; else lo = mid + 1;
+    }
+    return lo;
+}
+
+static int cmp(const void *a, const void *b) { return (*(const int *)a > *(const int *)b) - (*(const int *)a < *(const int *)b); }
+
+// can k items be placed in the sorted positions so that neighbours are at least d apart?
+int fits(const int *pos, int n, int k, int d) {
+    int placed = 1, last = pos[0];
+    for (int i = 1; i < n; i++)
+        if (pos[i] - last >= d) { placed++; last = pos[i]; }
+    return placed >= k;
+}
+
+int widest(int *pos, int n, int k) {                  // largest d that fits: the last yes
+    qsort(pos, n, sizeof *pos, cmp);
+    int lo = 0, hi = pos[n - 1] - pos[0];               // d = 0 always fits
+    while (lo < hi) {
+        int mid = lo + (hi - lo + 1) / 2;               // round up, or lo = mid loops forever
+        if (fits(pos, n, k, mid)) lo = mid; else hi = mid - 1;
+    }
+    return lo;
+}
+
+int main(void) {
+    int m[] = {3, 5, 7};
+    long long needs[] = {1, 10, 100, 1000000000};
+    for (int i = 0; i < 4; i++) printf("machines 3,5,7 make %lld items by time %lld\n", needs[i], earliest(m, 3, needs[i]));
+    int stalls[] = {9, 1, 2, 8, 4}, k[] = {2, 3, 4, 5};
+    for (int i = 0; i < 4; i++) printf("%d items in stalls {1,2,4,8,9}: widest spacing %d\n", k[i], widest(stalls, 5, k[i]));
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <functional>
+#include <vector>
+using namespace std;
+
+long long first_yes(long long lo, long long hi, const function<bool(long long)>& ok) {
+    while (lo < hi) {
+        long long mid = lo + (hi - lo) / 2;
+        if (ok(mid)) hi = mid; else lo = mid + 1;
+    }
+    return lo;
+}
+
+long long earliest(const vector<int>& m, long long need) {
+    return first_yes(1, (long long)m[0] * need, [&](long long t) {
+        long long made = 0;
+        for (int x : m) { made += t / x; if (made >= need) return true; }
+        return false;
+    });
+}
+
+int widest(vector<int> pos, int k) {
+    sort(pos.begin(), pos.end());
+    auto fits = [&](int d) {
+        int placed = 1, last = pos[0];
+        for (size_t i = 1; i < pos.size(); i++)
+            if (pos[i] - last >= d) { placed++; last = pos[i]; }
+        return placed >= k;
+    };
+    // the last d that fits = (the first d that does not fit) − 1
+    return first_yes(0, pos.back() - pos.front() + 1, [&](long long d) { return !fits(d); }) - 1;
+}
+
+int main() {
+    vector<int> m = {3, 5, 7};
+    for (long long need : {1LL, 10LL, 100LL, 1000000000LL})
+        printf("machines 3,5,7 make %lld items by time %lld\n", need, earliest(m, need));
+    for (int k : {2, 3, 4, 5})
+        printf("%d items in stalls {1,2,4,8,9}: widest spacing %d\n", k, widest({9, 1, 2, 8, 4}, k));
+}
+```
+
+```python
+def first_yes(lo, hi, ok):
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if ok(mid):
+            hi = mid
+        else:
+            lo = mid + 1
+    return lo
+
+
+def earliest(machines, need):
+    def enough(t):
+        return sum(t // m for m in machines) >= need
+    return first_yes(1, machines[0] * need, enough)
+
+
+def widest(pos, k):
+    pos = sorted(pos)
+
+    def fits(d):
+        placed, last = 1, pos[0]
+        for p in pos[1:]:
+            if p - last >= d:
+                placed, last = placed + 1, p
+        return placed >= k
+    # the last d that fits = (the first d that does not fit) - 1
+    return first_yes(0, pos[-1] - pos[0] + 1, lambda d: not fits(d)) - 1
+
+
+for need in [1, 10, 100, 1000000000]:
+    print(f"machines 3,5,7 make {need} items by time {earliest([3, 5, 7], need)}")
+for k in [2, 3, 4, 5]:
+    print(f"{k} items in stalls {{1,2,4,8,9}}: widest spacing {widest([9, 1, 2, 8, 4], k)}")
+```
+
+```text
+machines 3,5,7 make 1 items by time 3
+machines 3,5,7 make 10 items by time 15
+machines 3,5,7 make 100 items by time 150
+machines 3,5,7 make 1000000000 items by time 1478873241
+2 items in stalls {1,2,4,8,9}: widest spacing 8
+3 items in stalls {1,2,4,8,9}: widest spacing 3
+4 items in stalls {1,2,4,8,9}: widest spacing 1
+5 items in stalls {1,2,4,8,9}: widest spacing 1
+```
+
+</Code>
+
+Three versions, two styles of "last yes": the C code rounds `mid` up and moves `lo = mid`; the C++ and Python code search for the first *no* and subtract one. Both are fine; mixing them is where bugs come from.
+
+For real numbers, the second program cuts ropes: from ropes of given lengths, cut `k` pieces of equal length, as long as possible. It also finds a cube root the same way.
+
+<Code title="2. Real-valued binary search: cutting ropes and cube roots">
+
+```c
+#include <stdio.h>
+
+int pieces(const double *r, int n, double len) {
+    long total = 0;
+    for (int i = 0; i < n; i++) total += (long)(r[i] / len);
+    return total;
+}
+
+double longest_piece(const double *r, int n, int k) {
+    double lo = 0, hi = 0;
+    for (int i = 0; i < n; i++) if (r[i] > hi) hi = r[i];   // no piece is longer than the longest rope
+    for (int it = 0; it < 100; it++) {                       // 100 halvings: far below double precision
+        double mid = (lo + hi) / 2;
+        if (pieces(r, n, mid) >= k) lo = mid; else hi = mid;
+    }
+    return lo;
+}
+
+double cube_root(double x) {                                 // for x >= 0
+    double lo = 0, hi = x > 1 ? x : 1;
+    for (int it = 0; it < 100; it++) {
+        double mid = (lo + hi) / 2;
+        if (mid * mid * mid < x) lo = mid; else hi = mid;
+    }
+    return lo;
+}
+
+int main(void) {
+    double ropes[] = {8.02, 7.43, 4.57, 5.39};
+    int ks[] = {1, 4, 11, 100};
+    for (int i = 0; i < 4; i++) printf("%3d pieces: longest %.4f\n", ks[i], longest_piece(ropes, 4, ks[i]));
+    double xs[] = {27, 2, 0.001, 1e18};
+    for (int i = 0; i < 4; i++) printf("cube root of %g = %.6f\n", xs[i], cube_root(xs[i]));
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+double longest_piece(const vector<double>& r, int k) {
+    double lo = 0, hi = *max_element(r.begin(), r.end());
+    for (int it = 0; it < 100; it++) {
+        double mid = (lo + hi) / 2;
+        long total = 0;
+        for (double x : r) total += (long)(x / mid);
+        if (total >= k) lo = mid; else hi = mid;
+    }
+    return lo;
+}
+
+double cube_root(double x) {
+    double lo = 0, hi = max(x, 1.0);
+    for (int it = 0; it < 100; it++) {
+        double mid = (lo + hi) / 2;
+        if (mid * mid * mid < x) lo = mid; else hi = mid;
+    }
+    return lo;
+}
+
+int main() {
+    vector<double> ropes = {8.02, 7.43, 4.57, 5.39};
+    for (int k : {1, 4, 11, 100}) printf("%3d pieces: longest %.4f\n", k, longest_piece(ropes, k));
+    for (double x : {27.0, 2.0, 0.001, 1e18}) printf("cube root of %g = %.6f\n", x, cube_root(x));
+}
+```
+
+```python
+def longest_piece(ropes, k):
+    lo, hi = 0.0, max(ropes)
+    for _ in range(100):                    # 100 halvings: far below float precision
+        mid = (lo + hi) / 2
+        if sum(int(r / mid) for r in ropes) >= k:
+            lo = mid
+        else:
+            hi = mid
+    return lo
+
+
+def cube_root(x):
+    lo, hi = 0.0, max(x, 1.0)
+    for _ in range(100):
+        mid = (lo + hi) / 2
+        if mid ** 3 < x:
+            lo = mid
+        else:
+            hi = mid
+    return lo
+
+
+ropes = [8.02, 7.43, 4.57, 5.39]
+for k in [1, 4, 11, 100]:
+    print(f"{k:3d} pieces: longest {longest_piece(ropes, k):.4f}")
+for x in [27, 2, 0.001, 1e18]:
+    print(f"cube root of {x:g} = {cube_root(x):.6f}")
+```
+
+```text
+  1 pieces: longest 8.0200
+  4 pieces: longest 4.5700
+ 11 pieces: longest 2.0050
+100 pieces: longest 0.2506
+cube root of 27 = 3.000000
+cube root of 2 = 1.259921
+cube root of 0.001 = 0.100000
+cube root of 1e+18 = 1000000.000000
+```
+
+</Code>
+
+## <span class="sec-tag">Costs at a glance</span>Guess and check
+
+| Problem | Range of answers | Check | Total |
+|---|---|---|---|
+| ship capacity in *d* days | max weight … total weight | O(*n*) greedy | O(*n* log(total)) |
+| eating speed in *h* hours | 1 … largest pile | O(*n*) | O(*n* log(max)) |
+| split into *k* parts, minimise largest sum | max item … total | O(*n*) greedy | O(*n* log(total)) |
+| spacing *k* items in stalls | 0 … span | O(*n*) after sorting | O(*n* log *n* + *n* log(span)) |
+| real-valued answer to precision ε | lo … hi | depends | O(log((hi − lo) / ε)) checks |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="Ship within d days">
+
+Packages with the given weights must ship in order, some each day, within `days` days. Every day's load must be at most the ship's capacity. Write `ship_capacity(weights, days)` returning the smallest capacity that works.
+
+```python
+def ship_capacity(weights, days):
+    cap = max(weights)
+    while True:
+        need, load = 1, 0
+        for w in weights:
+            if load + w > cap:
+                need, load = need + 1, 0
+            load += w
+        if need <= days:
+            return cap
+        cap += 1
+```
+
+```python
+ship_capacity([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 5) ==> 15
+ship_capacity([3, 2, 2, 4, 1, 4], 3) ==> 6
+ship_capacity([1, 2, 3, 1, 1], 4) ==> 3
+ship_capacity([10], 1) ==> 10
+ship_capacity([5, 5, 5, 5], 4) ==> 5
+big = [(i * 37) % 500 + 1 for i in range(50000)]
+ship_capacity(big, 3) ==> 4175094
+```
+
+<details>
+<summary>Solution</summary>
+
+The capacity is at least the heaviest package (or it never ships) and at most the total (one day). Larger capacities never need more days, so binary search the first capacity whose greedy day count is at most `days`. The starter counts up one by one: millions of checks.
+
+<Code title="Ship within d days: solution">
+
+```c
+#include <stdio.h>
+
+int days_needed(const int *w, int n, long cap) {
+    int days = 1;
+    long load = 0;
+    for (int i = 0; i < n; i++) {
+        if (load + w[i] > cap) { days++; load = 0; }
+        load += w[i];
+    }
+    return days;
+}
+
+long ship_capacity(const int *w, int n, int days) {
+    long lo = 0, hi = 0;
+    for (int i = 0; i < n; i++) { if (w[i] > lo) lo = w[i]; hi += w[i]; }
+    while (lo < hi) {
+        long mid = lo + (hi - lo) / 2;
+        if (days_needed(w, n, mid) <= days) hi = mid; else lo = mid + 1;
+    }
+    return lo;
+}
+
+int main(void) {
+    int w[] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
+    printf("%ld\n", ship_capacity(w, 10, 5));
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <numeric>
+#include <vector>
+using namespace std;
+
+long ship_capacity(const vector<int>& w, int days) {
+    long lo = *max_element(w.begin(), w.end()), hi = accumulate(w.begin(), w.end(), 0L);
+    auto needed = [&](long cap) {
+        int d = 1;
+        long load = 0;
+        for (int x : w) { if (load + x > cap) { d++; load = 0; } load += x; }
+        return d;
+    };
+    while (lo < hi) {
+        long mid = lo + (hi - lo) / 2;
+        if (needed(mid) <= days) hi = mid; else lo = mid + 1;
+    }
+    return lo;
+}
+
+int main() { printf("%ld\n", ship_capacity({1, 2, 3, 4, 5, 6, 7, 8, 9, 10}, 5)); }
+```
+
+```python
+def ship_capacity(weights, days):
+    def days_needed(cap):
+        d, load = 1, 0
+        for w in weights:
+            if load + w > cap:
+                d, load = d + 1, 0
+            load += w
+        return d
+
+    lo, hi = max(weights), sum(weights)
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if days_needed(mid) <= days:
+            hi = mid
+        else:
+            lo = mid + 1
+    return lo
+
+
+print(ship_capacity([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 5))
+```
+
+```text
+15
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="Slowest eating speed">
+
+There are piles of bananas and `h` hours. Each hour you pick one pile and eat up to `k` bananas from it (if the pile has fewer, you finish it and wait out the hour). Write `min_speed(piles, h)` returning the smallest whole `k` that finishes everything within `h` hours. `h` is at least the number of piles.
+
+```python
+def min_speed(piles, h):
+    k = 1
+    while sum((p + k - 1) // k for p in piles) > h:
+        k += 1
+    return k
+```
+
+```python
+min_speed([3, 6, 7, 11], 8) ==> 4
+min_speed([30, 11, 23, 4, 20], 5) ==> 30
+min_speed([30, 11, 23, 4, 20], 6) ==> 23
+min_speed([1], 1) ==> 1
+min_speed([1000000000], 2) ==> 500000000
+min_speed([312884470], 312884469) ==> 2
+```
+
+<details>
+<summary>Solution</summary>
+
+A pile of `p` takes `ceil(p / k)` hours, and a faster speed never takes longer. Search `k` in `[1, max(piles)]`: at the top every pile takes one hour, which fits because `h ≥ len(piles)`. `(p + k − 1) // k` is the integer ceiling.
+
+<Code title="Slowest eating speed: solution">
+
+```c
+#include <stdio.h>
+
+long min_speed(const long *p, int n, long h) {
+    long lo = 1, hi = 1;
+    for (int i = 0; i < n; i++) if (p[i] > hi) hi = p[i];
+    while (lo < hi) {
+        long mid = lo + (hi - lo) / 2, hours = 0;
+        for (int i = 0; i < n; i++) hours += (p[i] + mid - 1) / mid;
+        if (hours <= h) hi = mid; else lo = mid + 1;
+    }
+    return lo;
+}
+
+int main(void) {
+    long p[] = {30, 11, 23, 4, 20};
+    printf("%ld %ld\n", min_speed(p, 5, 5), min_speed(p, 5, 6));
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+long min_speed(const vector<long>& p, long h) {
+    long lo = 1, hi = *max_element(p.begin(), p.end());
+    while (lo < hi) {
+        long mid = lo + (hi - lo) / 2, hours = 0;
+        for (long x : p) hours += (x + mid - 1) / mid;
+        if (hours <= h) hi = mid; else lo = mid + 1;
+    }
+    return lo;
+}
+
+int main() {
+    vector<long> p = {30, 11, 23, 4, 20};
+    printf("%ld %ld\n", min_speed(p, 5), min_speed(p, 6));
+}
+```
+
+```python
+def min_speed(piles, h):
+    lo, hi = 1, max(piles)
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if sum((p + mid - 1) // mid for p in piles) <= h:
+            hi = mid
+        else:
+            lo = mid + 1
+    return lo
+
+
+p = [30, 11, 23, 4, 20]
+print(min_speed(p, 5), min_speed(p, 6))
+```
+
+```text
+30 23
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Split into k parts">
+
+Write `split_min_max(nums, k)` that splits the list of non-negative numbers into `k` non-empty consecutive parts so that the largest part sum is as small as possible, and returns that sum. `1 ≤ k ≤ len(nums)`.
+
+```python
+def split_min_max(nums, k):
+    total = sum(nums)
+    target = total / k
+    parts, cur, best = 1, 0, 0
+    for x in nums:
+        if cur + x > target and parts < k:
+            best = max(best, cur)
+            parts, cur = parts + 1, 0
+        cur += x
+    return max(best, cur)
+```
+
+```python
+split_min_max([7, 2, 5, 10, 8], 2) ==> 18
+split_min_max([1, 2, 3, 4, 5], 2) ==> 9
+split_min_max([1, 4, 4], 3) ==> 4
+split_min_max([5], 1) ==> 5
+split_min_max([0, 0, 0, 7], 2) ==> 7
+split_min_max([2, 3, 1, 2, 4, 3], 5) ==> 4
+big = [(i * 7919) % 1000 for i in range(100000)]
+split_min_max(big, 37) ==> 1350350
+```
+
+<details>
+<summary>Solution</summary>
+
+Guess a limit `L` between `max(nums)` and `sum(nums)`. Greedily extend each part until the next number would pass `L`; count the parts. If at most `k` parts are needed, `L` is achievable (you can always split a part further to use exactly `k`), so search for the smallest such `L`. The starter's "aim for the average" heuristic is not always right.
+
+<Code title="Split into k parts: solution">
+
+```c
+#include <stdio.h>
+
+int parts_needed(const int *a, int n, long limit) {
+    int parts = 1;
+    long cur = 0;
+    for (int i = 0; i < n; i++) {
+        if (cur + a[i] > limit) { parts++; cur = 0; }
+        cur += a[i];
+    }
+    return parts;
+}
+
+long split_min_max(const int *a, int n, int k) {
+    long lo = 0, hi = 0;
+    for (int i = 0; i < n; i++) { if (a[i] > lo) lo = a[i]; hi += a[i]; }
+    while (lo < hi) {
+        long mid = lo + (hi - lo) / 2;
+        if (parts_needed(a, n, mid) <= k) hi = mid; else lo = mid + 1;
+    }
+    return lo;
+}
+
+int main(void) {
+    int a[] = {7, 2, 5, 10, 8};
+    printf("%ld\n", split_min_max(a, 5, 2));
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <numeric>
+#include <vector>
+using namespace std;
+
+long split_min_max(const vector<int>& a, int k) {
+    long lo = *max_element(a.begin(), a.end()), hi = accumulate(a.begin(), a.end(), 0L);
+    auto parts = [&](long limit) {
+        int p = 1;
+        long cur = 0;
+        for (int x : a) { if (cur + x > limit) { p++; cur = 0; } cur += x; }
+        return p;
+    };
+    while (lo < hi) {
+        long mid = lo + (hi - lo) / 2;
+        if (parts(mid) <= k) hi = mid; else lo = mid + 1;
+    }
+    return lo;
+}
+
+int main() { printf("%ld\n", split_min_max({7, 2, 5, 10, 8}, 2)); }
+```
+
+```python
+def split_min_max(nums, k):
+    def parts_needed(limit):
+        parts, cur = 1, 0
+        for x in nums:
+            if cur + x > limit:
+                parts, cur = parts + 1, 0
+            cur += x
+        return parts
+
+    lo, hi = max(nums), sum(nums)
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if parts_needed(mid) <= k:
+            hi = mid
+        else:
+            lo = mid + 1
+    return lo
+
+
+print(split_min_max([7, 2, 5, 10, 8], 2))
+```
+
+```text
+18
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'What property must the check ok(x) have for binary search on the answer?', o:['It must be O(1)','Once it is true it stays true as x grows (or the reverse)','It must use a hash map','x must be prime'], a:1, w:'Monotonic: no, …, no, yes, …, yes. Then the first yes is well defined and binary search finds it.'},
+{q:'Answers range up to 10^9 and the check is O(n). Binary search on the answer costs about...', o:['O(n)','30 × n','10^9 × n','n log n'], a:1, w:'log2(10^9) ≈ 30 checks.'},
+{q:'For ship capacity, why is the lowest possible answer max(weights)?', o:['It is a guess','A smaller ship could never carry the heaviest package','It makes the search faster','It is the average'], a:1, w:'Starting below it would make the check fail forever, or worse, be wrong.'},
+{q:'Searching for the LAST x with ok(x) true, using lo = mid, you must compute mid as...', o:['(lo + hi) // 2','(lo + hi + 1) // 2','lo + 1','hi − 1'], a:1, w:'Rounding down with lo = mid can leave a two-element range unchanged forever.'},
+{q:'How many iterations of halving make a real-valued search on [0, 10^9] accurate to 10^-6?', o:['about 10','about 50','about 1000','it never converges'], a:1, w:'10^15 ≈ 2^50, so about 50 halvings; 100 is a safe fixed count.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Spot the predicate.** "Find the smallest divisor d such that the sum of ⌈x / d⌉ over the array is at most a threshold." What's the range, and why is it monotonic?
+
+<details>
+<summary>Answer</summary>
+
+Range `[1, max(nums)]` (at the top every term is 1). As `d` grows, each `⌈x / d⌉` can only stay the same or shrink, so the sum is non-increasing: once it's at most the threshold, it stays there. Binary search the first `d` that works.
+
+</details>
+
+**2. The k-th smallest in a multiplication table.** In an `m × n` table where cell (i, j) holds i × j, find the k-th smallest value without building the table.
+
+<details>
+<summary>Answer</summary>
+
+Binary search on the value `v` in `[1, m × n]`. Count how many cells are ≤ `v`: row `i` has `min(n, v // i)` of them, so the count is O(*m*). The answer is the smallest `v` whose count is at least `k`. That `v` is always a real table entry.
+
+</details>
+
+**3. When greedy checks fail.** Why can't you binary search "the smallest number of coins that makes amount A" with a greedy check?
+
+<details>
+<summary>Answer</summary>
+
+The question "can I make A with at most c coins?" is monotonic in `c`, so binary search would be fine, but the check isn't easy: with coins 1, 3 and 4 and A = 6, greedy takes 4 + 1 + 1 (3 coins) while 3 + 3 uses 2. The check itself needs dynamic programming, at which point DP answers the question directly. Binary search on the answer helps when the check is cheap.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+Searching needs sorted data, so sorting comes next. The first stop looks at the three simple sorts, how they behave on different inputs, and why insertion sort is still used inside the fastest library sorts.

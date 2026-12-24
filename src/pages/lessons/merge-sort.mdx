@@ -1,0 +1,735 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Merge sort"
+module: d4
+meta: about 55 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "Merge sort splits the array in half, sorts each half, and merges the two sorted halves in one linear pass. That's O(n log n) on every input, stable, and the basis of external sorting for data too big for memory. The same merge step counts inversions in O(n log n), which no simple sort can do."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>Split down, merge up
+
+<Fig name="d4-merge" wide caption="<b>Top rows:</b> the array is split until every piece has one item (log₂ n levels). <b>Bottom rows:</b> pieces are merged back in pairs; each level of merging touches all n items once. log₂ n levels × n work per level = O(n log n)." />
+
+Three ideas carry this stop:
+
+1. **Merging two sorted runs is linear.** Keep a finger at the front of each run, repeatedly copy the smaller front to the output, and finish with whatever remains. *n* + *m* items take at most *n* + *m* − 1 comparisons.
+2. **Divide and conquer gives O(*n* log *n*) every time.** The recursion has log₂ *n* levels, each doing O(*n*) merging work. Unlike quicksort, the input order doesn't matter.
+3. **The merge sees order across the halves.** When an item from the right half is taken before items still waiting in the left half, it was smaller than all of them: that's exactly how many inversions it took part in. Counting them during the merge gives an O(*n* log *n*) inversion counter.
+
+## <span class="sec-tag">The idea</span>Merge sort in detail
+
+### The recurrence
+
+T(*n*) = 2T(*n*/2) + *n*: two half-size sorts plus a linear merge. The recursion tree (Foundations line) has log₂ *n* levels of *n* work each, so T(*n*) = O(*n* log *n*). For a million items that's about 20 million steps instead of the 500 billion of an O(*n*²) sort.
+
+### Stability and memory
+
+Take from the **left** run when the fronts are equal (`<=`), and equal items keep their order: merge sort is stable. The price is memory: the standard array version needs an O(*n*) buffer for merging. (In-place merging exists but is complicated and slower.) On **linked lists**, merging just relinks nodes, so merge sort needs no buffer, and it's the usual way to sort a list.
+
+### Top-down and bottom-up
+
+**Top-down** recurses on halves. **Bottom-up** skips the recursion: merge runs of width 1 into width 2, then 2 into 4, and so on, doubling until one run covers the array. Same work, no call stack, and it's how merge sort is often written in C.
+
+### Where merge sort is used
+
+- **Python's `sorted` and `list.sort`** (Timsort): finds runs that are already sorted and merges them, so nearly sorted data is close to O(*n*).
+- **C++ `std::stable_sort`**: a merge sort.
+- **External sorting**: sort chunks that fit in memory, write them to disk, then merge the sorted files, reading each sequentially. Databases sort huge tables this way.
+
+<Callout kind="tip" title="Cut off small pieces">
+Recursing down to single items wastes time on tiny calls. Practical merge sorts stop at around 16 to 32 items and finish each small piece with insertion sort, which is faster there. Another cheap win: if the last item of the left run is ≤ the first of the right run, the two are already in order; skip the merge.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>One merge, step by step
+
+<Viz kind="merge" args="2 5 8 9 | 1 3 6 10" caption="Two sorted runs, one output. Each step compares the two fronts and takes the smaller. When the right front wins, it jumps over every item still left in the left run: those are inversions. Try 1 2 3 | 4 5 6 (no inversions)." />
+
+## <span class="sec-tag">The code</span>Top-down and bottom-up, with counts
+
+<Code title="1. Top-down merge sort with a shared buffer">
+
+```c
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+long comparisons = 0;
+
+void merge(int *a, int *buf, int lo, int mid, int hi) {      // merge a[lo,mid) and a[mid,hi)
+    int i = lo, j = mid, k = lo;
+    while (i < mid && j < hi) {
+        comparisons++;
+        buf[k++] = a[i] <= a[j] ? a[i++] : a[j++];            // <= keeps it stable
+    }
+    while (i < mid) buf[k++] = a[i++];
+    while (j < hi) buf[k++] = a[j++];
+    memcpy(a + lo, buf + lo, sizeof(int) * (hi - lo));
+}
+
+void merge_sort(int *a, int *buf, int lo, int hi) {           // sorts a[lo, hi)
+    if (hi - lo < 2) return;
+    int mid = lo + (hi - lo) / 2;
+    merge_sort(a, buf, lo, mid);
+    merge_sort(a, buf, mid, hi);
+    merge(a, buf, lo, mid, hi);
+}
+
+int main(void) {
+    int a[] = {38, 27, 43, 3, 9, 82, 10, 3};
+    int buf[8];
+    merge_sort(a, buf, 0, 8);
+    printf("sorted:");
+    for (int i = 0; i < 8; i++) printf(" %d", a[i]);
+    printf("\ncomparisons: %ld\n", comparisons);
+
+    int sizes[] = {1000, 10000, 100000, 1000000};
+    for (int s = 0; s < 4; s++) {
+        int n = sizes[s], *b = malloc(sizeof(int) * n), *t = malloc(sizeof(int) * n);
+        unsigned seed = 7;
+        for (int i = 0; i < n; i++) { seed = seed * 1103515245u + 12345u; b[i] = (seed >> 16) % 100000; }
+        comparisons = 0;
+        merge_sort(b, t, 0, n);
+        int ok = 1;
+        for (int i = 1; i < n; i++) if (b[i - 1] > b[i]) ok = 0;
+        printf("n = %7d: %9ld comparisons (n log2 n = %9.0f), sorted %s\n", n, comparisons,
+               n * log2(n), ok ? "yes" : "no");
+        free(b); free(t);
+    }
+    return 0;
+}
+```
+
+```cpp
+#include <cmath>
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+long comparisons = 0;
+
+void merge(vector<int>& a, vector<int>& buf, int lo, int mid, int hi) {
+    int i = lo, j = mid, k = lo;
+    while (i < mid && j < hi) { comparisons++; buf[k++] = a[i] <= a[j] ? a[i++] : a[j++]; }
+    while (i < mid) buf[k++] = a[i++];
+    while (j < hi) buf[k++] = a[j++];
+    copy(buf.begin() + lo, buf.begin() + hi, a.begin() + lo);
+}
+
+void merge_sort(vector<int>& a, vector<int>& buf, int lo, int hi) {
+    if (hi - lo < 2) return;
+    int mid = lo + (hi - lo) / 2;
+    merge_sort(a, buf, lo, mid);
+    merge_sort(a, buf, mid, hi);
+    merge(a, buf, lo, mid, hi);
+}
+
+int main() {
+    vector<int> a = {38, 27, 43, 3, 9, 82, 10, 3}, buf(a.size());
+    merge_sort(a, buf, 0, a.size());
+    printf("sorted:");
+    for (int x : a) printf(" %d", x);
+    printf("\ncomparisons: %ld\n", comparisons);
+    for (int n : {1000, 10000, 100000, 1000000}) {
+        vector<int> b(n), t(n);
+        unsigned seed = 7;
+        for (int& x : b) { seed = seed * 1103515245u + 12345u; x = (seed >> 16) % 100000; }
+        comparisons = 0;
+        merge_sort(b, t, 0, n);
+        bool ok = true;
+        for (int i = 1; i < n; i++) if (b[i - 1] > b[i]) ok = false;
+        printf("n = %7d: %9ld comparisons (n log2 n = %9.0f), sorted %s\n", n, comparisons, n * log2(n), ok ? "yes" : "no");
+    }
+}
+```
+
+```python
+import math
+
+comparisons = 0
+
+
+def merge(a, buf, lo, mid, hi):
+    global comparisons
+    i, j, k = lo, mid, lo
+    while i < mid and j < hi:
+        comparisons += 1
+        if a[i] <= a[j]:                      # <= keeps it stable
+            buf[k] = a[i]
+            i += 1
+        else:
+            buf[k] = a[j]
+            j += 1
+        k += 1
+    buf[k:k + mid - i] = a[i:mid]
+    k += mid - i
+    buf[k:k + hi - j] = a[j:hi]
+    a[lo:hi] = buf[lo:hi]
+
+
+def merge_sort(a, buf, lo, hi):
+    if hi - lo < 2:
+        return
+    mid = (lo + hi) // 2
+    merge_sort(a, buf, lo, mid)
+    merge_sort(a, buf, mid, hi)
+    merge(a, buf, lo, mid, hi)
+
+
+a = [38, 27, 43, 3, 9, 82, 10, 3]
+merge_sort(a, [0] * len(a), 0, len(a))
+print("sorted:", *a)
+print("comparisons:", comparisons)
+for n in [1000, 10000, 100000, 1000000]:
+    seed, b = 7, []
+    for _ in range(n):
+        seed = (seed * 1103515245 + 12345) % 2 ** 32
+        b.append((seed >> 16) % 100000)
+    comparisons = 0
+    merge_sort(b, [0] * n, 0, n)
+    ok = all(b[i - 1] <= b[i] for i in range(1, n))
+    print(f"n = {n:7d}: {comparisons:9d} comparisons (n log2 n = {n * math.log2(n):9.0f}), sorted {'yes' if ok else 'no'}")
+```
+
+```text
+sorted: 3 3 9 10 27 38 43 82
+comparisons: 17
+n =    1000:      8720 comparisons (n log2 n =      9966), sorted yes
+n =   10000:    120495 comparisons (n log2 n =    132877), sorted yes
+n =  100000:   1536379 comparisons (n log2 n =   1660964), sorted yes
+n = 1000000:  18675050 comparisons (n log2 n =  19931569), sorted yes
+```
+
+</Code>
+
+The Python run of the million-item sort takes several seconds in the browser: the algorithm is the same, but each step is an interpreted Python operation. That's why `sorted()` (written in C) is the one to use in real Python code.
+
+The second program is bottom-up, with no recursion, and counts inversions during the merges.
+
+<Code title="2. Bottom-up merge sort that counts inversions">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+long long sort_count(int *a, int n) {
+    int *buf = malloc(sizeof(int) * n);
+    long long inv = 0;
+    for (int width = 1; width < n; width *= 2) {          // merge runs of width into 2*width
+        for (int lo = 0; lo < n; lo += 2 * width) {
+            int mid = lo + width < n ? lo + width : n;
+            int hi = lo + 2 * width < n ? lo + 2 * width : n;
+            int i = lo, j = mid, k = lo;
+            while (i < mid && j < hi) {
+                if (a[i] <= a[j]) buf[k++] = a[i++];
+                else { inv += mid - i; buf[k++] = a[j++]; }   // a[j] is smaller than all mid - i items left
+            }
+            while (i < mid) buf[k++] = a[i++];
+            while (j < hi) buf[k++] = a[j++];
+        }
+        memcpy(a, buf, sizeof(int) * n);
+    }
+    free(buf);
+    return inv;
+}
+
+int main(void) {
+    int tests[][6] = {{1, 2, 3, 4, 5, 6}, {6, 5, 4, 3, 2, 1}, {2, 4, 1, 3, 5, 0}, {3, 3, 1, 1, 2, 2}};
+    for (int t = 0; t < 4; t++) {
+        int a[6];
+        memcpy(a, tests[t], sizeof a);
+        long long inv = sort_count(a, 6);
+        printf("inversions %2lld, sorted:", inv);
+        for (int i = 0; i < 6; i++) printf(" %d", a[i]);
+        printf("\n");
+    }
+    int n = 200000, *b = malloc(sizeof(int) * n);
+    for (int i = 0; i < n; i++) b[i] = (int)((i * 7919L) % 200003);
+    printf("200000 items: %lld inversions\n", sort_count(b, n));
+    free(b);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+long long sort_count(vector<int>& a) {
+    int n = a.size();
+    vector<int> buf(n);
+    long long inv = 0;
+    for (int width = 1; width < n; width *= 2) {
+        for (int lo = 0; lo < n; lo += 2 * width) {
+            int mid = min(lo + width, n), hi = min(lo + 2 * width, n);
+            int i = lo, j = mid, k = lo;
+            while (i < mid && j < hi) {
+                if (a[i] <= a[j]) buf[k++] = a[i++];
+                else { inv += mid - i; buf[k++] = a[j++]; }
+            }
+            while (i < mid) buf[k++] = a[i++];
+            while (j < hi) buf[k++] = a[j++];
+        }
+        a.swap(buf);                                     // the merged level becomes the input
+    }
+    return inv;
+}
+
+int main() {
+    for (vector<int> a : {vector<int>{1, 2, 3, 4, 5, 6}, {6, 5, 4, 3, 2, 1}, {2, 4, 1, 3, 5, 0}, {3, 3, 1, 1, 2, 2}}) {
+        long long inv = sort_count(a);
+        printf("inversions %2lld, sorted:", inv);
+        for (int x : a) printf(" %d", x);
+        printf("\n");
+    }
+    vector<int> b(200000);
+    for (int i = 0; i < 200000; i++) b[i] = (int)((i * 7919L) % 200003);
+    printf("200000 items: %lld inversions\n", sort_count(b));
+}
+```
+
+```python
+def sort_count(a):
+    n, inv = len(a), 0
+    width = 1
+    while width < n:
+        buf = []
+        for lo in range(0, n, 2 * width):
+            mid, hi = min(lo + width, n), min(lo + 2 * width, n)
+            i, j = lo, mid
+            while i < mid and j < hi:
+                if a[i] <= a[j]:
+                    buf.append(a[i])
+                    i += 1
+                else:
+                    inv += mid - i                 # a[j] is smaller than all mid - i items left
+                    buf.append(a[j])
+                    j += 1
+            buf += a[i:mid]
+            buf += a[j:hi]
+        a[:] = buf
+        width *= 2
+    return inv
+
+
+for t in [[1, 2, 3, 4, 5, 6], [6, 5, 4, 3, 2, 1], [2, 4, 1, 3, 5, 0], [3, 3, 1, 1, 2, 2]]:
+    inv = sort_count(t)
+    print(f"inversions {inv:2d}, sorted:", *t)
+b = [(i * 7919) % 200003 for i in range(200000)]
+print("200000 items:", sort_count(b), "inversions")
+```
+
+```text
+inversions  0, sorted: 1 2 3 4 5 6
+inversions 15, sorted: 1 2 3 4 5 6
+inversions  8, sorted: 0 1 2 3 4 5
+inversions  8, sorted: 1 1 2 2 3 3
+200000 items: 9997933641 inversions
+```
+
+</Code>
+
+## <span class="sec-tag">Costs at a glance</span>Merge sort
+
+| Property | Value |
+|---|---|
+| time, best / average / worst | O(*n* log *n*) / O(*n* log *n*) / O(*n* log *n*) |
+| comparisons, worst | about *n* log₂ *n* − *n* |
+| extra memory, arrays | O(*n*) buffer + O(log *n*) stack (top-down) |
+| extra memory, linked lists | O(log *n*) stack, or O(1) bottom-up |
+| stable | yes, if ties take from the left |
+| inversion count | O(*n* log *n*) as a by-product |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="Merge two sorted lists">
+
+Write `merge(a, b)` returning one sorted list with all items of the sorted lists `a` and `b`. Equal items from `a` go first. O(*n* + *m*): don't call `sorted`.
+
+```python
+def merge(a, b):
+    out = []
+    i = j = 0
+    while i < len(a) and j < len(b):
+        if a[i] < b[j]:
+            out.append(a[i])
+            i += 1
+        else:
+            out.append(b[j])
+            j += 1
+    return out
+```
+
+```python
+merge([1, 4, 9], [2, 3, 10, 11]) ==> [1, 2, 3, 4, 9, 10, 11]
+merge([], [1, 2]) ==> [1, 2]
+merge([5], []) ==> [5]
+merge([1, 1], [1]) ==> [1, 1, 1]
+merge([1, 3, 5], [2, 4, 6, 8, 10]) ==> [1, 2, 3, 4, 5, 6, 8, 10]
+```
+
+<details>
+<summary>Solution</summary>
+
+The starter forgets the leftovers once one list runs out. Append the rest of both at the end (one of them is empty).
+
+<Code title="Merge two sorted lists: solution">
+
+```c
+#include <stdio.h>
+
+int merge(const int *a, int n, const int *b, int m, int *out) {
+    int i = 0, j = 0, k = 0;
+    while (i < n && j < m) out[k++] = a[i] <= b[j] ? a[i++] : b[j++];
+    while (i < n) out[k++] = a[i++];
+    while (j < m) out[k++] = b[j++];
+    return k;
+}
+
+int main(void) {
+    int a[] = {1, 4, 9}, b[] = {2, 3, 10, 11}, out[7];
+    int k = merge(a, 3, b, 4, out);
+    for (int i = 0; i < k; i++) printf("%d ", out[i]);
+    printf("\n");
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <iterator>
+#include <vector>
+using namespace std;
+
+int main() {
+    vector<int> a = {1, 4, 9}, b = {2, 3, 10, 11}, out;
+    merge(a.begin(), a.end(), b.begin(), b.end(), back_inserter(out));   // std::merge does exactly this
+    for (int x : out) printf("%d ", x);
+    printf("\n");
+}
+```
+
+```python
+def merge(a, b):
+    out, i, j = [], 0, 0
+    while i < len(a) and j < len(b):
+        if a[i] <= b[j]:
+            out.append(a[i])
+            i += 1
+        else:
+            out.append(b[j])
+            j += 1
+    return out + a[i:] + b[j:]
+
+
+print(*merge([1, 4, 9], [2, 3, 10, 11]), "")
+```
+
+```text
+1 2 3 4 9 10 11 
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="Fast inversion count">
+
+Write `count_inversions(a)` returning the number of pairs `i < j` with `a[i] > a[j]`, in O(*n* log *n*). Don't change the caller's list. Inputs can have 200,000 items, too many for a double loop.
+
+```python
+def count_inversions(a):
+    return sum(1 for i in range(len(a)) for j in range(i + 1, len(a)) if a[i] > a[j])
+```
+
+```python
+count_inversions([2, 4, 1, 3, 5]) ==> 3
+count_inversions([5, 4, 3, 2, 1]) ==> 10
+count_inversions([1, 1, 1]) ==> 0
+count_inversions([]) ==> 0
+x = [3, 1, 2]
+(count_inversions(x), x) ==> (2, [3, 1, 2])
+big = [(i * 7919) % 200003 for i in range(200000)]
+count_inversions(big) ==> 9997933641
+```
+
+<details>
+<summary>Solution</summary>
+
+Merge sort a copy, adding `mid − i` every time the right run's front is taken. Ties take from the left, so equal values are never counted.
+
+<Code title="Fast inversion count: solution">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static long long sort_count(int *a, int *buf, int lo, int hi) {
+    if (hi - lo < 2) return 0;
+    int mid = lo + (hi - lo) / 2;
+    long long inv = sort_count(a, buf, lo, mid) + sort_count(a, buf, mid, hi);
+    int i = lo, j = mid, k = lo;
+    while (i < mid && j < hi) {
+        if (a[i] <= a[j]) buf[k++] = a[i++];
+        else { inv += mid - i; buf[k++] = a[j++]; }
+    }
+    while (i < mid) buf[k++] = a[i++];
+    while (j < hi) buf[k++] = a[j++];
+    memcpy(a + lo, buf + lo, sizeof(int) * (hi - lo));
+    return inv;
+}
+
+long long count_inversions(const int *a, int n) {
+    int *c = malloc(sizeof(int) * n), *buf = malloc(sizeof(int) * n);
+    memcpy(c, a, sizeof(int) * n);                 // leave the caller's array alone
+    long long r = sort_count(c, buf, 0, n);
+    free(c); free(buf);
+    return r;
+}
+
+int main(void) {
+    int a[] = {2, 4, 1, 3, 5};
+    printf("%lld\n", count_inversions(a, 5));
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+long long sort_count(vector<int>& a, vector<int>& buf, int lo, int hi) {
+    if (hi - lo < 2) return 0;
+    int mid = lo + (hi - lo) / 2;
+    long long inv = sort_count(a, buf, lo, mid) + sort_count(a, buf, mid, hi);
+    int i = lo, j = mid, k = lo;
+    while (i < mid && j < hi) {
+        if (a[i] <= a[j]) buf[k++] = a[i++];
+        else { inv += mid - i; buf[k++] = a[j++]; }
+    }
+    while (i < mid) buf[k++] = a[i++];
+    while (j < hi) buf[k++] = a[j++];
+    copy(buf.begin() + lo, buf.begin() + hi, a.begin() + lo);
+    return inv;
+}
+
+long long count_inversions(vector<int> a) {           // by value: a private copy
+    vector<int> buf(a.size());
+    return sort_count(a, buf, 0, a.size());
+}
+
+int main() { printf("%lld\n", count_inversions({2, 4, 1, 3, 5})); }
+```
+
+```python
+def count_inversions(a):
+    def sort_count(xs):
+        if len(xs) < 2:
+            return xs, 0
+        mid = len(xs) // 2
+        left, x = sort_count(xs[:mid])
+        right, y = sort_count(xs[mid:])
+        out, inv, i, j = [], x + y, 0, 0
+        while i < len(left) and j < len(right):
+            if left[i] <= right[j]:
+                out.append(left[i])
+                i += 1
+            else:
+                inv += len(left) - i
+                out.append(right[j])
+                j += 1
+        return out + left[i:] + right[j:], inv
+    return sort_count(list(a))[1]
+
+
+print(count_inversions([2, 4, 1, 3, 5]))
+```
+
+```text
+3
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Reverse pairs">
+
+Write `reverse_pairs(a)` counting the pairs `i < j` with `a[i] > 2 × a[j]`. Use merge sort: before merging two sorted halves, count, for each item of the right half, how many items of the left half are more than twice it, with a pointer that only moves forward. O(*n* log *n*).
+
+```python
+def reverse_pairs(a):
+    return sum(1 for i in range(len(a)) for j in range(i + 1, len(a)) if a[i] > 2 * a[j])
+```
+
+```python
+reverse_pairs([1, 3, 2, 3, 1]) ==> 2
+reverse_pairs([2, 4, 3, 5, 1]) ==> 3
+reverse_pairs([]) ==> 0
+reverse_pairs([-5, -5]) ==> 1
+reverse_pairs([5, 2, 1]) ==> 2
+big = [(i * 7919) % 100003 - 50000 for i in range(100000)]
+reverse_pairs(big) ==> 2499977361
+```
+
+<details>
+<summary>Solution</summary>
+
+After sorting both halves, walk `j` over the right half and advance a pointer `i` in the left half while `left[i] <= 2 × right[j]`; all of `left[i:]` pair with `right[j]`. As `right[j]` grows, `i` never moves back, so counting is linear per level. Then merge as usual. (With negative numbers the same argument holds, because both halves are sorted.)
+
+<Code title="Reverse pairs: solution">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static long long go(int *a, int *buf, int lo, int hi) {
+    if (hi - lo < 2) return 0;
+    int mid = lo + (hi - lo) / 2;
+    long long cnt = go(a, buf, lo, mid) + go(a, buf, mid, hi);
+    for (int j = mid, i = lo; j < hi; j++) {
+        while (i < mid && a[i] <= 2LL * a[j]) i++;
+        cnt += mid - i;
+    }
+    int i = lo, j = mid, k = lo;
+    while (i < mid && j < hi) buf[k++] = a[i] <= a[j] ? a[i++] : a[j++];
+    while (i < mid) buf[k++] = a[i++];
+    while (j < hi) buf[k++] = a[j++];
+    memcpy(a + lo, buf + lo, sizeof(int) * (hi - lo));
+    return cnt;
+}
+
+long long reverse_pairs(int *a, int n) {
+    int *buf = malloc(sizeof(int) * (n ? n : 1));
+    long long r = go(a, buf, 0, n);
+    free(buf);
+    return r;
+}
+
+int main(void) {
+    int a[] = {2, 4, 3, 5, 1};
+    printf("%lld\n", reverse_pairs(a, 5));
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+long long go(vector<int>& a, int lo, int hi) {
+    if (hi - lo < 2) return 0;
+    int mid = lo + (hi - lo) / 2;
+    long long cnt = go(a, lo, mid) + go(a, mid, hi);
+    for (int j = mid, i = lo; j < hi; j++) {
+        while (i < mid && a[i] <= 2LL * a[j]) i++;
+        cnt += mid - i;
+    }
+    inplace_merge(a.begin() + lo, a.begin() + mid, a.begin() + hi);   // the library merge step
+    return cnt;
+}
+
+long long reverse_pairs(vector<int> a) { return go(a, 0, a.size()); }
+
+int main() { printf("%lld\n", reverse_pairs({2, 4, 3, 5, 1})); }
+```
+
+```python
+def reverse_pairs(a):
+    def go(xs):
+        if len(xs) < 2:
+            return xs, 0
+        mid = len(xs) // 2
+        left, x = go(xs[:mid])
+        right, y = go(xs[mid:])
+        cnt, i = x + y, 0
+        for r in right:
+            while i < len(left) and left[i] <= 2 * r:
+                i += 1
+            cnt += len(left) - i
+        out, i, j = [], 0, 0
+        while i < len(left) and j < len(right):
+            if left[i] <= right[j]:
+                out.append(left[i])
+                i += 1
+            else:
+                out.append(right[j])
+                j += 1
+        return out + left[i:] + right[j:], cnt
+    return go(list(a))[1]
+
+
+print(reverse_pairs([2, 4, 3, 5, 1]))
+```
+
+```text
+3
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'Merging sorted runs of lengths 5 and 7 takes at most how many comparisons?', o:['5','7','11','35'], a:2, w:'Each comparison outputs one item, and the last item needs no comparison: 5 + 7 − 1.'},
+{q:'Why is merge sort O(n log n) on every input?', o:['It sorts in place','It always splits exactly in half, giving log2 n levels of O(n) merging','It uses a random pivot','It skips sorted parts'], a:1, w:'The split does not depend on the values, unlike quicksort’s partition.'},
+{q:'What makes merge sort stable?', o:['Using < when comparing fronts','Taking from the left run when the fronts are equal','Sorting in place','Bottom-up order'], a:1, w:'With <=, equal items from the left half, which came first, are output first.'},
+{q:'During a merge, the right front is taken while 4 items remain in the left run. How many inversions does that account for?', o:['1','4','0','it depends on the right run'], a:1, w:'The taken item is smaller than each of the 4 left items that came before it.'},
+{q:'What is merge sort’s main cost compared with quicksort on arrays?', o:['Worse worst case','O(n) extra memory for the merge buffer','It is not stable','It cannot sort integers'], a:1, w:'Quicksort partitions in place; array merge sort needs a buffer.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Sort a linked list.** Sketch merge sort on a singly linked list. Where do you split, and how much extra memory does it need?
+
+<details>
+<summary>Answer</summary>
+
+Find the middle with the slow/fast pointer trick, cut the list there, sort both halves recursively, and merge them by relinking nodes behind a dummy head (Linked list techniques). No buffer: O(log *n*) stack for the recursion, or O(1) with a bottom-up version that merges runs of length 1, 2, 4, …
+
+</details>
+
+**2. External sort.** You must sort 100 GB of numbers with 4 GB of memory. Outline the plan.
+
+<details>
+<summary>Answer</summary>
+
+Read 4 GB at a time, sort it in memory, write it out as a sorted run: 25 runs. Then do a 25-way merge, reading a block from each run and repeatedly taking the smallest front (a min-heap makes each step O(log 25)), writing output in big sequential blocks. Two passes over the data, all reads and writes sequential.
+
+</details>
+
+**3. Count the levels.** How many merge levels does bottom-up merge sort need for 1,000 items, and how many for 1,025?
+
+<details>
+<summary>Answer</summary>
+
+Widths double from 1 until they reach *n*: 1, 2, 4, …, 512 for 1,000 items, so 10 levels (2¹⁰ = 1024 ≥ 1000). For 1,025 it needs width 1024 too, so 11 levels: ⌈log₂ *n*⌉.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+Quicksort takes the opposite approach: do the work *before* recursing, by partitioning around a pivot, so no merge is needed. It's in place and usually faster, but needs care to avoid its O(*n*²) worst case.

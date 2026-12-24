@@ -1,0 +1,841 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Quicksort and quickselect"
+module: d5
+meta: about 60 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "Quicksort picks a pivot, moves smaller items to its left and larger ones to its right, and recurses on each side. It sorts in place and is usually the fastest comparison sort in practice, but a bad pivot makes it O(n²). This stop writes both classic partition schemes, shows the worst case happen and how random pivots prevent it, handles many duplicates with a three-way partition, and finds the k-th smallest item in O(n) on average with quickselect."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>Partition, then recurse
+
+<Fig name="d5-quick" wide caption="<b>Top:</b> after partitioning around the pivot 6, every item on its left is smaller and every item on its right is at least as big; 6 is already in its final place. <b>Bottom left:</b> with good pivots the pieces halve, giving log n levels. <b>Bottom right:</b> always picking the first item of a sorted array as pivot peels off one item per level: n levels and O(n²) comparisons." />
+
+Three ideas carry this stop:
+
+1. **Partitioning puts one item in its final place.** After a partition around pivot *p*, everything left of *p* is ≤ *p* and everything right is ≥ *p*. Sort the two sides separately and the whole array is sorted: no merge step.
+2. **Pivot choice decides the speed.** Balanced splits give O(*n* log *n*); consistently lopsided splits give O(*n*²). A random pivot makes the bad case vanishingly unlikely on any input, which is why real implementations randomise or use median-of-three.
+3. **Quickselect recurses into one side only.** To find the *k*-th smallest, partition and keep only the side that contains position *k*. The work shrinks geometrically: O(*n*) on average.
+
+## <span class="sec-tag">The idea</span>Partitions and pivots
+
+### Lomuto partition
+
+Use the last item as the pivot. Walk `j` from left to right, keeping `a[lo..i)` as the "smaller than pivot" zone; whenever `a[j] < pivot`, swap it into the zone. Finally swap the pivot to position `i`. Simple, but it does more swaps than necessary and degrades to O(*n*²) when all values are equal.
+
+```python
+def lomuto(a, lo, hi):          # partitions a[lo..hi], pivot a[hi]; returns its final index
+    p, i = a[hi], lo
+    for j in range(lo, hi):
+        if a[j] < p:
+            a[i], a[j] = a[j], a[i]
+            i += 1
+    a[i], a[hi] = a[hi], a[i]
+    return i
+```
+
+### Hoare partition
+
+Two pointers start at the ends and move inward, stopping at items on the wrong side; swap them and continue until the pointers cross. About three times fewer swaps than Lomuto, and equal keys split evenly. It returns a split point rather than the pivot's final position, so the recursion is on `[lo, j]` and `[j + 1, hi]`.
+
+### Worst case and the fix
+
+With the first or last item as pivot, an already sorted array splits into pieces of size 0 and *n* − 1 every time: *n* levels, about *n*²/2 comparisons, and *n* levels of recursion (a stack overflow risk). Fixes: pick a **random** pivot, or the **median of three** (first, middle, last); recurse on the smaller side first and loop on the larger to keep the stack at O(log *n*). C++'s `std::sort` is an **introsort**: quicksort that switches to heapsort if the recursion gets too deep, so its worst case is O(*n* log *n*).
+
+### Many duplicates: three-way partition
+
+When the array has many equal keys, split into three parts, `< p`, `== p` and `> p`, and recurse only on the outer two. This is Dijkstra's **Dutch national flag** problem: one pass with three pointers `lt`, `i`, `gt`.
+
+<Callout kind="core" title="Quicksort against merge sort">
+Quicksort: in place, cache-friendly, usually faster, not stable, O(*n*²) worst case unless guarded. Merge sort: O(*n*) extra memory, stable, O(*n* log *n*) always. That's why C++ offers both `std::sort` (introsort) and `std::stable_sort` (merge sort), and why Python, which promises stability, uses a merge-based sort.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Lomuto partition
+
+<Viz kind="lomuto" args="7 2 9 4 1 8 3 6" caption="The pivot is the last item (6). Green items are known to be smaller than the pivot, blue ones are not. Each step looks at one item; a small one is swapped into the green zone. At the end the pivot is swapped to just after the zone, its final position." />
+
+## <span class="sec-tag">The code</span>Quicksort two ways, and the worst case
+
+<Code title="1. Lomuto and Hoare quicksort; first-item pivot against random pivot">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+long cmps;
+unsigned seed = 42;
+unsigned rnd(void) { seed = seed * 1103515245u + 12345u; return seed >> 16; }
+
+static void swap(int *a, int i, int j) { int t = a[i]; a[i] = a[j]; a[j] = t; }
+
+int lomuto(int *a, int lo, int hi) {                 // pivot is a[hi]
+    int p = a[hi], i = lo;
+    for (int j = lo; j < hi; j++) { cmps++; if (a[j] < p) swap(a, i++, j); }
+    swap(a, i, hi);
+    return i;
+}
+void quick_lomuto(int *a, int lo, int hi, int randomise) {
+    while (lo < hi) {
+        if (randomise) swap(a, lo + rnd() % (hi - lo + 1), hi);     // random pivot moved to the end
+        int p = lomuto(a, lo, hi);
+        if (p - lo < hi - p) { quick_lomuto(a, lo, p - 1, randomise); lo = p + 1; }  // recurse on the smaller side
+        else { quick_lomuto(a, p + 1, hi, randomise); hi = p - 1; }
+    }
+}
+
+int hoare(int *a, int lo, int hi) {                  // pivot is the middle value
+    int p = a[lo + (hi - lo) / 2], i = lo - 1, j = hi + 1;
+    for (;;) {
+        do { i++; cmps++; } while (a[i] < p);
+        do { j--; cmps++; } while (a[j] > p);
+        if (i >= j) return j;
+        swap(a, i, j);
+    }
+}
+void quick_hoare(int *a, int lo, int hi) {
+    if (lo >= hi) return;
+    int j = hoare(a, lo, hi);
+    quick_hoare(a, lo, j);
+    quick_hoare(a, j + 1, hi);
+}
+
+int is_sorted(const int *a, int n) { for (int i = 1; i < n; i++) if (a[i - 1] > a[i]) return 0; return 1; }
+
+int main(void) {
+    int demo[] = {7, 2, 9, 4, 1, 8, 3, 6};
+    int p = lomuto(demo, 0, 7);
+    printf("after one Lomuto partition:");
+    for (int i = 0; i < 8; i++) printf(" %d", demo[i]);
+    printf("  (pivot 6 now at index %d)\n", p);
+
+    enum { N = 5000 };
+    static int a[N];
+    const char *inputs[] = {"random", "sorted"};
+    for (int k = 0; k < 2; k++) {
+        for (int r = 0; r < 3; r++) {
+            for (int i = 0; i < N; i++) a[i] = k == 0 ? (int)(rnd() % 100000) : i;
+            cmps = 0;
+            const char *name;
+            if (r == 0) { quick_lomuto(a, 0, N - 1, 0); name = "Lomuto, last-item pivot"; }
+            else if (r == 1) { quick_lomuto(a, 0, N - 1, 1); name = "Lomuto, random pivot"; }
+            else { quick_hoare(a, 0, N - 1); name = "Hoare, middle pivot"; }
+            printf("%-6s input, %-24s: %8ld comparisons, sorted %s\n", inputs[k], name, cmps, is_sorted(a, N) ? "yes" : "no");
+        }
+    }
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <utility>
+#include <vector>
+using namespace std;
+
+long cmps;
+unsigned seed = 42;
+unsigned rnd() { seed = seed * 1103515245u + 12345u; return seed >> 16; }
+
+int lomuto(vector<int>& a, int lo, int hi) {
+    int p = a[hi], i = lo;
+    for (int j = lo; j < hi; j++) { cmps++; if (a[j] < p) swap(a[i++], a[j]); }
+    swap(a[i], a[hi]);
+    return i;
+}
+void quick_lomuto(vector<int>& a, int lo, int hi, bool randomise) {
+    while (lo < hi) {
+        if (randomise) swap(a[lo + rnd() % (hi - lo + 1)], a[hi]);
+        int p = lomuto(a, lo, hi);
+        if (p - lo < hi - p) { quick_lomuto(a, lo, p - 1, randomise); lo = p + 1; }
+        else { quick_lomuto(a, p + 1, hi, randomise); hi = p - 1; }
+    }
+}
+int hoare(vector<int>& a, int lo, int hi) {
+    int p = a[lo + (hi - lo) / 2], i = lo - 1, j = hi + 1;
+    for (;;) {
+        do { i++; cmps++; } while (a[i] < p);
+        do { j--; cmps++; } while (a[j] > p);
+        if (i >= j) return j;
+        swap(a[i], a[j]);
+    }
+}
+void quick_hoare(vector<int>& a, int lo, int hi) {
+    if (lo >= hi) return;
+    int j = hoare(a, lo, hi);
+    quick_hoare(a, lo, j);
+    quick_hoare(a, j + 1, hi);
+}
+bool is_sorted_vec(const vector<int>& a) { for (size_t i = 1; i < a.size(); i++) if (a[i - 1] > a[i]) return false; return true; }
+
+int main() {
+    vector<int> demo = {7, 2, 9, 4, 1, 8, 3, 6};
+    int p = lomuto(demo, 0, 7);
+    printf("after one Lomuto partition:");
+    for (int x : demo) printf(" %d", x);
+    printf("  (pivot 6 now at index %d)\n", p);
+    const int N = 5000;
+    vector<int> a(N);
+    const char* inputs[] = {"random", "sorted"};
+    for (int k = 0; k < 2; k++)
+        for (int r = 0; r < 3; r++) {
+            for (int i = 0; i < N; i++) a[i] = k == 0 ? (int)(rnd() % 100000) : i;
+            cmps = 0;
+            const char* name;
+            if (r == 0) { quick_lomuto(a, 0, N - 1, false); name = "Lomuto, last-item pivot"; }
+            else if (r == 1) { quick_lomuto(a, 0, N - 1, true); name = "Lomuto, random pivot"; }
+            else { quick_hoare(a, 0, N - 1); name = "Hoare, middle pivot"; }
+            printf("%-6s input, %-24s: %8ld comparisons, sorted %s\n", inputs[k], name, cmps, is_sorted_vec(a) ? "yes" : "no");
+        }
+}
+```
+
+```python
+import sys
+sys.setrecursionlimit(20000)
+
+cmps = 0
+seed = 42
+
+
+def rnd():
+    global seed
+    seed = (seed * 1103515245 + 12345) % 2 ** 32
+    return seed >> 16
+
+
+def lomuto(a, lo, hi):
+    global cmps
+    p, i = a[hi], lo
+    for j in range(lo, hi):
+        cmps += 1
+        if a[j] < p:
+            a[i], a[j] = a[j], a[i]
+            i += 1
+    a[i], a[hi] = a[hi], a[i]
+    return i
+
+
+def quick_lomuto(a, lo, hi, randomise):
+    while lo < hi:
+        if randomise:
+            r = lo + rnd() % (hi - lo + 1)
+            a[r], a[hi] = a[hi], a[r]
+        p = lomuto(a, lo, hi)
+        if p - lo < hi - p:                       # recurse on the smaller side, loop on the larger
+            quick_lomuto(a, lo, p - 1, randomise)
+            lo = p + 1
+        else:
+            quick_lomuto(a, p + 1, hi, randomise)
+            hi = p - 1
+
+
+def hoare(a, lo, hi):
+    global cmps
+    p, i, j = a[(lo + hi) // 2], lo - 1, hi + 1
+    while True:
+        i += 1
+        cmps += 1
+        while a[i] < p:
+            i += 1
+            cmps += 1
+        j -= 1
+        cmps += 1
+        while a[j] > p:
+            j -= 1
+            cmps += 1
+        if i >= j:
+            return j
+        a[i], a[j] = a[j], a[i]
+
+
+def quick_hoare(a, lo, hi):
+    if lo >= hi:
+        return
+    j = hoare(a, lo, hi)
+    quick_hoare(a, lo, j)
+    quick_hoare(a, j + 1, hi)
+
+
+demo = [7, 2, 9, 4, 1, 8, 3, 6]
+p = lomuto(demo, 0, 7)
+print("after one Lomuto partition:", *demo, f" (pivot 6 now at index {p})")
+N = 5000
+for kind in ["random", "sorted"]:
+    for r, name in enumerate(["Lomuto, last-item pivot", "Lomuto, random pivot", "Hoare, middle pivot"]):
+        a = [rnd() % 100000 if kind == "random" else i for i in range(N)]
+        cmps = 0
+        if r == 0:
+            quick_lomuto(a, 0, N - 1, False)
+        elif r == 1:
+            quick_lomuto(a, 0, N - 1, True)
+        else:
+            quick_hoare(a, 0, N - 1)
+        ok = all(a[i - 1] <= a[i] for i in range(1, N))
+        print(f"{kind:<6} input, {name:<24}: {cmps:8d} comparisons, sorted {'yes' if ok else 'no'}")
+```
+
+```text
+after one Lomuto partition: 2 4 1 3 6 8 7 9  (pivot 6 now at index 4)
+random input, Lomuto, last-item pivot :    68807 comparisons, sorted yes
+random input, Lomuto, random pivot    :    74483 comparisons, sorted yes
+random input, Hoare, middle pivot     :    85373 comparisons, sorted yes
+sorted input, Lomuto, last-item pivot : 12497500 comparisons, sorted yes
+sorted input, Lomuto, random pivot    :    75894 comparisons, sorted yes
+sorted input, Hoare, middle pivot     :    66807 comparisons, sorted yes
+```
+
+</Code>
+
+On sorted input the last-item pivot makes about 12.5 million comparisons for 5000 items (*n*²/2), while the random pivot stays near *n* log *n*. The middle pivot happens to be perfect for sorted data, but a crafted input can still defeat it; only randomness (or introsort's fallback) protects against every input.
+
+<Code title="2. Three-way partition and quickselect">
+
+```c
+#include <stdio.h>
+
+static void swap(int *a, int i, int j) { int t = a[i]; a[i] = a[j]; a[j] = t; }
+
+// rearrange a[lo..hi] into < p, == p, > p; returns the bounds of the middle part
+void three_way(int *a, int lo, int hi, int p, int *lt_out, int *gt_out) {
+    int lt = lo, i = lo, gt = hi;
+    while (i <= gt) {
+        if (a[i] < p) swap(a, lt++, i++);
+        else if (a[i] > p) swap(a, i, gt--);        // don't advance i: the swapped-in item is unseen
+        else i++;
+    }
+    *lt_out = lt; *gt_out = gt;
+}
+
+int quickselect(int *a, int n, int k) {              // k-th smallest, k from 0
+    int lo = 0, hi = n - 1;
+    unsigned seed = 7;
+    while (1) {
+        seed = seed * 1103515245u + 12345u;
+        int p = a[lo + (seed >> 16) % (hi - lo + 1)], lt, gt;
+        three_way(a, lo, hi, p, &lt, &gt);
+        if (k < lt) hi = lt - 1;                     // answer is in the left part
+        else if (k > gt) lo = gt + 1;                // in the right part
+        else return p;                               // in the middle: equal to p
+    }
+}
+
+int main(void) {
+    int flags[] = {2, 0, 2, 1, 1, 0, 0, 2, 1, 0}, lt, gt;
+    three_way(flags, 0, 9, 1, &lt, &gt);
+    printf("flag:");
+    for (int i = 0; i < 10; i++) printf(" %d", flags[i]);
+    printf("  (ones at %d..%d)\n", lt, gt);
+
+    int a[] = {9, 1, 8, 2, 7, 3, 6, 4, 5, 5};
+    int ks[] = {0, 4, 5, 9};
+    for (int i = 0; i < 4; i++) {
+        int b[10];
+        for (int j = 0; j < 10; j++) b[j] = a[j];
+        printf("k = %d: %d\n", ks[i], quickselect(b, 10, ks[i]));
+    }
+    enum { N = 1000001 };
+    static int big[N];
+    for (int i = 0; i < N; i++) big[i] = (int)((i * 7919L) % N);
+    printf("median of 0..1000000 shuffled: %d\n", quickselect(big, N, N / 2));
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <utility>
+#include <vector>
+using namespace std;
+
+pair<int, int> three_way(vector<int>& a, int lo, int hi, int p) {
+    int lt = lo, i = lo, gt = hi;
+    while (i <= gt) {
+        if (a[i] < p) swap(a[lt++], a[i++]);
+        else if (a[i] > p) swap(a[i], a[gt--]);
+        else i++;
+    }
+    return {lt, gt};
+}
+
+int quickselect(vector<int> a, int k) {
+    int lo = 0, hi = a.size() - 1;
+    unsigned seed = 7;
+    while (true) {
+        seed = seed * 1103515245u + 12345u;
+        int p = a[lo + (seed >> 16) % (hi - lo + 1)];
+        auto [lt, gt] = three_way(a, lo, hi, p);
+        if (k < lt) hi = lt - 1;
+        else if (k > gt) lo = gt + 1;
+        else return p;
+    }
+}
+
+int main() {
+    vector<int> flags = {2, 0, 2, 1, 1, 0, 0, 2, 1, 0};
+    auto [lt, gt] = three_way(flags, 0, 9, 1);
+    printf("flag:");
+    for (int x : flags) printf(" %d", x);
+    printf("  (ones at %d..%d)\n", lt, gt);
+    vector<int> a = {9, 1, 8, 2, 7, 3, 6, 4, 5, 5};
+    for (int k : {0, 4, 5, 9}) printf("k = %d: %d\n", k, quickselect(a, k));
+    const int N = 1000001;
+    vector<int> big(N);
+    for (int i = 0; i < N; i++) big[i] = (int)((i * 7919L) % N);
+    // the library version: std::nth_element
+    nth_element(big.begin(), big.begin() + N / 2, big.end());
+    printf("median of 0..1000000 shuffled: %d\n", big[N / 2]);
+}
+```
+
+```python
+def three_way(a, lo, hi, p):
+    lt, i, gt = lo, lo, hi
+    while i <= gt:
+        if a[i] < p:
+            a[lt], a[i] = a[i], a[lt]
+            lt += 1
+            i += 1
+        elif a[i] > p:
+            a[i], a[gt] = a[gt], a[i]       # don't advance i: the swapped-in item is unseen
+            gt -= 1
+        else:
+            i += 1
+    return lt, gt
+
+
+def quickselect(a, k):
+    a = list(a)
+    lo, hi, seed = 0, len(a) - 1, 7
+    while True:
+        seed = (seed * 1103515245 + 12345) % 2 ** 32
+        p = a[lo + (seed >> 16) % (hi - lo + 1)]
+        lt, gt = three_way(a, lo, hi, p)
+        if k < lt:
+            hi = lt - 1
+        elif k > gt:
+            lo = gt + 1
+        else:
+            return p
+
+
+flags = [2, 0, 2, 1, 1, 0, 0, 2, 1, 0]
+lt, gt = three_way(flags, 0, 9, 1)
+print("flag:", *flags, f" (ones at {lt}..{gt})")
+a = [9, 1, 8, 2, 7, 3, 6, 4, 5, 5]
+for k in [0, 4, 5, 9]:
+    print(f"k = {k}: {quickselect(a, k)}")
+N = 1000001
+big = [(i * 7919) % N for i in range(N)]
+print("median of 0..1000000 shuffled:", quickselect(big, N // 2))
+```
+
+```text
+flag: 0 0 0 0 1 1 1 2 2 2  (ones at 4..6)
+k = 0: 1
+k = 4: 5
+k = 5: 5
+k = 9: 9
+median of 0..1000000 shuffled: 500000
+```
+
+</Code>
+
+## <span class="sec-tag">Costs at a glance</span>Quicksort and friends
+
+| Algorithm | Best / average | Worst | Extra memory | Stable |
+|---|---|---|---|---|
+| quicksort, fixed pivot | O(*n* log *n*) | O(*n*²) (sorted input) | O(log *n*) to O(*n*) stack | no |
+| quicksort, random pivot | O(*n* log *n*) expected | O(*n*²), astronomically unlikely | O(log *n*) (smaller side first) | no |
+| introsort (`std::sort`) | O(*n* log *n*) | O(*n* log *n*) | O(log *n*) | no |
+| three-way quicksort | O(*n*) if few distinct keys | O(*n*²) | O(log *n*) | no |
+| quickselect, random pivot | O(*n*) expected | O(*n*²) | O(1) | |
+| `std::nth_element` | O(*n*) average | O(*n* log *n*) (introselect) | O(1) | |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="Lomuto partition">
+
+Write `partition(a, lo, hi)` that partitions `a[lo..hi]` (inclusive) around the pivot `a[hi]`, in place, and returns the pivot's final index. Everything left of it must be smaller than the pivot, everything right of it at least as big.
+
+```python
+def partition(a, lo, hi):
+    p = a[hi]
+    i = lo
+    for j in range(lo, hi):
+        if a[j] < p:
+            i += 1
+    return i
+```
+
+```python
+x = [7, 2, 9, 4, 1, 8, 3, 6]
+k = partition(x, 0, 7)
+(k, x[k], all(v < 6 for v in x[:k]), all(v >= 6 for v in x[k + 1:])) ==> (4, 6, True, True)
+y = [1, 2, 3]
+(partition(y, 0, 2), y) ==> (2, [1, 2, 3])
+z = [3, 2, 1]
+(partition(z, 0, 2), z[0]) ==> (0, 1)
+w = [9, 5, 5, 0, 5]
+k = partition(w, 1, 3)
+(k, w[0], w[4], sorted(w[1:4])) ==> (1, 9, 5, [0, 5, 5])
+```
+
+<details>
+<summary>Solution</summary>
+
+The starter counts the small items but never moves them. Swap each small item into the zone at `i`, then swap the pivot into position `i` at the end. Note the last test: only `a[lo..hi]` is touched.
+
+<Code title="Lomuto partition: solution">
+
+```c
+#include <stdio.h>
+
+int partition(int *a, int lo, int hi) {
+    int p = a[hi], i = lo, t;
+    for (int j = lo; j < hi; j++)
+        if (a[j] < p) { t = a[i]; a[i] = a[j]; a[j] = t; i++; }
+    t = a[i]; a[i] = a[hi]; a[hi] = t;
+    return i;
+}
+
+int main(void) {
+    int a[] = {7, 2, 9, 4, 1, 8, 3, 6};
+    int k = partition(a, 0, 7);
+    printf("%d:", k);
+    for (int i = 0; i < 8; i++) printf(" %d", a[i]);
+    printf("\n");
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <utility>
+#include <vector>
+using namespace std;
+
+int partition(vector<int>& a, int lo, int hi) {
+    int p = a[hi], i = lo;
+    for (int j = lo; j < hi; j++)
+        if (a[j] < p) swap(a[i++], a[j]);
+    swap(a[i], a[hi]);
+    return i;
+}
+
+int main() {
+    vector<int> a = {7, 2, 9, 4, 1, 8, 3, 6};
+    int k = partition(a, 0, 7);
+    printf("%d:", k);
+    for (int x : a) printf(" %d", x);
+    printf("\n");
+}
+```
+
+```python
+def partition(a, lo, hi):
+    p, i = a[hi], lo
+    for j in range(lo, hi):
+        if a[j] < p:
+            a[i], a[j] = a[j], a[i]
+            i += 1
+    a[i], a[hi] = a[hi], a[i]
+    return i
+
+
+a = [7, 2, 9, 4, 1, 8, 3, 6]
+k = partition(a, 0, 7)
+print(f"{k}:", *a)
+```
+
+```text
+4: 2 4 1 3 6 8 7 9
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="Sort three colours">
+
+A list holds only 0, 1 and 2 (red, white, blue). Write `sort_colors(a)` that sorts it **in place** in one pass with O(1) extra memory (no counting and rewriting). Return nothing.
+
+```python
+def sort_colors(a):
+    lo, hi = 0, len(a) - 1
+    i = 0
+    while i <= hi:
+        if a[i] == 0:
+            a[lo], a[i] = a[i], a[lo]
+            lo += 1
+        elif a[i] == 2:
+            a[hi], a[i] = a[i], a[hi]
+            hi -= 1
+        i += 1
+```
+
+```python
+a = [2, 0, 2, 1, 1, 0]
+sort_colors(a)
+a ==> [0, 0, 1, 1, 2, 2]
+b = [2, 0, 1]
+sort_colors(b)
+b ==> [0, 1, 2]
+c = [2, 2, 0, 0]
+sort_colors(c)
+c ==> [0, 0, 2, 2]
+d = []
+sort_colors(d)
+d ==> []
+e = [1, 2, 0] * 1000
+sort_colors(e)
+(e[:2], e[999:1001], e[1999:2001], e[-1]) ==> ([0, 0], [0, 1], [1, 2], 2)
+```
+
+<details>
+<summary>Solution</summary>
+
+The three-way partition with pivot 1. The starter's bug: after swapping a 2 to the back, it advances `i`, so the item that came from the back (maybe another 2 or a 0) is never examined.
+
+<Code title="Sort three colours: solution">
+
+```c
+#include <stdio.h>
+
+void sort_colors(int *a, int n) {
+    int lt = 0, i = 0, gt = n - 1, t;
+    while (i <= gt) {
+        if (a[i] == 0) { t = a[lt]; a[lt] = a[i]; a[i] = t; lt++; i++; }
+        else if (a[i] == 2) { t = a[gt]; a[gt] = a[i]; a[i] = t; gt--; }
+        else i++;
+    }
+}
+
+int main(void) {
+    int a[] = {2, 2, 0, 0};
+    sort_colors(a, 4);
+    printf("%d %d %d %d\n", a[0], a[1], a[2], a[3]);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <utility>
+#include <vector>
+using namespace std;
+
+void sort_colors(vector<int>& a) {
+    int lt = 0, i = 0, gt = (int)a.size() - 1;
+    while (i <= gt) {
+        if (a[i] == 0) swap(a[lt++], a[i++]);
+        else if (a[i] == 2) swap(a[i], a[gt--]);
+        else i++;
+    }
+}
+
+int main() {
+    vector<int> a = {2, 2, 0, 0};
+    sort_colors(a);
+    printf("%d %d %d %d\n", a[0], a[1], a[2], a[3]);
+}
+```
+
+```python
+def sort_colors(a):
+    lt, i, gt = 0, 0, len(a) - 1
+    while i <= gt:
+        if a[i] == 0:
+            a[lt], a[i] = a[i], a[lt]
+            lt += 1
+            i += 1
+        elif a[i] == 2:
+            a[i], a[gt] = a[gt], a[i]
+            gt -= 1
+        else:
+            i += 1
+
+
+a = [2, 2, 0, 0]
+sort_colors(a)
+print(*a)
+```
+
+```text
+0 0 2 2
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="K-th largest">
+
+Write `kth_largest(nums, k)` returning the k-th largest value (k = 1 is the maximum) in O(*n*) average time with quickselect. Don't sort, and don't change the caller's list. Values may repeat.
+
+```python
+def kth_largest(nums, k):
+    a = list(nums)
+    for _ in range(k - 1):
+        a.remove(max(a))
+    return max(a)
+```
+
+```python
+kth_largest([3, 2, 1, 5, 6, 4], 2) ==> 5
+kth_largest([3, 2, 3, 1, 2, 4, 5, 5, 6], 4) ==> 4
+kth_largest([7], 1) ==> 7
+kth_largest([1, 1, 1, 1], 3) ==> 1
+x = [5, 9, 1]
+(kth_largest(x, 3), x) ==> (1, [5, 9, 1])
+big = [(i * 7919) % 300007 for i in range(300000)]
+kth_largest(big, 150000) ==> 150000
+```
+
+<details>
+<summary>Solution</summary>
+
+The k-th largest is the (n − k)-th smallest (counting from 0). Quickselect a copy with a three-way partition so repeated values can't cause endless loops. The starter is O(*n k*), far too slow for k = 150,000.
+
+<Code title="K-th largest: solution">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+int kth_largest(const int *nums, int n, int k) {
+    int *a = malloc(sizeof(int) * n), lo = 0, hi = n - 1, target = n - k, t, result;
+    memcpy(a, nums, sizeof(int) * n);
+    unsigned seed = 1;
+    for (;;) {
+        seed = seed * 1103515245u + 12345u;
+        int p = a[lo + (seed >> 16) % (hi - lo + 1)], lt = lo, i = lo, gt = hi;
+        while (i <= gt) {
+            if (a[i] < p) { t = a[lt]; a[lt] = a[i]; a[i] = t; lt++; i++; }
+            else if (a[i] > p) { t = a[gt]; a[gt] = a[i]; a[i] = t; gt--; }
+            else i++;
+        }
+        if (target < lt) hi = lt - 1;
+        else if (target > gt) lo = gt + 1;
+        else { result = p; break; }
+    }
+    free(a);
+    return result;
+}
+
+int main(void) {
+    int a[] = {3, 2, 3, 1, 2, 4, 5, 5, 6};
+    printf("%d\n", kth_largest(a, 9, 4));
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <functional>
+#include <vector>
+using namespace std;
+
+int kth_largest(vector<int> a, int k) {               // by value: a copy
+    nth_element(a.begin(), a.begin() + (k - 1), a.end(), greater<int>());
+    return a[k - 1];
+}
+
+int main() { printf("%d\n", kth_largest({3, 2, 3, 1, 2, 4, 5, 5, 6}, 4)); }
+```
+
+```python
+import random
+
+
+def kth_largest(nums, k):
+    a = list(nums)
+    target = len(a) - k
+    lo, hi = 0, len(a) - 1
+    while True:
+        p = a[random.randint(lo, hi)]
+        lt, i, gt = lo, lo, hi
+        while i <= gt:
+            if a[i] < p:
+                a[lt], a[i] = a[i], a[lt]
+                lt += 1
+                i += 1
+            elif a[i] > p:
+                a[i], a[gt] = a[gt], a[i]
+                gt -= 1
+            else:
+                i += 1
+        if target < lt:
+            hi = lt - 1
+        elif target > gt:
+            lo = gt + 1
+        else:
+            return p
+
+
+print(kth_largest([3, 2, 3, 1, 2, 4, 5, 5, 6], 4))
+```
+
+```text
+4
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'After one partition around pivot p, what is guaranteed?', o:['The array is sorted','p is in its final sorted position, with smaller items left and larger right','The two sides are the same size','The array is reversed'], a:1, w:'Only the pivot’s position is final; each side still needs sorting.'},
+{q:'Quicksort with the last item as pivot on an already sorted array of n items makes about how many comparisons?', o:['n','n log n','n²/2','2n'], a:2, w:'Each partition removes only the pivot: (n−1) + (n−2) + … ≈ n²/2.'},
+{q:'Why recurse on the smaller side and loop on the larger one?', o:['It is faster on average','It keeps the recursion depth at O(log n) even with bad splits','It makes the sort stable','It avoids comparisons'], a:1, w:'The smaller side is at most half, so each nested call at least halves the size.'},
+{q:'What problem does a three-way partition solve?', o:['Unstable output','Many equal keys making quicksort slow','Negative numbers','Linked lists'], a:1, w:'All copies of the pivot are finished in one pass instead of being re-partitioned.'},
+{q:'Quickselect’s expected time is O(n) because...', o:['it sorts in place','it recurses into only one side, and the sizes shrink roughly geometrically: n + n/2 + n/4 + … < 2n','it uses a heap','it never compares items'], a:1, w:'Discarding the other side each time is what separates it from quicksort’s O(n log n).'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. All equal.** What does Lomuto quicksort do on an array of 10,000 equal values? Hoare's? Three-way?
+
+<details>
+<summary>Answer</summary>
+
+Lomuto puts nothing in the "smaller" zone (`a[j] < p` is never true), so every partition peels off one item: O(*n*²). Hoare stops both pointers at every equal item and swaps, so the split lands near the middle: O(*n* log *n*). Three-way finishes everything in one pass: O(*n*).
+
+</details>
+
+**2. Median of three.** Why does choosing the median of the first, middle and last items fix the sorted-input worst case, and what input can still break it?
+
+<details>
+<summary>Answer</summary>
+
+On sorted or reversed input the middle item is the true median, so splits are perfect. But an adversary can build "median-of-three killer" sequences that make each chosen pivot the second smallest, giving O(*n*²) again. Random pivots or introsort's depth limit protect against such inputs.
+
+</details>
+
+**3. Top k without full sorting.** You need the 10 largest of a million numbers, in order. Compare: full sort, quickselect then sort, and a heap.
+
+<details>
+<summary>Answer</summary>
+
+Full sort: O(*n* log *n*). Quickselect for the 10th largest, then sort the 10 items above it: O(*n*) + O(10 log 10). A min-heap of size 10 (Trees line): O(*n* log 10), one pass, works on a stream too. Both of the last two are close to linear; the heap wins when the data arrives as a stream or doesn't fit in memory.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+Every sort so far compares items, and no comparison sort can beat O(*n* log *n*). The next stop proves that limit, then breaks it by not comparing at all: counting sort, radix sort and bucket sort.

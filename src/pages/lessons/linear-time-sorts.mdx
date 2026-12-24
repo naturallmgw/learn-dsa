@@ -1,0 +1,710 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Linear-time sorts"
+module: d6
+meta: about 55 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "No sort that works only by comparing items can beat O(n log n) in the worst case, and this stop shows why. Then it steps around that limit: if keys are small integers, or can be split into digits, or are spread evenly, you can sort by placing items directly instead of comparing them. Counting sort, radix sort and bucket sort run in linear time when their conditions hold."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>Count, then place
+
+<Fig name="d6-counting" wide caption="<b>Top:</b> counting sort on keys 0 to 4. Count each key, turn the counts into starting positions with a running total, then walk the input and drop each item at its key's next free position. <b>Bottom:</b> LSD radix sort on three-digit numbers: stable-sort by the ones digit, then the tens, then the hundreds. Because each pass is stable, earlier digits stay in order within equal later digits." />
+
+Three ideas carry this stop:
+
+1. **Comparison sorts need about n log₂ n comparisons.** There are *n*! possible orders, and each yes/no comparison can at best halve the possibilities, so some input needs log₂(*n*!) ≈ *n* log₂ *n* − 1.44*n* comparisons.
+2. **Sorting by key value skips comparisons.** If keys are integers in a small range [0, *k*), counting sort places every item in O(*n* + *k*). Radix sort applies a stable counting sort digit by digit: O(*d*(*n* + *b*)) for *d* digits in base *b*.
+3. **Stability is what makes radix sort work.** Each pass sorts by one digit and must keep the order produced by the earlier passes for ties. A stable counting sort does exactly that.
+
+## <span class="sec-tag">The idea</span>The lower bound and three ways round it
+
+### Why n log n is a floor
+
+Think of any comparison sort as a decision tree: each internal node is one comparison, each leaf one final order. To sort every input correctly it needs at least *n*! leaves, and a binary tree with *n*! leaves has height at least log₂(*n*!). By Stirling's formula that's about *n* log₂ *n* − 1.44*n*. Merge sort comes within a few percent of this bound.
+
+### Counting sort
+
+For integer keys in [0, *k*):
+
+1. Count how many items have each key: `count[key]++`.
+2. Turn counts into start positions with a running total (a prefix sum, Linear structures line).
+3. Walk the input in order and place each item at `pos[key]++`. Walking in order keeps it **stable**.
+
+Time and memory O(*n* + *k*). Great for exam marks (0 to 100), bytes, ages; useless for 64-bit keys, where *k* is astronomical.
+
+### Radix sort
+
+Least significant digit (**LSD**) radix sort: sort by the last digit with stable counting sort, then the next digit, and so on. With base 256 a 32-bit integer has 4 digits, so 4 linear passes sort any number of 32-bit keys. For strings or variable-length keys, **MSD** (most significant digit first) recursion works like a trie.
+
+### Bucket sort
+
+For real numbers spread roughly evenly over [0, 1): make *n* buckets, put value *x* in bucket ⌊*n* × *x*⌋, sort each bucket (insertion sort; they're tiny on average), and concatenate. Expected O(*n*) for even data; skewed data piles into a few buckets and degrades toward the inner sort's cost.
+
+<Callout kind="warn" title="Linear is not always faster">
+Radix sort touches memory in scattered patterns and needs an O(*n*) buffer; for small arrays or keys with many digits, a good comparison sort often wins in practice. Linear-time sorts shine on large arrays of small fixed-size keys, which is why they are used for sorting integers in databases and graphics pipelines.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Counting sort
+
+<Viz kind="counting-sort" args="3 1 4 1 0 3 2 4 1" caption="Count each key, turn the counts into starting slots, then place the items in input order. Equal keys keep their input order (shown by their subscripts). Try any small non-negative numbers up to 9." />
+
+## <span class="sec-tag">The code</span>Counting, radix and bucket sorts
+
+<Code title="1. Stable counting sort and LSD radix sort on 32-bit keys">
+
+```c
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+// stable counting sort of records by key in [0, k)
+typedef struct { int key; char tag; } Rec;
+void counting_sort(const Rec *in, Rec *out, int n, int k) {
+    int *pos = calloc(k + 1, sizeof(int));
+    for (int i = 0; i < n; i++) pos[in[i].key + 1]++;          // count, shifted by one
+    for (int v = 1; v <= k; v++) pos[v] += pos[v - 1];          // start position of each key
+    for (int i = 0; i < n; i++) out[pos[in[i].key]++] = in[i];  // in input order: stable
+    free(pos);
+}
+
+// LSD radix sort, base 256: four stable passes over the bytes
+void radix_sort(uint32_t *a, int n) {
+    uint32_t *buf = malloc(sizeof(uint32_t) * n);
+    for (int shift = 0; shift < 32; shift += 8) {
+        int pos[257] = {0};
+        for (int i = 0; i < n; i++) pos[((a[i] >> shift) & 255) + 1]++;
+        for (int v = 1; v <= 256; v++) pos[v] += pos[v - 1];
+        for (int i = 0; i < n; i++) buf[pos[(a[i] >> shift) & 255]++] = a[i];
+        memcpy(a, buf, sizeof(uint32_t) * n);
+    }
+    free(buf);
+}
+
+int main(void) {
+    Rec in[] = {{3, 'a'}, {1, 'b'}, {4, 'c'}, {1, 'd'}, {0, 'e'}, {3, 'f'}, {2, 'g'}, {4, 'h'}, {1, 'i'}}, out[9];
+    counting_sort(in, out, 9, 5);
+    printf("counting sort:");
+    for (int i = 0; i < 9; i++) printf(" %d%c", out[i].key, out[i].tag);
+    printf("\n");
+
+    uint32_t a[] = {170, 45, 75, 90, 802, 24, 2, 66, 4000000000u, 65536};
+    radix_sort(a, 10);
+    printf("radix sort:");
+    for (int i = 0; i < 10; i++) printf(" %u", a[i]);
+    printf("\n");
+
+    int n = 1000000;
+    uint32_t *b = malloc(sizeof(uint32_t) * n), x = 2463534242u;
+    unsigned long long sum = 0;
+    for (int i = 0; i < n; i++) { x ^= x << 13; x ^= x >> 17; x ^= x << 5; b[i] = x; }   // xorshift
+    radix_sort(b, n);
+    int ok = 1;
+    for (int i = 1; i < n; i++) if (b[i - 1] > b[i]) ok = 0;
+    for (int i = 0; i < n; i += 100000) sum += b[i];
+    printf("1000000 keys: sorted %s, min %u, max %u, checksum %llu\n", ok ? "yes" : "no", b[0], b[n - 1], sum);
+    free(b);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdint>
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+struct Rec { int key; char tag; };
+
+vector<Rec> counting_sort(const vector<Rec>& in, int k) {
+    vector<int> pos(k + 1, 0);
+    for (auto& r : in) pos[r.key + 1]++;
+    for (int v = 1; v <= k; v++) pos[v] += pos[v - 1];
+    vector<Rec> out(in.size());
+    for (auto& r : in) out[pos[r.key]++] = r;
+    return out;
+}
+
+void radix_sort(vector<uint32_t>& a) {
+    vector<uint32_t> buf(a.size());
+    for (int shift = 0; shift < 32; shift += 8) {
+        int pos[257] = {0};
+        for (uint32_t x : a) pos[((x >> shift) & 255) + 1]++;
+        for (int v = 1; v <= 256; v++) pos[v] += pos[v - 1];
+        for (uint32_t x : a) buf[pos[(x >> shift) & 255]++] = x;
+        a.swap(buf);
+    }
+}
+
+int main() {
+    vector<Rec> in = {{3, 'a'}, {1, 'b'}, {4, 'c'}, {1, 'd'}, {0, 'e'}, {3, 'f'}, {2, 'g'}, {4, 'h'}, {1, 'i'}};
+    printf("counting sort:");
+    for (auto& r : counting_sort(in, 5)) printf(" %d%c", r.key, r.tag);
+    printf("\n");
+    vector<uint32_t> a = {170, 45, 75, 90, 802, 24, 2, 66, 4000000000u, 65536};
+    radix_sort(a);
+    printf("radix sort:");
+    for (auto x : a) printf(" %u", x);
+    printf("\n");
+    int n = 1000000;
+    vector<uint32_t> b(n);
+    uint32_t x = 2463534242u;
+    for (auto& v : b) { x ^= x << 13; x ^= x >> 17; x ^= x << 5; v = x; }
+    radix_sort(b);
+    bool ok = true;
+    for (int i = 1; i < n; i++) if (b[i - 1] > b[i]) ok = false;
+    unsigned long long sum = 0;
+    for (int i = 0; i < n; i += 100000) sum += b[i];
+    printf("1000000 keys: sorted %s, min %u, max %u, checksum %llu\n", ok ? "yes" : "no", b[0], b[n - 1], sum);
+}
+```
+
+```python
+def counting_sort(recs, k):
+    pos = [0] * (k + 1)
+    for key, _ in recs:
+        pos[key + 1] += 1
+    for v in range(1, k + 1):
+        pos[v] += pos[v - 1]
+    out = [None] * len(recs)
+    for r in recs:                      # in input order: stable
+        out[pos[r[0]]] = r
+        pos[r[0]] += 1
+    return out
+
+
+def radix_sort(a):
+    for shift in range(0, 32, 8):
+        buckets = [[] for _ in range(256)]       # a list per digit: the same stable placement
+        for x in a:
+            buckets[(x >> shift) & 255].append(x)
+        a = [x for b in buckets for x in b]
+    return a
+
+
+recs = [(3, "a"), (1, "b"), (4, "c"), (1, "d"), (0, "e"), (3, "f"), (2, "g"), (4, "h"), (1, "i")]
+print("counting sort:", *(f"{k}{t}" for k, t in counting_sort(recs, 5)))
+print("radix sort:", *radix_sort([170, 45, 75, 90, 802, 24, 2, 66, 4000000000, 65536]))
+
+n, x, b = 1000000, 2463534242, []
+for _ in range(n):
+    x ^= (x << 13) & 0xFFFFFFFF
+    x ^= x >> 17
+    x ^= (x << 5) & 0xFFFFFFFF
+    b.append(x)
+b = radix_sort(b)
+ok = all(b[i - 1] <= b[i] for i in range(1, n))
+print(f"1000000 keys: sorted {'yes' if ok else 'no'}, min {b[0]}, max {b[-1]}, checksum {sum(b[::100000])}")
+```
+
+```text
+counting sort: 0e 1b 1d 1i 2g 3a 3f 4c 4h
+radix sort: 2 24 45 66 75 90 170 802 65536 4000000000
+1000000 keys: sorted yes, min 1310, max 4294962121, checksum 19314887907
+```
+
+</Code>
+
+<Code title="2. Bucket sort and the size of the comparison lower bound">
+
+```c
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+static int cmp_d(const void *a, const void *b) { double x = *(const double *)a, y = *(const double *)b; return (x > y) - (x < y); }
+
+void bucket_sort(double *a, int n, int *longest) {
+    double **bucket = malloc(sizeof(double *) * n);
+    int *size = calloc(n, sizeof(int));
+    for (int i = 0; i < n; i++) bucket[i] = malloc(sizeof(double) * n);
+    for (int i = 0; i < n; i++) { int b = (int)(a[i] * n); bucket[b][size[b]++] = a[i]; }
+    int k = 0;
+    *longest = 0;
+    for (int b = 0; b < n; b++) {
+        qsort(bucket[b], size[b], sizeof(double), cmp_d);     // tiny on average
+        if (size[b] > *longest) *longest = size[b];
+        for (int i = 0; i < size[b]; i++) a[k++] = bucket[b][i];
+        free(bucket[b]);
+    }
+    free(bucket); free(size);
+}
+
+int main(void) {
+    double a[] = {0.78, 0.17, 0.39, 0.26, 0.72, 0.94, 0.21, 0.12, 0.23, 0.68};
+    int longest;
+    bucket_sort(a, 10, &longest);
+    printf("bucket sort:");
+    for (int i = 0; i < 10; i++) printf(" %.2f", a[i]);
+    printf("  (largest bucket %d)\n", longest);
+
+    printf("%8s %14s %14s\n", "n", "log2(n!)", "n log2 n");
+    int ns[] = {10, 100, 1000, 1000000};
+    for (int i = 0; i < 4; i++) {
+        double lf = lgamma(ns[i] + 1.0) / log(2.0);          // log2(n!) without computing n!
+        printf("%8d %14.0f %14.0f\n", ns[i], lf, ns[i] * log2(ns[i]));
+    }
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+int bucket_sort(vector<double>& a) {
+    int n = a.size(), longest = 0;
+    vector<vector<double>> bucket(n);
+    for (double x : a) bucket[int(x * n)].push_back(x);
+    a.clear();
+    for (auto& b : bucket) {
+        sort(b.begin(), b.end());
+        longest = max(longest, (int)b.size());
+        a.insert(a.end(), b.begin(), b.end());
+    }
+    return longest;
+}
+
+int main() {
+    vector<double> a = {0.78, 0.17, 0.39, 0.26, 0.72, 0.94, 0.21, 0.12, 0.23, 0.68};
+    int longest = bucket_sort(a);
+    printf("bucket sort:");
+    for (double x : a) printf(" %.2f", x);
+    printf("  (largest bucket %d)\n", longest);
+    printf("%8s %14s %14s\n", "n", "log2(n!)", "n log2 n");
+    for (int n : {10, 100, 1000, 1000000})
+        printf("%8d %14.0f %14.0f\n", n, lgamma(n + 1.0) / log(2.0), n * log2(n));
+}
+```
+
+```python
+import math
+
+
+def bucket_sort(a):
+    n = len(a)
+    buckets = [[] for _ in range(n)]
+    for x in a:
+        buckets[int(x * n)].append(x)
+    out = []
+    for b in buckets:
+        out += sorted(b)                 # tiny on average
+    return out, max(len(b) for b in buckets)
+
+
+a, longest = bucket_sort([0.78, 0.17, 0.39, 0.26, 0.72, 0.94, 0.21, 0.12, 0.23, 0.68])
+print("bucket sort:", *(f"{x:.2f}" for x in a), f" (largest bucket {longest})")
+print(f"{'n':>8} {'log2(n!)':>14} {'n log2 n':>14}")
+for n in [10, 100, 1000, 1000000]:
+    print(f"{n:8d} {math.lgamma(n + 1) / math.log(2):14.0f} {n * math.log2(n):14.0f}")
+```
+
+```text
+bucket sort: 0.12 0.17 0.21 0.23 0.26 0.39 0.68 0.72 0.78 0.94  (largest bucket 3)
+       n       log2(n!)       n log2 n
+      10             22             33
+     100            525            664
+    1000           8529           9966
+ 1000000       18488885       19931569
+```
+
+</Code>
+
+Sorting 10 items needs at least 22 comparisons in the worst case for *any* comparison sort; for a million items, about 18.5 million.
+
+## <span class="sec-tag">Costs at a glance</span>Beyond comparisons
+
+| Sort | Time | Extra memory | Stable | Needs |
+|---|---|---|---|---|
+| counting sort | O(*n* + *k*) | O(*n* + *k*) | yes | integer keys in [0, *k*) |
+| LSD radix sort | O(*d*(*n* + *b*)) | O(*n* + *b*) | yes | keys split into *d* digits of base *b* |
+| bucket sort | O(*n*) expected | O(*n*) | if the inner sort is | evenly spread values |
+| any comparison sort | Ω(*n* log *n*) worst case | | | only a way to compare |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="Sort by grade, keep the order">
+
+Each student is a `(name, grade)` pair with grade 0 to 100. Write `sort_by_grade(students)` returning a new list sorted by grade, with students of equal grade in their original order. Use counting sort (O(*n* + 101)), not `sorted`.
+
+```python
+def sort_by_grade(students):
+    out = []
+    for g in range(101):
+        for s in reversed(students):
+            if s[1] == g:
+                out.append(s)
+    return out
+```
+
+```python
+sort_by_grade([("ann", 90), ("bo", 75), ("cy", 90), ("di", 60)]) ==> [("di", 60), ("bo", 75), ("ann", 90), ("cy", 90)]
+sort_by_grade([]) ==> []
+sort_by_grade([("x", 0), ("y", 100), ("z", 0)]) ==> [("x", 0), ("z", 0), ("y", 100)]
+big = [(str(i), (i * 37) % 101) for i in range(200000)]
+r = sort_by_grade(big)
+(r[0], r[1], r[-1], len(r)) ==> (("0", 0), ("101", 0), ("199909", 100), 200000)
+```
+
+<details>
+<summary>Solution</summary>
+
+Count grades, turn counts into start positions, place each student at their grade's next slot in input order. The starter is reversed within a grade (unstable) and scans the whole list 101 times.
+
+<Code title="Sort by grade, keep the order: solution">
+
+```c
+#include <stdio.h>
+
+typedef struct { const char *name; int grade; } Student;
+
+void sort_by_grade(const Student *in, Student *out, int n) {
+    int pos[102] = {0};
+    for (int i = 0; i < n; i++) pos[in[i].grade + 1]++;
+    for (int g = 1; g <= 101; g++) pos[g] += pos[g - 1];
+    for (int i = 0; i < n; i++) out[pos[in[i].grade]++] = in[i];
+}
+
+int main(void) {
+    Student in[] = {{"ann", 90}, {"bo", 75}, {"cy", 90}, {"di", 60}}, out[4];
+    sort_by_grade(in, out, 4);
+    for (int i = 0; i < 4; i++) printf("%s(%d) ", out[i].name, out[i].grade);
+    printf("\n");
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <string>
+#include <utility>
+#include <vector>
+using namespace std;
+
+vector<pair<string, int>> sort_by_grade(const vector<pair<string, int>>& in) {
+    vector<int> pos(102, 0);
+    for (auto& s : in) pos[s.second + 1]++;
+    for (int g = 1; g <= 101; g++) pos[g] += pos[g - 1];
+    vector<pair<string, int>> out(in.size());
+    for (auto& s : in) out[pos[s.second]++] = s;
+    return out;
+}
+
+int main() {
+    for (auto& [name, g] : sort_by_grade({{"ann", 90}, {"bo", 75}, {"cy", 90}, {"di", 60}})) printf("%s(%d) ", name.c_str(), g);
+    printf("\n");
+}
+```
+
+```python
+def sort_by_grade(students):
+    pos = [0] * 102
+    for _, g in students:
+        pos[g + 1] += 1
+    for g in range(1, 102):
+        pos[g] += pos[g - 1]
+    out = [None] * len(students)
+    for s in students:
+        out[pos[s[1]]] = s
+        pos[s[1]] += 1
+    return out
+
+
+print(*(f"{n}({g})" for n, g in sort_by_grade([("ann", 90), ("bo", 75), ("cy", 90), ("di", 60)])), "")
+```
+
+```text
+di(60) bo(75) ann(90) cy(90) 
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="Radix sort in base 10">
+
+Write `radix_sort(a)` returning the non-negative integers sorted, using LSD radix sort in base 10: one stable pass per decimal digit, as many passes as the largest number has digits. Don't use `sorted` or `.sort`.
+
+```python
+def radix_sort(a):
+    out = list(a)
+    buckets = [[] for _ in range(10)]
+    for x in out:
+        buckets[x % 10].append(x)
+    return [x for b in buckets for x in b]
+```
+
+```python
+radix_sort([170, 45, 75, 90, 802, 24, 2, 66]) ==> [2, 24, 45, 66, 75, 90, 170, 802]
+radix_sort([]) ==> []
+radix_sort([5, 5, 0]) ==> [0, 5, 5]
+radix_sort([1000000, 1, 10, 100]) ==> [1, 10, 100, 1000000]
+big = [(i * 7919) % 1000003 for i in range(100000)]
+r = radix_sort(big)
+(r[:3], r[-1], all(r[i] <= r[i + 1] for i in range(len(r) - 1))) ==> ([0, 32, 35], 1000000, True)
+```
+
+<details>
+<summary>Solution</summary>
+
+Repeat the bucket pass for place values 1, 10, 100, … while some number still has a digit at that place. Appending to buckets in order keeps each pass stable.
+
+<Code title="Radix sort in base 10: solution">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+void radix_sort(int *a, int n) {
+    int max = 0, *buf = malloc(sizeof(int) * (n ? n : 1));
+    for (int i = 0; i < n; i++) if (a[i] > max) max = a[i];
+    for (long place = 1; max / place > 0; place *= 10) {
+        int pos[11] = {0};
+        for (int i = 0; i < n; i++) pos[a[i] / place % 10 + 1]++;
+        for (int d = 1; d <= 10; d++) pos[d] += pos[d - 1];
+        for (int i = 0; i < n; i++) buf[pos[a[i] / place % 10]++] = a[i];
+        memcpy(a, buf, sizeof(int) * n);
+    }
+    free(buf);
+}
+
+int main(void) {
+    int a[] = {170, 45, 75, 90, 802, 24, 2, 66};
+    radix_sort(a, 8);
+    for (int i = 0; i < 8; i++) printf("%d ", a[i]);
+    printf("\n");
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+vector<int> radix_sort(vector<int> a) {
+    int mx = a.empty() ? 0 : *max_element(a.begin(), a.end());
+    for (long place = 1; mx / place > 0; place *= 10) {
+        vector<vector<int>> b(10);
+        for (int x : a) b[x / place % 10].push_back(x);
+        a.clear();
+        for (auto& v : b) a.insert(a.end(), v.begin(), v.end());
+    }
+    return a;
+}
+
+int main() {
+    for (int x : radix_sort({170, 45, 75, 90, 802, 24, 2, 66})) printf("%d ", x);
+    printf("\n");
+}
+```
+
+```python
+def radix_sort(a):
+    out = list(a)
+    place = 1
+    while out and max(out) // place > 0:
+        buckets = [[] for _ in range(10)]
+        for x in out:
+            buckets[x // place % 10].append(x)
+        out = [x for b in buckets for x in b]
+        place *= 10
+    return out
+
+
+print(*radix_sort([170, 45, 75, 90, 802, 24, 2, 66]), "")
+```
+
+```text
+2 24 45 66 75 90 170 802 
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Largest gap">
+
+Write `max_gap(nums)` returning the largest difference between neighbours in the sorted order of `nums` (0 if there are fewer than two numbers), in O(*n*) time. Hint: with *n* numbers between `lo` and `hi`, the largest gap is at least `(hi − lo) / (n − 1)`, so put the numbers into *n* − 1 buckets of about that width; the answer is always between buckets, never inside one. Track only each bucket's minimum and maximum.
+
+```python
+def max_gap(nums):
+    if len(nums) < 2:
+        return 0
+    return max(nums) - min(nums)
+```
+
+```python
+max_gap([3, 6, 9, 1]) ==> 3
+max_gap([10]) ==> 0
+max_gap([1, 10000000]) ==> 9999999
+max_gap([5, 5, 5]) ==> 0
+max_gap([1, 1, 2, 9, 3]) ==> 6
+big = [(i * 7919) % 1000003 for i in range(100000)]
+max_gap(big) ==> 35
+```
+
+<details>
+<summary>Solution</summary>
+
+Bucket width `w = max(1, (hi − lo) // (n − 1))`, bucket of `x` is `(x − lo) // w`. Since the largest gap is at least the average gap, no gap inside a bucket can be the answer. Walk the non-empty buckets in order: the answer is the largest `bucket.min − previous bucket.max`. (Python's `sorted` would also be accepted by the tests, but costs O(*n* log *n*).)
+
+<Code title="Largest gap: solution">
+
+```c
+#include <limits.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+int max_gap(const int *a, int n) {
+    if (n < 2) return 0;
+    int lo = a[0], hi = a[0];
+    for (int i = 1; i < n; i++) { if (a[i] < lo) lo = a[i]; if (a[i] > hi) hi = a[i]; }
+    if (lo == hi) return 0;
+    int w = (hi - lo) / (n - 1) > 0 ? (hi - lo) / (n - 1) : 1, nb = (hi - lo) / w + 1;
+    int *bmin = malloc(sizeof(int) * nb), *bmax = malloc(sizeof(int) * nb);
+    for (int b = 0; b < nb; b++) { bmin[b] = INT_MAX; bmax[b] = INT_MIN; }
+    for (int i = 0; i < n; i++) {
+        int b = (a[i] - lo) / w;
+        if (a[i] < bmin[b]) bmin[b] = a[i];
+        if (a[i] > bmax[b]) bmax[b] = a[i];
+    }
+    int best = 0, prev = lo;
+    for (int b = 0; b < nb; b++) {
+        if (bmin[b] == INT_MAX) continue;         // empty bucket
+        if (bmin[b] - prev > best) best = bmin[b] - prev;
+        prev = bmax[b];
+    }
+    free(bmin); free(bmax);
+    return best;
+}
+
+int main(void) {
+    int a[] = {1, 1, 2, 9, 3};
+    printf("%d\n", max_gap(a, 5));
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <climits>
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+int max_gap(const vector<int>& a) {
+    int n = a.size();
+    if (n < 2) return 0;
+    auto [mn, mx] = minmax_element(a.begin(), a.end());
+    int lo = *mn, hi = *mx;
+    if (lo == hi) return 0;
+    int w = max(1, (hi - lo) / (n - 1)), nb = (hi - lo) / w + 1;
+    vector<int> bmin(nb, INT_MAX), bmax(nb, INT_MIN);
+    for (int x : a) { int b = (x - lo) / w; bmin[b] = min(bmin[b], x); bmax[b] = max(bmax[b], x); }
+    int best = 0, prev = lo;
+    for (int b = 0; b < nb; b++) {
+        if (bmin[b] == INT_MAX) continue;
+        best = max(best, bmin[b] - prev);
+        prev = bmax[b];
+    }
+    return best;
+}
+
+int main() { printf("%d\n", max_gap({1, 1, 2, 9, 3})); }
+```
+
+```python
+def max_gap(nums):
+    n = len(nums)
+    if n < 2:
+        return 0
+    lo, hi = min(nums), max(nums)
+    if lo == hi:
+        return 0
+    w = max(1, (hi - lo) // (n - 1))
+    nb = (hi - lo) // w + 1
+    bmin, bmax = [None] * nb, [None] * nb
+    for x in nums:
+        b = (x - lo) // w
+        bmin[b] = x if bmin[b] is None else min(bmin[b], x)
+        bmax[b] = x if bmax[b] is None else max(bmax[b], x)
+    best, prev = 0, lo
+    for b in range(nb):
+        if bmin[b] is None:
+            continue
+        best = max(best, bmin[b] - prev)
+        prev = bmax[b]
+    return best
+
+
+print(max_gap([1, 1, 2, 9, 3]))
+```
+
+```text
+6
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'Why can no comparison sort beat about n log2 n comparisons in the worst case?', o:['Computers are too slow','There are n! possible orders, and each comparison at best halves them, so log2(n!) comparisons are needed','Merge sort proves it','Arrays need sorting twice'], a:1, w:'A decision tree with n! leaves has height at least log2(n!) ≈ n log2 n.'},
+{q:'Counting sort on n items with keys in [0, k) takes...', o:['O(n log n)','O(n + k)','O(n k)','O(k log k)'], a:1, w:'One pass to count, one over the k counts, one to place.'},
+{q:'Why must each pass of LSD radix sort be stable?', o:['To save memory','So the order from earlier (less significant) digits survives among items with the same current digit','It is faster','Radix sort does not need stability'], a:1, w:'Without stability, sorting by the tens digit would scramble the ones-digit order.'},
+{q:'LSD radix sort of n 32-bit integers in base 256 makes how many passes?', o:['1','4','8','32'], a:1, w:'32 bits ÷ 8 bits per digit = 4 digits.'},
+{q:'When does bucket sort degrade badly?', o:['When the values are spread evenly','When most values fall into a few buckets','When n is large','Never'], a:1, w:'Then one bucket holds most of the input and the inner sort does all the work.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Negative numbers.** How would you radix sort 32-bit signed integers?
+
+<details>
+<summary>Answer</summary>
+
+Flip the sign bit (`x ^ 0x80000000`) to map them to unsigned values that sort in the same order, radix sort those, then flip back. Alternatively, sort normally but treat the last (most significant) byte's buckets 128 to 255 as coming before 0 to 127.
+
+</details>
+
+**2. Pick a sort.** Sort 50 million ages (0 to 120) of a country's population. Which algorithm, and how long relative to a comparison sort?
+
+<details>
+<summary>Answer</summary>
+
+Counting sort with 121 counters: two passes over 50 million items, plus 121 counter steps. A comparison sort would make about 50M × log₂ 50M ≈ 1.3 billion comparisons. If you only need the sorted ages (not records), you don't even need the placing pass: output each age `count[age]` times.
+
+</details>
+
+**3. Strings.** How would you sort a million product codes, each exactly 8 uppercase letters, in linear time?
+
+<details>
+<summary>Answer</summary>
+
+LSD radix sort with 26 buckets (or 256 with raw bytes), one stable pass per character from the last to the first: 8 passes of O(*n* + 26). For variable-length strings use MSD radix sort, recursing into each bucket on the next character.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+You will rarely write a sort in real code. The last stop of this line is about using the library sorts well: comparators and keys, sorting by several fields, and the sorting-based patterns behind intervals and sweep lines.

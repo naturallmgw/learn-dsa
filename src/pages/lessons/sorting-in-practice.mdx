@@ -1,0 +1,605 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Sorting in practice"
+module: d7
+meta: about 50 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "In real code you call the library sort; the skill is telling it what order you want. This stop covers qsort, std::sort, std::stable_sort and sorted, writing comparators and key functions, sorting by several fields, what Timsort does with partly sorted data, and the many problems that become easy once the input is sorted: intervals, overlaps and sweep lines."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>Sort first, then sweep
+
+<Fig name="d7-sweep" wide caption="<b>Top:</b> intervals sorted by start. Walking left to right, an interval that starts before the current one ends overlaps it, so they merge. <b>Bottom:</b> a sweep line over five meetings: each start is +1 and each end is −1. The running total is the number of meetings in progress, and its peak is the number of rooms needed." />
+
+Three ideas carry this stop:
+
+1. **Say the order, not the algorithm.** A comparator answers "should a come before b?"; a key function maps each item to something that already sorts the right way, like a tuple. Keys are simpler and harder to get wrong.
+2. **Several fields: compare them in order, or use stable passes.** Sort by `(last name, first name)` with one tuple key, or sort by first name and *then* stably by last name. Equal last names keep the first-name order.
+3. **Sorting turns many problems into one pass.** After sorting by start time, overlapping intervals are neighbours. After turning intervals into start and end events and sorting them, a single counter tracks how many are active.
+
+## <span class="sec-tag">The idea</span>Using library sorts well
+
+### The library calls
+
+| | C | C++ | Python |
+|---|---|---|---|
+| sort | `qsort(a, n, size, cmp)` | `std::sort(b, e, less)` | `a.sort()` / `sorted(a)` |
+| algorithm | unspecified (often quicksort or merge) | introsort, not stable | Timsort, stable |
+| stable sort | none in the standard | `std::stable_sort` | always stable |
+| order by | `cmp(a, b)` returns < 0, 0 or > 0 | `comp(a, b)` returns `a < b` | `key=f`, `reverse=True` |
+| partial | | `partial_sort`, `nth_element` | `heapq.nsmallest(k, a)` |
+
+### Comparators that work
+
+A comparator must be a **strict weak ordering**: never say `a < a`, and if `a < b` and `b < c` then `a < c`. Breaking these rules gives wrong orders and, in C++, can even crash `std::sort`. Two classic mistakes:
+
+- `return a - b;` in a C comparator overflows for large values of opposite sign. Write `(a > b) - (a < b)`.
+- In C++, `return a <= b;` is not strict: `comp(a, a)` is true. Use `<`.
+
+### Keys in Python
+
+```python
+people.sort(key=lambda p: (p.last, p.first))         # several fields
+people.sort(key=lambda p: (-p.score, p.name))        # descending score, then name ascending
+words.sort(key=str.lower)                            # case-insensitive
+```
+
+Negating works for numbers. For a descending *string* field next to an ascending one, use two stable passes (secondary field first) or `functools.cmp_to_key`.
+
+### Timsort
+
+Python's sort finds runs that are already ascending (or strictly descending, which it reverses), extends short runs with insertion sort, and merges runs with a careful merge that "gallops" when one run keeps winning. On random data it's an ordinary O(*n* log *n*) merge sort; on nearly sorted data it approaches O(*n*). Java uses it for objects too.
+
+### Sweep lines
+
+Turn each interval `[s, e)` into two events, `(s, +1)` and `(e, −1)`. Sort the events by time, with ends before starts at the same time (so a meeting ending at 10 frees its room for one starting at 10). Walk them with a running total. The same pattern answers "how many people are in the building at peak?", "which time has the most overlapping bookings?" and, with a tree of active items, geometry problems like rectangle overlap.
+
+<Callout kind="tip" title="Sort indices, not data">
+When records are large or you need to know where each item came from, sort an array of indices with a key that looks up the record: `order = sorted(range(n), key=lambda i: score[i])`. Then `order[0]` is the index of the lowest score, and the original arrays stay untouched.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Merging intervals
+
+<Viz kind="merge-intervals" args="1-3, 8-10, 2-6, 15-18, 9-12, 17-20" caption="First the intervals are sorted by start. Then each one either extends the current merged block (if it starts before the block ends) or begins a new block. Try 1-4, 4-5 (touching) or 1-10, 2-3, 4-5 (nested)." />
+
+## <span class="sec-tag">The code</span>Comparators, keys and events
+
+<Code title="1. Sorting records by several fields, three ways">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct { const char *name; const char *team; int points; } Player;
+
+// team ascending, then points descending, then name ascending
+static int by_team_points_name(const void *x, const void *y) {
+    const Player *a = x, *b = y;
+    int c = strcmp(a->team, b->team);
+    if (c) return c;
+    if (a->points != b->points) return (b->points > a->points) - (b->points < a->points);   // no subtraction
+    return strcmp(a->name, b->name);
+}
+
+int main(void) {
+    Player p[] = {{"Kai", "Red", 12}, {"Ana", "Blue", 20}, {"Bo", "Red", 18}, {"Cy", "Blue", 20},
+                  {"Dee", "Red", 12}, {"Eli", "Blue", 7}, {"Fay", "Green", 15}};
+    int n = 7;
+    qsort(p, n, sizeof *p, by_team_points_name);
+    for (int i = 0; i < n; i++) printf("%-5s %-4s %2d\n", p[i].team, p[i].name, p[i].points);
+
+    // a comparator built on subtraction goes wrong with large values
+    int big[] = {2000000000, -2000000000, 0};
+    long long d = (long long)big[0] - big[1];
+    printf("2000000000 - (-2000000000) = %lld, which does not fit in int (max %d)\n", d, 2147483647);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <climits>
+#include <cstdio>
+#include <string>
+#include <tuple>
+#include <vector>
+using namespace std;
+
+struct Player { string name, team; int points; };
+
+int main() {
+    vector<Player> p = {{"Kai", "Red", 12}, {"Ana", "Blue", 20}, {"Bo", "Red", 18}, {"Cy", "Blue", 20},
+                        {"Dee", "Red", 12}, {"Eli", "Blue", 7}, {"Fay", "Green", 15}};
+    sort(p.begin(), p.end(), [](const Player& a, const Player& b) {
+        // tie() builds tuples that compare field by field; -points flips that field's order
+        return tie(a.team, b.points, a.name) < tie(b.team, a.points, b.name);
+    });
+    for (auto& x : p) printf("%-5s %-4s %2d\n", x.team.c_str(), x.name.c_str(), x.points);
+    long long d = 2000000000LL - (-2000000000LL);
+    printf("2000000000 - (-2000000000) = %lld, which does not fit in int (max %d)\n", d, INT_MAX);
+}
+```
+
+```python
+players = [("Kai", "Red", 12), ("Ana", "Blue", 20), ("Bo", "Red", 18), ("Cy", "Blue", 20),
+           ("Dee", "Red", 12), ("Eli", "Blue", 7), ("Fay", "Green", 15)]
+
+# one key: team ascending, points descending (negated), name ascending
+by_key = sorted(players, key=lambda p: (p[1], -p[2], p[0]))
+
+# the same order with stable passes, last field first
+by_passes = sorted(players, key=lambda p: p[0])
+by_passes.sort(key=lambda p: p[2], reverse=True)   # reverse=True keeps equal items in order
+by_passes.sort(key=lambda p: p[1])
+assert by_key == by_passes
+
+for name, team, points in by_key:
+    print(f"{team:<5} {name:<4} {points:2d}")
+print(f"2000000000 - (-2000000000) = {2000000000 - (-2000000000)}, which does not fit in int (max {2 ** 31 - 1})")
+```
+
+```text
+Blue  Ana  20
+Blue  Cy   20
+Blue  Eli   7
+Green Fay  15
+Red   Bo   18
+Red   Dee  12
+Red   Kai  12
+2000000000 - (-2000000000) = 4000000000, which does not fit in int (max 2147483647)
+```
+
+</Code>
+
+`tie(a.team, b.points, a.name) < tie(b.team, a.points, b.name)` swaps `a` and `b` in the middle field only, which reverses that field's order. It's a compact C++ idiom; spell the comparisons out if it reads as a puzzle.
+
+<Code title="2. A sweep line: peak occupancy and when it happens">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+typedef struct { int time, delta; } Event;
+static int by_time(const void *x, const void *y) {
+    const Event *a = x, *b = y;
+    if (a->time != b->time) return (a->time > b->time) - (a->time < b->time);
+    return a->delta - b->delta;                  // -1 before +1: leave before entering (deltas are tiny, so no overflow)
+}
+
+int main(void) {
+    int visits[][2] = {{9, 12}, {10, 11}, {11, 15}, {13, 14}, {12, 16}, {14, 18}, {15, 17}};   // [in, out)
+    int n = 7;
+    Event e[14];
+    for (int i = 0; i < n; i++) { e[2 * i] = (Event){visits[i][0], +1}; e[2 * i + 1] = (Event){visits[i][1], -1}; }
+    qsort(e, 2 * n, sizeof *e, by_time);
+    int now = 0, peak = 0, from = 0;
+    printf("time: in building\n");
+    for (int i = 0; i < 2 * n; i++) {
+        now += e[i].delta;
+        if (i + 1 == 2 * n || e[i + 1].time != e[i].time) {        // report once per time
+            printf("%4d: %d\n", e[i].time, now);
+            if (now > peak) { peak = now; from = e[i].time; }
+        }
+    }
+    printf("peak %d people, first reached at %d\n", peak, from);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <utility>
+#include <vector>
+using namespace std;
+
+int main() {
+    vector<pair<int, int>> visits = {{9, 12}, {10, 11}, {11, 15}, {13, 14}, {12, 16}, {14, 18}, {15, 17}};
+    vector<pair<int, int>> e;                    // (time, delta); pairs sort by time, then -1 before +1
+    for (auto [in, out] : visits) { e.push_back({in, +1}); e.push_back({out, -1}); }
+    sort(e.begin(), e.end());
+    int now = 0, peak = 0, from = 0;
+    printf("time: in building\n");
+    for (size_t i = 0; i < e.size(); i++) {
+        now += e[i].second;
+        if (i + 1 == e.size() || e[i + 1].first != e[i].first) {
+            printf("%4d: %d\n", e[i].first, now);
+            if (now > peak) { peak = now; from = e[i].first; }
+        }
+    }
+    printf("peak %d people, first reached at %d\n", peak, from);
+}
+```
+
+```python
+visits = [(9, 12), (10, 11), (11, 15), (13, 14), (12, 16), (14, 18), (15, 17)]   # [in, out)
+events = sorted([(t_in, +1) for t_in, _ in visits] + [(t_out, -1) for _, t_out in visits])
+# tuples sort by time, then -1 before +1: people leave before others arrive
+now = peak = 0
+best = None
+print("time: in building")
+for i, (t, delta) in enumerate(events):
+    now += delta
+    if i + 1 == len(events) or events[i + 1][0] != t:
+        print(f"{t:4d}: {now}")
+        if now > peak:
+            peak, best = now, t
+print(f"peak {peak} people, first reached at {best}")
+```
+
+```text
+time: in building
+   9: 1
+  10: 2
+  11: 2
+  12: 2
+  13: 3
+  14: 3
+  15: 3
+  16: 2
+  17: 1
+  18: 0
+peak 3 people, first reached at 13
+```
+
+</Code>
+
+## <span class="sec-tag">Costs at a glance</span>Library sorts
+
+| Call | Time | Extra memory | Stable |
+|---|---|---|---|
+| C `qsort` | O(*n* log *n*) typical, not guaranteed | varies | no guarantee |
+| C++ `std::sort` | O(*n* log *n*) worst case (introsort) | O(log *n*) | no |
+| C++ `std::stable_sort` | O(*n* log *n*) | O(*n*), or O(*n* log² *n*) time without it | yes |
+| C++ `std::partial_sort(k)` | O(*n* log *k*) | O(1) | no |
+| Python `sorted`, `list.sort` | O(*n* log *n*), O(*n*) on sorted runs | O(*n*) | yes |
+| sweep line over *n* intervals | O(*n* log *n*) for sorting events + O(*n*) sweep | O(*n*) | |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="Merge overlapping intervals">
+
+Write `merge_intervals(intervals)` returning the union of the closed intervals `[start, end]` as a sorted list of non-overlapping intervals. Intervals that touch (one ends where the next starts) merge too. The input may be in any order.
+
+```python
+def merge_intervals(intervals):
+    out = []
+    for s, e in intervals:
+        if out and s <= out[-1][1]:
+            out[-1][1] = max(out[-1][1], e)
+        else:
+            out.append([s, e])
+    return out
+```
+
+```python
+merge_intervals([[1, 3], [2, 6], [8, 10], [15, 18]]) ==> [[1, 6], [8, 10], [15, 18]]
+merge_intervals([[1, 4], [4, 5]]) ==> [[1, 5]]
+merge_intervals([[8, 10], [1, 3], [2, 6]]) ==> [[1, 6], [8, 10]]
+merge_intervals([[1, 10], [2, 3], [4, 5]]) ==> [[1, 10]]
+merge_intervals([]) ==> []
+merge_intervals([[5, 5]]) ==> [[5, 5]]
+```
+
+<details>
+<summary>Solution</summary>
+
+The starter forgets to sort, so out-of-order intervals are never compared with the right neighbour. Sort by start, then the merge pass works. Use `max` for the end, because a later interval can be nested inside the current block.
+
+<Code title="Merge overlapping intervals: solution">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+typedef struct { int s, e; } Iv;
+static int by_start(const void *x, const void *y) { const Iv *a = x, *b = y; return (a->s > b->s) - (a->s < b->s); }
+
+int merge_intervals(Iv *v, int n) {              // merges in place; returns the new count
+    if (n == 0) return 0;
+    qsort(v, n, sizeof *v, by_start);
+    int k = 0;
+    for (int i = 1; i < n; i++) {
+        if (v[i].s <= v[k].e) { if (v[i].e > v[k].e) v[k].e = v[i].e; }
+        else v[++k] = v[i];
+    }
+    return k + 1;
+}
+
+int main(void) {
+    Iv v[] = {{8, 10}, {1, 3}, {2, 6}, {15, 18}};
+    int k = merge_intervals(v, 4);
+    for (int i = 0; i < k; i++) printf("[%d, %d] ", v[i].s, v[i].e);
+    printf("\n");
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+vector<vector<int>> merge_intervals(vector<vector<int>> v) {
+    sort(v.begin(), v.end());
+    vector<vector<int>> out;
+    for (auto& iv : v) {
+        if (!out.empty() && iv[0] <= out.back()[1]) out.back()[1] = max(out.back()[1], iv[1]);
+        else out.push_back(iv);
+    }
+    return out;
+}
+
+int main() {
+    for (auto& iv : merge_intervals({{8, 10}, {1, 3}, {2, 6}, {15, 18}})) printf("[%d, %d] ", iv[0], iv[1]);
+    printf("\n");
+}
+```
+
+```python
+def merge_intervals(intervals):
+    out = []
+    for s, e in sorted(intervals):
+        if out and s <= out[-1][1]:
+            out[-1][1] = max(out[-1][1], e)
+        else:
+            out.append([s, e])
+    return out
+
+
+print(*(f"[{s}, {e}]" for s, e in merge_intervals([[8, 10], [1, 3], [2, 6], [15, 18]])), "")
+```
+
+```text
+[1, 6] [8, 10] [15, 18] 
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="How many meeting rooms?">
+
+Meetings are half-open intervals `[start, end)`: one ending at 10 and another starting at 10 can share a room. Write `min_rooms(meetings)` returning the smallest number of rooms that fits them all, in O(*n* log *n*).
+
+```python
+def min_rooms(meetings):
+    meetings = sorted(meetings)
+    rooms = 1 if meetings else 0
+    for i in range(1, len(meetings)):
+        if meetings[i][0] < meetings[i - 1][1]:
+            rooms += 1
+    return rooms
+```
+
+```python
+min_rooms([[0, 30], [5, 10], [15, 20]]) ==> 2
+min_rooms([[7, 10], [2, 4]]) ==> 1
+min_rooms([[1, 5], [5, 10]]) ==> 1
+min_rooms([]) ==> 0
+min_rooms([[1, 10], [2, 3], [4, 5], [6, 7]]) ==> 2
+min_rooms([[1, 4], [2, 5], [3, 6], [4, 7]]) ==> 3
+big = [[i, i + 1000] for i in range(0, 200000, 10)]
+min_rooms(big) ==> 100
+```
+
+<details>
+<summary>Solution</summary>
+
+The number of rooms needed is the peak number of meetings in progress at once. Sweep over start (+1) and end (−1) events, with ends first at equal times; the answer is the largest running total. (Another way: sort by start and keep a min-heap of end times; the Trees line covers heaps.)
+
+<Code title="How many meeting rooms: solution">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+static int cmp(const void *x, const void *y) { int a = *(const int *)x, b = *(const int *)y; return (a > b) - (a < b); }
+
+int min_rooms(const int (*m)[2], int n) {
+    int *start = malloc(sizeof(int) * (n ? n : 1)), *end = malloc(sizeof(int) * (n ? n : 1));
+    for (int i = 0; i < n; i++) { start[i] = m[i][0]; end[i] = m[i][1]; }
+    qsort(start, n, sizeof(int), cmp);
+    qsort(end, n, sizeof(int), cmp);
+    int rooms = 0, best = 0, j = 0;
+    for (int i = 0; i < n; i++) {
+        while (j < n && end[j] <= start[i]) { j++; rooms--; }   // free rooms whose meetings ended
+        rooms++;
+        if (rooms > best) best = rooms;
+    }
+    free(start); free(end);
+    return best;
+}
+
+int main(void) {
+    int m[][2] = {{1, 4}, {2, 5}, {3, 6}, {4, 7}};
+    printf("%d\n", min_rooms(m, 4));
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <utility>
+#include <vector>
+using namespace std;
+
+int min_rooms(const vector<pair<int, int>>& m) {
+    vector<pair<int, int>> e;
+    for (auto [s, t] : m) { e.push_back({s, +1}); e.push_back({t, -1}); }
+    sort(e.begin(), e.end());                       // ends (-1) sort before starts at the same time
+    int now = 0, best = 0;
+    for (auto [t, d] : e) best = max(best, now += d);
+    return best;
+}
+
+int main() { printf("%d\n", min_rooms({{1, 4}, {2, 5}, {3, 6}, {4, 7}})); }
+```
+
+```python
+def min_rooms(meetings):
+    events = sorted([(s, 1) for s, _ in meetings] + [(e, -1) for _, e in meetings])
+    now = best = 0
+    for _, d in events:
+        now += d
+        best = max(best, now)
+    return best
+
+
+print(min_rooms([[1, 4], [2, 5], [3, 6], [4, 7]]))
+```
+
+```text
+3
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Biggest number">
+
+Arrange a list of non-negative integers so that, written next to each other, they form the largest possible number, and return it as a string (with no leading zeros: all zeros give `"0"`). The right order isn't numeric or alphabetical: `x` should come before `y` when the string `x + y` is bigger than `y + x`. Use `functools.cmp_to_key`.
+
+```python
+def biggest_number(nums):
+    return "".join(sorted(map(str, nums), reverse=True))
+```
+
+```python
+biggest_number([10, 2]) ==> "210"
+biggest_number([3, 30, 34, 5, 9]) ==> "9534330"
+biggest_number([0, 0]) ==> "0"
+biggest_number([1]) ==> "1"
+biggest_number([121, 12]) ==> "12121"
+biggest_number([824, 8247]) ==> "8248247"
+```
+
+<details>
+<summary>Solution</summary>
+
+Compare by concatenation: put `x` first when `x + y > y + x`. This ordering is transitive (a known but non-obvious fact), so it's a valid comparator. Plain reverse-alphabetical order fails on pairs like 3 and 30 ("330" beats "303", but "30" > "3" as strings) and on 824 against 8247.
+
+<Code title="Biggest number: solution">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int by_concat(const void *x, const void *y) {
+    const char *a = *(const char *const *)x, *b = *(const char *const *)y;
+    char ab[32], ba[32];
+    snprintf(ab, sizeof ab, "%s%s", a, b);
+    snprintf(ba, sizeof ba, "%s%s", b, a);
+    return strcmp(ba, ab);                     // larger concatenation first
+}
+
+int main(void) {
+    int nums[] = {3, 30, 34, 5, 9};
+    char buf[5][12], *s[5], out[64] = "";
+    for (int i = 0; i < 5; i++) { snprintf(buf[i], sizeof buf[i], "%d", nums[i]); s[i] = buf[i]; }
+    qsort(s, 5, sizeof *s, by_concat);
+    for (int i = 0; i < 5; i++) strcat(out, s[i]);
+    printf("%s\n", out[0] == '0' ? "0" : out);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <string>
+#include <vector>
+using namespace std;
+
+string biggest_number(const vector<int>& nums) {
+    vector<string> s;
+    for (int x : nums) s.push_back(to_string(x));
+    sort(s.begin(), s.end(), [](const string& a, const string& b) { return a + b > b + a; });
+    string out;
+    for (auto& x : s) out += x;
+    return out[0] == '0' ? "0" : out;
+}
+
+int main() { printf("%s\n", biggest_number({3, 30, 34, 5, 9}).c_str()); }
+```
+
+```python
+from functools import cmp_to_key
+
+
+def biggest_number(nums):
+    def order(x, y):
+        return -1 if x + y > y + x else (1 if x + y < y + x else 0)
+    s = "".join(sorted(map(str, nums), key=cmp_to_key(order)))
+    return "0" if s[0] == "0" else s
+
+
+print(biggest_number([3, 30, 34, 5, 9]))
+```
+
+```text
+9534330
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'Which C comparator for ints is safe?', o:['return a - b;','return (a > b) - (a < b);','return a < b;','return a <= b;'], a:1, w:'a − b can overflow; qsort also needs a negative, zero or positive result, not a boolean.'},
+{q:'You sort people by first name, then stably by last name. The result is ordered by...', o:['first name only','last name, with ties in first-name order','first name, with ties in last-name order','random order'], a:1, w:'The last pass decides the main order; stability preserves the earlier pass within ties.'},
+{q:'In a sweep line for meeting rooms with half-open intervals, why process ends before starts at the same time?', o:['It is faster','A meeting ending at 10 frees its room for one starting at 10, so they should not count as overlapping','To avoid sorting','Python requires it'], a:1, w:'Otherwise back-to-back meetings would be counted as needing two rooms.'},
+{q:'Why is Python’s sort close to O(n) on nearly sorted data?', o:['It uses counting sort','Timsort detects existing sorted runs and merges them','It skips comparisons','It uses quicksort'], a:1, w:'Few long runs mean few merges.'},
+{q:'In C++, std::sort with a comparator that returns a <= b can...', o:['sort descending','behave unpredictably or crash, because it is not a strict weak ordering','be stable','run faster'], a:1, w:'comp(a, a) must be false.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Insert an interval.** Given sorted, non-overlapping intervals and one new interval, return the merged result in O(*n*) without sorting again.
+
+<details>
+<summary>Answer</summary>
+
+Walk the list in three phases: copy intervals that end before the new one starts; merge every interval that overlaps it (start = min of starts, end = max of ends); copy the rest. The input is already sorted, so no sort is needed.
+
+</details>
+
+**2. Sort by frequency.** Sort the numbers by how often they appear (most frequent first), ties by value ascending.
+
+<details>
+<summary>Answer</summary>
+
+Count with a hash map (`Counter`), then sort by the key `(-count[x], x)`. That's O(*n* log *n*); with counts bounded by *n*, a bucket per count makes it O(*n*).
+
+</details>
+
+**3. Closest pair of numbers.** Find the two values in a list with the smallest difference. Why does sorting help?
+
+<details>
+<summary>Answer</summary>
+
+After sorting, the closest pair must be neighbours: if `a < b < c`, then `c − a` is bigger than both `b − a` and `c − b`. So sort (O(*n* log *n*)) and check the *n* − 1 adjacent differences, instead of all *n*²/2 pairs.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+That completes the Searching and sorting line. The Trees line is next: binary trees, how to walk them, search trees that stay balanced, heaps, and tries.
