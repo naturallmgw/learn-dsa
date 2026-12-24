@@ -1,0 +1,1012 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "The LRU cache"
+module: c3
+meta: about 55 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "A cache keeps recent answers close so you don't recompute or refetch them. When it fills up, the least recently used entry goes. Doing both look-up and eviction in O(1) needs two structures working together: a hash map to find an entry and a doubly linked list to keep entries in order of use. This stop builds that cache three ways, compares eviction policies, and sketches LFU."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>A map into a list
+
+<Fig name="c3-lru" wide caption="The hash map takes a key straight to its node in a doubly linked list. The list is in order of use: most recent at the front, least recent at the back. A hit moves the node to the front (four pointer changes); inserting into a full cache unlinks the back node and deletes its key from the map." />
+
+Three ideas carry this stop:
+
+1. **Two structures, one job each.** The map answers "where is key *k*?" in O(1). The list answers "which entry was used least recently?" in O(1): it's at the back. Neither can do both alone.
+2. **Every access is a move to the front.** `get` and `put` both mark the key as just used, by unlinking its node and relinking it after the head sentinel. With a doubly linked list and sentinels that's a few pointer writes.
+3. **The map must point at nodes, and nodes must know their keys.** The map stores node pointers (or list iterators) so a hit can jump to the node. Each node stores its key so that, when the back node is evicted, you can delete it from the map too.
+
+## <span class="sec-tag">The idea</span>Operations, policies and variants
+
+### The two operations
+
+- **get(key)**: if the key isn't in the map, it's a miss. Otherwise move its node to the front and return the value.
+- **put(key, value)**: if the key exists, update the value and move it to the front. Otherwise, if the cache is full, remove the node at the back (and its key from the map); then insert a new node at the front and record it in the map.
+
+Both are O(1). The sentinels from the linked lists stop mean an empty or one-item cache needs no special cases.
+
+### Eviction policies
+
+| Policy | Evicts | Strength | Weakness |
+|---|---|---|---|
+| LRU | the entry unused for longest | adapts to recent behaviour | one big scan flushes the whole cache |
+| FIFO | the oldest inserted entry | simplest, a queue | ignores whether an entry is still popular |
+| LFU | the entry used least often | keeps long-term favourites | slow to forget items that were popular once |
+| random | any entry | no bookkeeping | unpredictable |
+
+Real systems mix these: CPU caches approximate LRU per set; databases use variants like LRU-K or "clock"; Redis samples a few keys and evicts the least recently used among them.
+
+### Ready-made pieces
+
+Python's `collections.OrderedDict` is a dict plus a doubly linked list: `move_to_end(key)` and `popitem(last=False)` give an LRU cache in a dozen lines, and `functools.lru_cache` wraps a function with one. In C++, `std::list` with `splice` moves a node to the front in O(1) without invalidating iterators, so an `unordered_map<Key, list<…>::iterator>` is the standard build. In C you write both structures yourself.
+
+### LFU in outline
+
+LFU evicts the key with the smallest use count (breaking ties by least recent). An O(1) design keeps a map from key to (value, count), and a map from each count to an LRU-ordered list of keys with that count, plus the current minimum count. A hit moves the key from list `c` to list `c + 1`; eviction takes the back of list `min`. Challenge 3 asks you to build it.
+
+<Callout kind="interview" title="Design questions">
+"Design an LRU cache" is asked to see whether you combine structures. Say the operations and their costs first, name the two structures and what each one gives you, mention the sentinels and why nodes store keys, then code. Follow-ups: thread safety (a lock around both structures), memory limits by size instead of count, and expiry times.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>An LRU cache of capacity 3
+
+<Viz kind="lru" args="put 1, put 2, put 3, get 1, put 4, get 2, get 3, put 5, get 1" caption="Front of the list on the left. A get that hits moves the key to the front; a put into a full cache evicts the key at the back. Try your own sequence of put k and get k." />
+
+## <span class="sec-tag">The code</span>An LRU cache, then policies compared
+
+<Code title="1. LRU cache: a hash map of nodes in a doubly linked list">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+typedef struct Node { int key, value; struct Node *prev, *next; } Node;
+typedef struct {
+    int cap, size;
+    Node head, tail;                 // sentinels: head.next is most recent, tail.prev least
+    Node **map;                      // keys are 0..MAXKEY-1 here, so an array is the map
+} LRU;
+#define MAXKEY 100
+
+static void unlink_node(Node *n) { n->prev->next = n->next; n->next->prev = n->prev; }
+static void push_front(LRU *c, Node *n) { n->next = c->head.next; n->prev = &c->head; c->head.next->prev = n; c->head.next = n; }
+
+void lru_init(LRU *c, int cap) {
+    c->cap = cap; c->size = 0;
+    c->head.next = &c->tail; c->tail.prev = &c->head;
+    c->map = calloc(MAXKEY, sizeof(Node *));
+}
+
+int get(LRU *c, int key, int *value) {
+    Node *n = c->map[key];
+    if (!n) return 0;
+    unlink_node(n); push_front(c, n);            // just used
+    *value = n->value;
+    return 1;
+}
+
+void put(LRU *c, int key, int value) {
+    Node *n = c->map[key];
+    if (n) { n->value = value; unlink_node(n); push_front(c, n); return; }
+    if (c->size == c->cap) {                     // evict the least recently used
+        Node *old = c->tail.prev;
+        unlink_node(old);
+        c->map[old->key] = NULL;                 // why each node stores its key
+        printf("  evict %d\n", old->key);
+        free(old);
+        c->size--;
+    }
+    n = malloc(sizeof *n);
+    n->key = key; n->value = value;
+    push_front(c, n);
+    c->map[key] = n;
+    c->size++;
+}
+
+void show(LRU *c) {
+    printf("  order:");
+    for (Node *n = c->head.next; n != &c->tail; n = n->next) printf(" %d", n->key);
+    printf("\n");
+}
+
+int main(void) {
+    LRU c;
+    lru_init(&c, 3);
+    int keys[] = {1, 2, 3, 0, 4, 0, 0, 5, 0}, isget[] = {0, 0, 0, 1, 0, 1, 1, 0, 1}, gk[] = {0, 0, 0, 1, 0, 2, 3, 0, 1};
+    int hits = 0, misses = 0;
+    for (int i = 0; i < 9; i++) {
+        if (isget[i]) {
+            int v;
+            if (get(&c, gk[i], &v)) { printf("get %d: hit, %d\n", gk[i], v); hits++; }
+            else { printf("get %d: miss\n", gk[i]); misses++; }
+        } else {
+            printf("put %d\n", keys[i]);
+            put(&c, keys[i], keys[i] * 100);
+        }
+        show(&c);
+    }
+    printf("hits %d, misses %d\n", hits, misses);
+    for (Node *n = c.head.next, *nx; n != &c.tail; n = nx) { nx = n->next; free(n); }
+    free(c.map);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <list>
+#include <optional>
+#include <unordered_map>
+#include <utility>
+using namespace std;
+
+class LRU {
+    size_t cap;
+    list<pair<int, int>> order;                                   // front = most recent; (key, value)
+    unordered_map<int, list<pair<int, int>>::iterator> where;
+public:
+    explicit LRU(size_t capacity) : cap(capacity) {}
+    optional<int> get(int key) {
+        auto it = where.find(key);
+        if (it == where.end()) return nullopt;
+        order.splice(order.begin(), order, it->second);         // move to front, O(1), iterator stays valid
+        return it->second->second;
+    }
+    void put(int key, int value) {
+        auto it = where.find(key);
+        if (it != where.end()) {
+            it->second->second = value;
+            order.splice(order.begin(), order, it->second);
+            return;
+        }
+        if (order.size() == cap) {
+            printf("  evict %d\n", order.back().first);
+            where.erase(order.back().first);
+            order.pop_back();
+        }
+        order.emplace_front(key, value);
+        where[key] = order.begin();
+    }
+    void show() const {
+        printf("  order:");
+        for (auto& kv : order) printf(" %d", kv.first);
+        printf("\n");
+    }
+};
+
+int main() {
+    LRU c(3);
+    struct Op { bool is_get; int key; };
+    Op ops[] = {{false, 1}, {false, 2}, {false, 3}, {true, 1}, {false, 4}, {true, 2}, {true, 3}, {false, 5}, {true, 1}};
+    int hits = 0, misses = 0;
+    for (auto op : ops) {
+        if (op.is_get) {
+            auto v = c.get(op.key);
+            if (v) { printf("get %d: hit, %d\n", op.key, *v); hits++; }
+            else { printf("get %d: miss\n", op.key); misses++; }
+        } else {
+            printf("put %d\n", op.key);
+            c.put(op.key, op.key * 100);
+        }
+        c.show();
+    }
+    printf("hits %d, misses %d\n", hits, misses);
+}
+```
+
+```python
+class Node:
+    __slots__ = ("key", "value", "prev", "next")
+
+    def __init__(self, key=None, value=None):
+        self.key, self.value = key, value
+        self.prev = self.next = None
+
+
+class LRU:
+    def __init__(self, cap):
+        self.cap = cap
+        self.map = {}
+        self.head, self.tail = Node(), Node()            # sentinels
+        self.head.next, self.tail.prev = self.tail, self.head
+
+    def _unlink(self, n):
+        n.prev.next, n.next.prev = n.next, n.prev
+
+    def _push_front(self, n):
+        n.prev, n.next = self.head, self.head.next
+        self.head.next.prev = n
+        self.head.next = n
+
+    def get(self, key):
+        n = self.map.get(key)
+        if n is None:
+            return None
+        self._unlink(n)
+        self._push_front(n)
+        return n.value
+
+    def put(self, key, value):
+        n = self.map.get(key)
+        if n:
+            n.value = value
+            self._unlink(n)
+            self._push_front(n)
+            return
+        if len(self.map) == self.cap:
+            old = self.tail.prev
+            self._unlink(old)
+            del self.map[old.key]                          # why each node stores its key
+            print(f"  evict {old.key}")
+        n = Node(key, value)
+        self._push_front(n)
+        self.map[key] = n
+
+    def show(self):
+        keys, n = [], self.head.next
+        while n is not self.tail:
+            keys.append(n.key)
+            n = n.next
+        print("  order:", *keys)
+
+
+c = LRU(3)
+ops = [("put", 1), ("put", 2), ("put", 3), ("get", 1), ("put", 4), ("get", 2), ("get", 3), ("put", 5), ("get", 1)]
+hits = misses = 0
+for op, k in ops:
+    if op == "get":
+        v = c.get(k)
+        if v is not None:
+            print(f"get {k}: hit, {v}")
+            hits += 1
+        else:
+            print(f"get {k}: miss")
+            misses += 1
+    else:
+        print(f"put {k}")
+        c.put(k, k * 100)
+    c.show()
+print(f"hits {hits}, misses {misses}")
+```
+
+```text
+put 1
+  order: 1
+put 2
+  order: 2 1
+put 3
+  order: 3 2 1
+get 1: hit, 100
+  order: 1 3 2
+put 4
+  evict 2
+  order: 4 1 3
+get 2: miss
+  order: 4 1 3
+get 3: hit, 300
+  order: 3 4 1
+put 5
+  evict 1
+  order: 5 3 4
+get 1: miss
+  order: 5 3 4
+hits 2, misses 2
+```
+
+</Code>
+
+The second program replays two access patterns against LRU, FIFO and LFU caches of the same size and counts hits. In the first, one key is used every other access among keys used once; in the second, three popular keys are interrupted by bursts of one-off keys.
+
+<Code title="2. LRU, FIFO and LFU on the same accesses">
+
+```c
+#include <stdio.h>
+
+#define CAP 4
+#define N 64
+
+// small caches: plain arrays and linear scans are clear and fast enough
+int simulate(const int *acc, int n, char policy) {
+    int key[CAP], last_used[CAP], inserted[CAP], uses[CAP], size = 0, hits = 0;
+    for (int t = 0; t < n; t++) {
+        int k = acc[t], at = -1;
+        for (int i = 0; i < size; i++) if (key[i] == k) at = i;
+        if (at >= 0) { hits++; last_used[at] = t; uses[at]++; continue; }
+        if (size < CAP) at = size++;
+        else {                                         // choose a victim
+            at = 0;
+            for (int i = 1; i < CAP; i++) {
+                if (policy == 'L' && last_used[i] < last_used[at]) at = i;
+                if (policy == 'F' && inserted[i] < inserted[at]) at = i;
+                if (policy == 'U' && (uses[i] < uses[at] || (uses[i] == uses[at] && last_used[i] < last_used[at]))) at = i;
+            }
+        }
+        key[at] = k; last_used[at] = t; inserted[at] = t; uses[at] = 1;
+    }
+    return hits;
+}
+
+int main(void) {
+    int hot[N], scan[N], nh = 0, ns = 0;
+    for (int r = 0; r < 5; r++) {                      // one hot key among one-off keys
+        for (int j = 0; j < 3; j++) { hot[nh++] = 1; hot[nh++] = 50 + r * 10 + j; }
+        hot[nh++] = 2; hot[nh++] = 3;
+    }
+    for (int r = 0; r < 4; r++) {                      // three popular keys, then a burst of one-offs
+        for (int k = 0; k < 6; k++) scan[ns++] = k % 3 + 1;
+        for (int j = 0; j < 3; j++) scan[ns++] = 100 + r * 10 + j;
+    }
+    printf("cache size %d\n", CAP);
+    printf("hot key, %d accesses: LRU %d, FIFO %d, LFU %d\n", nh, simulate(hot, nh, 'L'), simulate(hot, nh, 'F'), simulate(hot, nh, 'U'));
+    printf("scans, %d accesses: LRU %d, FIFO %d, LFU %d\n", ns, simulate(scan, ns, 'L'), simulate(scan, ns, 'F'), simulate(scan, ns, 'U'));
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+const int CAP = 4;
+
+int simulate(const vector<int>& acc, char policy) {
+    struct Slot { int key, last_used, inserted, uses; };
+    vector<Slot> c;
+    int hits = 0;
+    for (int t = 0; t < (int)acc.size(); t++) {
+        int k = acc[t], at = -1;
+        for (int i = 0; i < (int)c.size(); i++) if (c[i].key == k) at = i;
+        if (at >= 0) { hits++; c[at].last_used = t; c[at].uses++; continue; }
+        if ((int)c.size() < CAP) { c.push_back({k, t, t, 1}); continue; }
+        at = 0;
+        for (int i = 1; i < CAP; i++) {
+            if (policy == 'L' && c[i].last_used < c[at].last_used) at = i;
+            if (policy == 'F' && c[i].inserted < c[at].inserted) at = i;
+            if (policy == 'U' && (c[i].uses < c[at].uses || (c[i].uses == c[at].uses && c[i].last_used < c[at].last_used))) at = i;
+        }
+        c[at] = {k, t, t, 1};
+    }
+    return hits;
+}
+
+int main() {
+    vector<int> hot, scan;
+    for (int r = 0; r < 5; r++) {
+        for (int j = 0; j < 3; j++) { hot.push_back(1); hot.push_back(50 + r * 10 + j); }
+        hot.push_back(2); hot.push_back(3);
+    }
+    for (int r = 0; r < 4; r++) {
+        for (int k = 0; k < 6; k++) scan.push_back(k % 3 + 1);
+        for (int j = 0; j < 3; j++) scan.push_back(100 + r * 10 + j);
+    }
+    printf("cache size %d\n", CAP);
+    printf("hot key, %zu accesses: LRU %d, FIFO %d, LFU %d\n", hot.size(), simulate(hot, 'L'), simulate(hot, 'F'), simulate(hot, 'U'));
+    printf("scans, %zu accesses: LRU %d, FIFO %d, LFU %d\n", scan.size(), simulate(scan, 'L'), simulate(scan, 'F'), simulate(scan, 'U'));
+}
+```
+
+```python
+CAP = 4
+
+
+def simulate(acc, policy):
+    cache = {}                                   # key -> [last_used, inserted, uses]
+    hits = 0
+    for t, k in enumerate(acc):
+        if k in cache:
+            hits += 1
+            cache[k][0] = t
+            cache[k][2] += 1
+            continue
+        if len(cache) == CAP:
+            if policy == "L":
+                victim = min(cache, key=lambda x: cache[x][0])
+            elif policy == "F":
+                victim = min(cache, key=lambda x: cache[x][1])
+            else:
+                victim = min(cache, key=lambda x: (cache[x][2], cache[x][0]))
+            del cache[victim]
+        cache[k] = [t, t, 1]
+    return hits
+
+
+hot, scan = [], []
+for r in range(5):                         # one hot key among one-off keys
+    for j in range(3):
+        hot += [1, 50 + r * 10 + j]
+    hot += [2, 3]
+for r in range(4):                         # three popular keys, then a burst of one-offs
+    scan += [1, 2, 3, 1, 2, 3] + [100 + r * 10 + j for j in range(3)]
+print(f"cache size {CAP}")
+for name, acc in [("hot key", hot), ("scans", scan)]:
+    print(f"{name}, {len(acc)} accesses: LRU {simulate(acc, 'L')}, FIFO {simulate(acc, 'F')}, LFU {simulate(acc, 'U')}")
+```
+
+```text
+cache size 4
+hot key, 40 accesses: LRU 14, FIFO 10, LFU 14
+scans, 36 accesses: LRU 12, FIFO 12, LFU 21
+```
+
+</Code>
+
+FIFO evicts the hot key just because it was inserted long ago; LRU and LFU keep it. In the bursts, LRU and FIFO let one-off keys push out the popular ones, while LFU keeps the keys with high counts. No policy wins everywhere. These simulations use linear scans because the cache holds four entries; the point is the policy, not the speed. A real cache of thousands of entries needs the O(1) structures from the first program.
+
+## <span class="sec-tag">Costs at a glance</span>Cache designs
+
+| Design | get | put / evict | notes |
+|---|---|---|---|
+| list only, search for the key | O(*n*) | O(1) | no fast look-up |
+| map only, scan for the oldest | O(1) | O(*n*) | no fast eviction |
+| map + doubly linked list (LRU) | O(1) | O(1) | the standard design |
+| `OrderedDict` / `std::list` + `splice` | O(1) | O(1) | the same design, ready-made |
+| map + count buckets (LFU) | O(1) | O(1) | more bookkeeping |
+| memory | O(capacity) | | about two pointers and a map entry per item |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="LRU cache">
+
+Write a class `LRUCache(capacity)` with `get(key)` (the value, or −1 if missing) and `put(key, value)`. Both count as a use. When a put would go over capacity, evict the least recently used key first. Both operations must be O(1); `collections.OrderedDict` is allowed, or build the list yourself.
+
+```python
+class LRUCache:
+    def __init__(self, capacity):
+        self.cap = capacity
+        self.vals = {}
+        self.used = {}          # key -> time of last use
+        self.clock = 0
+
+    def get(self, key):
+        if key not in self.vals:
+            return -1
+        self.clock += 1
+        self.used[key] = self.clock
+        return self.vals[key]
+
+    def put(self, key, value):
+        if key not in self.vals and len(self.vals) == self.cap:
+            oldest = min(self.used, key=self.used.get)
+            del self.vals[oldest], self.used[oldest]
+        self.clock += 1
+        self.vals[key] = value
+        self.used[key] = self.clock
+```
+
+```python
+c = LRUCache(2)
+c.put(1, 1)
+c.put(2, 2)
+c.get(1) ==> 1
+c.put(3, 3)
+(c.get(2), c.get(3)) ==> (-1, 3)
+c.put(4, 4)
+(c.get(1), c.get(3), c.get(4)) ==> (-1, 3, 4)
+d = LRUCache(1)
+d.put(5, 50)
+d.put(5, 55)
+d.get(5) ==> 55
+big = LRUCache(50000)
+for i in range(150000): big.put(i, i)
+sum(big.get(i) for i in range(99990, 100010)) ==> 1000035
+sum(big.get(i) for i in range(100000, 150000, 5)) ==> 1249975000
+```
+
+<details>
+<summary>Solution</summary>
+
+With `OrderedDict`, `move_to_end(key)` marks a use and `popitem(last=False)` removes the least recent. The C and C++ versions use the map-plus-list design from the first program. The starter finds the oldest key with `min` over every timestamp, which is O(*n*) per eviction.
+
+<Code title="LRU cache: solution">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+// keys are 0..MAXKEY-1 here; a general version would hash
+#define MAXKEY 1000
+typedef struct N { int k, v; struct N *prev, *next; } N;
+typedef struct { int cap, size; N head, tail; N *map[MAXKEY]; } LRUCache;
+
+static void cut(N *n) { n->prev->next = n->next; n->next->prev = n->prev; }
+static void front(LRUCache *c, N *n) { n->prev = &c->head; n->next = c->head.next; c->head.next->prev = n; c->head.next = n; }
+void init(LRUCache *c, int cap) { c->cap = cap; c->size = 0; c->head.next = &c->tail; c->tail.prev = &c->head; for (int i = 0; i < MAXKEY; i++) c->map[i] = NULL; }
+int get(LRUCache *c, int k) { N *n = c->map[k]; if (!n) return -1; cut(n); front(c, n); return n->v; }
+void put(LRUCache *c, int k, int v) {
+    N *n = c->map[k];
+    if (n) { n->v = v; cut(n); front(c, n); return; }
+    if (c->size == c->cap) { N *o = c->tail.prev; cut(o); c->map[o->k] = NULL; free(o); c->size--; }
+    n = malloc(sizeof *n); n->k = k; n->v = v; front(c, n); c->map[k] = n; c->size++;
+}
+
+int main(void) {
+    static LRUCache c;
+    init(&c, 2);
+    put(&c, 1, 1); put(&c, 2, 2);
+    int a = get(&c, 1);
+    put(&c, 3, 3);
+    int b = get(&c, 2), d = get(&c, 3);
+    printf("%d %d %d\n", a, b, d);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <list>
+#include <unordered_map>
+#include <utility>
+using namespace std;
+
+class LRUCache {
+    size_t cap;
+    list<pair<int, int>> order;
+    unordered_map<int, list<pair<int, int>>::iterator> where;
+public:
+    explicit LRUCache(size_t c) : cap(c) {}
+    int get(int k) {
+        auto it = where.find(k);
+        if (it == where.end()) return -1;
+        order.splice(order.begin(), order, it->second);
+        return it->second->second;
+    }
+    void put(int k, int v) {
+        auto it = where.find(k);
+        if (it != where.end()) { it->second->second = v; order.splice(order.begin(), order, it->second); return; }
+        if (order.size() == cap) { where.erase(order.back().first); order.pop_back(); }
+        order.emplace_front(k, v);
+        where[k] = order.begin();
+    }
+};
+
+int main() {
+    LRUCache c(2);
+    c.put(1, 1); c.put(2, 2);
+    int a = c.get(1);
+    c.put(3, 3);
+    int b = c.get(2), d = c.get(3);
+    printf("%d %d %d\n", a, b, d);
+}
+```
+
+```python
+from collections import OrderedDict
+
+
+class LRUCache:
+    def __init__(self, capacity):
+        self.cap = capacity
+        self.d = OrderedDict()
+
+    def get(self, key):
+        if key not in self.d:
+            return -1
+        self.d.move_to_end(key)
+        return self.d[key]
+
+    def put(self, key, value):
+        if key in self.d:
+            self.d.move_to_end(key)
+        elif len(self.d) == self.cap:
+            self.d.popitem(last=False)          # least recently used
+        self.d[key] = value
+
+
+c = LRUCache(2)
+c.put(1, 1); c.put(2, 2)
+a = c.get(1)
+c.put(3, 3)
+print(a, c.get(2), c.get(3))
+```
+
+```text
+1 -1 3
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="A cache with a size budget">
+
+Items have sizes (in kilobytes). Write `SizedLRU(budget)` with `get(key)` (value or `None`, counts as a use) and `put(key, value, size)`. After a put, evict least recently used items until the total size is at most `budget`. An item bigger than the whole budget is not stored at all (and evicts nothing). Keep `self.total` up to date.
+
+```python
+class SizedLRU:
+    def __init__(self, budget):
+        self.budget = budget
+        self.items = {}
+        self.total = 0
+
+    def get(self, key):
+        return self.items[key][0] if key in self.items else None
+
+    def put(self, key, value, size):
+        if key in self.items:
+            self.total -= self.items[key][1]
+        self.items[key] = (value, size)
+        self.total += size
+        while self.total > self.budget:
+            k = next(iter(self.items))
+            self.total -= self.items.pop(k)[1]
+```
+
+```python
+c = SizedLRU(10)
+c.put("a", 1, 4)
+c.put("b", 2, 4)
+c.get("a") ==> 1
+c.put("c", 3, 4)
+(c.get("a"), c.get("b"), c.get("c"), c.total) ==> (1, None, 3, 8)
+c.put("big", 9, 11)
+(c.get("big"), c.get("a"), c.total) ==> (None, 1, 8)
+c.put("a", 10, 9)
+(c.get("a"), c.get("c"), c.total) ==> (10, None, 9)
+```
+
+<details>
+<summary>Solution</summary>
+
+The same LRU design, but eviction loops while over budget. Check the oversized case before touching anything. When an existing key is replaced, adjust `total` by the difference before evicting, and never evict the item you just inserted (it's at the front, and it fits on its own).
+
+<Code title="A cache with a size budget: solution">
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+// a small array kept in order of use: index 0 = least recent
+#define MAXN 16
+typedef struct { char key[8]; int value, size; } Item;
+typedef struct { Item it[MAXN]; int n, total, budget; } SizedLRU;
+
+static int find(SizedLRU *c, const char *k) { for (int i = 0; i < c->n; i++) if (!strcmp(c->it[i].key, k)) return i; return -1; }
+static void to_back(SizedLRU *c, int i) { Item t = c->it[i]; memmove(&c->it[i], &c->it[i + 1], (c->n - i - 1) * sizeof t); c->it[c->n - 1] = t; }
+int get(SizedLRU *c, const char *k, int *v) { int i = find(c, k); if (i < 0) return 0; to_back(c, i); *v = c->it[c->n - 1].value; return 1; }
+void put(SizedLRU *c, const char *k, int v, int size) {
+    if (size > c->budget) return;
+    int i = find(c, k);
+    if (i >= 0) { c->total -= c->it[i].size; to_back(c, i); c->n--; }
+    Item *t = &c->it[c->n++];
+    strcpy(t->key, k); t->value = v; t->size = size; c->total += size;
+    while (c->total > c->budget) { c->total -= c->it[0].size; memmove(&c->it[0], &c->it[1], (--c->n) * sizeof(Item)); }
+}
+
+int main(void) {
+    SizedLRU c = {.n = 0, .total = 0, .budget = 10};
+    int v;
+    put(&c, "a", 1, 4); put(&c, "b", 2, 4); get(&c, "a", &v); put(&c, "c", 3, 4);
+    printf("b cached: %d, total %d\n", get(&c, "b", &v), c.total);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <list>
+#include <optional>
+#include <string>
+#include <tuple>
+#include <unordered_map>
+using namespace std;
+
+class SizedLRU {
+    int budget;
+    list<tuple<string, int, int>> order;                       // (key, value, size), front = most recent
+    unordered_map<string, list<tuple<string, int, int>>::iterator> where;
+public:
+    int total = 0;
+    explicit SizedLRU(int b) : budget(b) {}
+    optional<int> get(const string& k) {
+        auto it = where.find(k);
+        if (it == where.end()) return nullopt;
+        order.splice(order.begin(), order, it->second);
+        return std::get<1>(*it->second);
+    }
+    void put(const string& k, int v, int size) {
+        if (size > budget) return;
+        auto it = where.find(k);
+        if (it != where.end()) { total -= std::get<2>(*it->second); order.erase(it->second); where.erase(it); }
+        order.emplace_front(k, v, size);
+        where[k] = order.begin();
+        total += size;
+        while (total > budget) {
+            total -= std::get<2>(order.back());
+            where.erase(std::get<0>(order.back()));
+            order.pop_back();
+        }
+    }
+};
+
+int main() {
+    SizedLRU c(10);
+    c.put("a", 1, 4); c.put("b", 2, 4); c.get("a"); c.put("c", 3, 4);
+    printf("b cached: %d, total %d\n", (int)c.get("b").has_value(), c.total);
+}
+```
+
+```python
+from collections import OrderedDict
+
+
+class SizedLRU:
+    def __init__(self, budget):
+        self.budget = budget
+        self.d = OrderedDict()             # key -> (value, size); last = most recent
+        self.total = 0
+
+    def get(self, key):
+        if key not in self.d:
+            return None
+        self.d.move_to_end(key)
+        return self.d[key][0]
+
+    def put(self, key, value, size):
+        if size > self.budget:
+            return
+        if key in self.d:
+            self.total -= self.d.pop(key)[1]
+        self.d[key] = (value, size)
+        self.total += size
+        while self.total > self.budget:
+            _, (_, s) = self.d.popitem(last=False)
+            self.total -= s
+
+
+c = SizedLRU(10)
+c.put("a", 1, 4); c.put("b", 2, 4); c.get("a"); c.put("c", 3, 4)
+print(f"b cached: {int(c.get('b') is not None)}, total {c.total}")
+```
+
+```text
+b cached: 0, total 8
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="LFU cache">
+
+Write `LFUCache(capacity)` with `get(key)` (value or −1) and `put(key, value)`. Each get or put of an existing key adds one to its use count; a new key starts at count 1. When full, a put of a new key first evicts the key with the **lowest** count, breaking ties by **least recently used**. Capacity is at least 1. Make both operations O(1) using count buckets.
+
+```python
+class LFUCache:
+    def __init__(self, capacity):
+        self.cap = capacity
+        self.vals = {}
+        self.count = {}
+
+    def get(self, key):
+        if key not in self.vals:
+            return -1
+        self.count[key] += 1
+        return self.vals[key]
+
+    def put(self, key, value):
+        if key not in self.vals and len(self.vals) == self.cap:
+            victim = min(self.count, key=self.count.get)
+            del self.vals[victim], self.count[victim]
+        self.vals[key] = value
+        self.count[key] = self.count.get(key, 0) + 1
+```
+
+```python
+c = LFUCache(2)
+c.put(1, 1)
+c.put(2, 2)
+c.get(1) ==> 1
+c.put(3, 3)
+(c.get(2), c.get(3)) ==> (-1, 3)
+c.put(4, 4)
+(c.get(1), c.get(3), c.get(4)) ==> (-1, 3, 4)
+e = LFUCache(2)
+e.put(1, 1)
+e.put(2, 2)
+e.put(3, 3)
+(e.get(1), e.get(2), e.get(3)) ==> (-1, 2, 3)
+big = LFUCache(30000)
+for i in range(90000): big.put(i, i)
+big.get(89999) ==> 89999
+```
+
+<details>
+<summary>Solution</summary>
+
+Keep `key → (value, count)` and `count → OrderedDict of keys` (each bucket in least-recent-first order), plus `min_count`. Touching a key moves it from bucket `c` to the end of bucket `c + 1`, and bumps `min_count` if bucket `c` was the minimum and is now empty. Evict the first key of bucket `min_count`; a new key then sets `min_count = 1`.
+
+<Code title="LFU cache: solution">
+
+```c
+#include <stdio.h>
+
+// O(capacity) scan version for C: the policy is identical, the speed is not
+#define CAP 2
+int key[CAP], val[CAP], cnt[CAP], last[CAP], n = 0, tick = 0;
+
+static int find(int k) { for (int i = 0; i < n; i++) if (key[i] == k) return i; return -1; }
+int get(int k) { int i = find(k); if (i < 0) return -1; cnt[i]++; last[i] = ++tick; return val[i]; }
+void put(int k, int v) {
+    int i = find(k);
+    if (i >= 0) { val[i] = v; cnt[i]++; last[i] = ++tick; return; }
+    if (n == CAP) {
+        i = 0;
+        for (int j = 1; j < n; j++) if (cnt[j] < cnt[i] || (cnt[j] == cnt[i] && last[j] < last[i])) i = j;
+    } else i = n++;
+    key[i] = k; val[i] = v; cnt[i] = 1; last[i] = ++tick;
+}
+
+int main(void) {
+    put(1, 1); put(2, 2);
+    int a = get(1);
+    put(3, 3);
+    int b = get(2), d = get(3);
+    printf("%d %d %d\n", a, b, d);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <list>
+#include <unordered_map>
+using namespace std;
+
+class LFUCache {
+    struct Entry { int value, count; list<int>::iterator pos; };
+    size_t cap;
+    int min_count = 0;
+    unordered_map<int, Entry> entries;
+    unordered_map<int, list<int>> buckets;              // count -> keys, front = least recent
+    void touch(int k) {
+        Entry& e = entries[k];
+        buckets[e.count].erase(e.pos);
+        if (buckets[e.count].empty()) { buckets.erase(e.count); if (min_count == e.count) min_count++; }
+        e.count++;
+        buckets[e.count].push_back(k);
+        e.pos = prev(buckets[e.count].end());
+    }
+public:
+    explicit LFUCache(size_t c) : cap(c) {}
+    int get(int k) {
+        if (!entries.count(k)) return -1;
+        touch(k);
+        return entries[k].value;
+    }
+    void put(int k, int v) {
+        if (entries.count(k)) { entries[k].value = v; touch(k); return; }
+        if (entries.size() == cap) {
+            int victim = buckets[min_count].front();
+            buckets[min_count].pop_front();
+            if (buckets[min_count].empty()) buckets.erase(min_count);
+            entries.erase(victim);
+        }
+        buckets[1].push_back(k);
+        entries[k] = {v, 1, prev(buckets[1].end())};
+        min_count = 1;
+    }
+};
+
+int main() {
+    LFUCache c(2);
+    c.put(1, 1); c.put(2, 2);
+    int a = c.get(1);
+    c.put(3, 3);
+    int b = c.get(2), d = c.get(3);
+    printf("%d %d %d\n", a, b, d);
+}
+```
+
+```python
+from collections import defaultdict, OrderedDict
+
+
+class LFUCache:
+    def __init__(self, capacity):
+        self.cap = capacity
+        self.entries = {}                          # key -> [value, count]
+        self.buckets = defaultdict(OrderedDict)    # count -> keys, least recent first
+        self.min_count = 0
+
+    def _touch(self, key):
+        e = self.entries[key]
+        c = e[1]
+        del self.buckets[c][key]
+        if not self.buckets[c]:
+            del self.buckets[c]
+            if self.min_count == c:
+                self.min_count += 1
+        e[1] = c + 1
+        self.buckets[c + 1][key] = None
+
+    def get(self, key):
+        if key not in self.entries:
+            return -1
+        self._touch(key)
+        return self.entries[key][0]
+
+    def put(self, key, value):
+        if key in self.entries:
+            self.entries[key][0] = value
+            self._touch(key)
+            return
+        if len(self.entries) == self.cap:
+            victim, _ = self.buckets[self.min_count].popitem(last=False)
+            if not self.buckets[self.min_count]:
+                del self.buckets[self.min_count]
+            del self.entries[victim]
+        self.entries[key] = [value, 1]
+        self.buckets[1][key] = None
+        self.min_count = 1
+
+
+c = LFUCache(2)
+c.put(1, 1); c.put(2, 2)
+a = c.get(1)
+c.put(3, 3)
+print(a, c.get(2), c.get(3))
+```
+
+```text
+1 -1 3
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'Why does an LRU cache need a doubly linked list rather than a singly linked one?', o:['To store more items','To unlink a node you reached through the map in O(1), you need its previous node','Singly linked lists cannot be sorted','For thread safety'], a:1, w:'The map jumps to the node; only a prev pointer lets you unlink it without walking the list.'},
+{q:'Why does each list node store its key as well as its value?', o:['For printing','So that when the back node is evicted, its entry can be removed from the map','To keep keys sorted','It does not need to'], a:1, w:'Otherwise the map would keep a pointer to a freed node.'},
+{q:'In an LRU cache of capacity 2: put 1, put 2, get 1, put 3. Which key is evicted?', o:['1','2','3','none'], a:1, w:'get 1 made 1 the most recent, so 2 is least recently used.'},
+{q:'A cache is flushed by one long scan over many keys used only once. Which policy resists this best?', o:['LRU','FIFO','LFU','none of them differ'], a:2, w:'One-off keys have a count of 1, so LFU evicts them before long-term favourites.'},
+{q:'What does std::list::splice give an LRU cache in C++?', o:['Sorting','Moving a node to the front in O(1) without invalidating iterators stored in the map','Automatic eviction','Thread safety'], a:1, w:'The map can keep its iterators because splice relinks, rather than copies, the node.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Expiry.** Add a time-to-live: entries older than *T* seconds count as missing. How would you change get, and what about memory?
+
+<details>
+<summary>Answer</summary>
+
+Store the insertion (or last-update) time in each node. In `get`, if `now − time > T`, delete the entry (from list and map) and report a miss. Expired entries that are never asked for still use memory, so either let LRU eviction clear them eventually, or sweep from the back on each put (the back holds the least recently used, often the oldest), or keep a second list ordered by expiry time.
+
+</details>
+
+**2. Memoise a function.** How does `functools.lru_cache(maxsize=128)` turn a slow recursive Fibonacci into a fast one, and what does `maxsize=None` change?
+
+<details>
+<summary>Answer</summary>
+
+It wraps the function with an LRU cache keyed by the arguments, so each `fib(k)` is computed once and later calls are dictionary hits: O(*n*) instead of O(φⁿ). With `maxsize=None` it never evicts (a plain dict, slightly faster), which is right when the set of arguments is small, and risky when it isn't.
+
+</details>
+
+**3. Make it thread-safe.** Two threads call `get` and `put` on the same LRU cache. What can go wrong, and what's the simplest fix?
+
+<details>
+<summary>Answer</summary>
+
+Even `get` writes (it moves a node), so two threads can interleave pointer updates and corrupt the list, or one can evict a node the other is moving. The simplest fix is one mutex around each whole operation, so the map and list always change together. Busy servers split the cache into several shards, each with its own lock.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+That completes the Hashing line. Next comes Searching and sorting: binary search and its many disguises, then the sorting algorithms and when each one wins.

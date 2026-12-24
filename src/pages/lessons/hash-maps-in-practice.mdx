@@ -1,0 +1,709 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Hash maps and sets in practice"
+module: c2
+meta: about 50 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "Most of the time you use a hash table rather than write one. This stop is about using dict and set in Python and unordered_map and unordered_set in C++ well: counting, grouping, remembering what you've seen, keys made of several values, and hashing your own types. It also shows what C programmers do without a library map."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>Four jobs a hash map does
+
+<Fig name="c2-uses" wide caption="<b>Count:</b> key → how many times it appeared. <b>Group:</b> a key computed from each item (here, the sorted letters) → the list of items that share it. <b>Remember:</b> a set of values already seen, so each later question is O(1). <b>Look up the complement:</b> for two-sum, store each number's index and ask whether target − x has been seen." />
+
+Three ideas carry this stop:
+
+1. **Turn an O(*n*) search into an O(1) look-up.** Whenever a loop asks "have I seen this before?" or "where is the partner of this?", a set or map answers in constant time, turning many O(*n*²) brute forces into O(*n*).
+2. **The key is a design choice.** Group anagrams by their sorted letters, points by an `(x, y)` tuple, dates by `(year, month)`. A good key makes items that belong together compare equal.
+3. **Keys must be immutable and hash consistently.** Python refuses lists as keys; C++ needs a hash for your struct. Equal keys must give equal hashes, and a key must not change while it's in the table.
+
+## <span class="sec-tag">The idea</span>The toolkit
+
+### The containers
+
+| Need | Python | C++ |
+|---|---|---|
+| key → value | `dict` | `std::unordered_map<K, V>` |
+| set of keys | `set` (`frozenset` if it must be a key itself) | `std::unordered_set<K>` |
+| counting | `collections.Counter` | `unordered_map<K, int>` and `m[k]++` |
+| default for missing keys | `collections.defaultdict(list)` | `m[k]` creates `V{}` automatically |
+| keys in sorted order | sort the keys when needed | `std::map` (a balanced tree, O(log *n*)) |
+
+Watch two C++ traps: `m[k]` *inserts* a default value when `k` is missing (use `m.find(k)` or `m.count(k)` to only ask), and iterators are invalidated by a rehash. In Python, `d[k]` raises `KeyError` for a missing key; `d.get(k, default)` doesn't.
+
+### Patterns
+
+- **Count**: `Counter(words).most_common(3)`.
+- **Group**: `groups[key(x)].append(x)` with a `defaultdict(list)`.
+- **Seen before**: `if x in seen: …; seen.add(x)`. First duplicate, deduplication keeping order, cycle detection by value.
+- **Complement**: two-sum stores `value → index`; each new `x` asks for `target − x`.
+- **Index for later**: build `name → record` once, then answer many look-ups in O(1) each.
+
+### Keys made of several values
+
+In Python, a tuple of immutable values is hashable: `seen.add((x, y))`. In C++, `std::pair` and `std::tuple` have no standard hash for `unordered_map`; either use `std::map` (ordered), pack the values into one integer (`(long long)x << 32 | (unsigned)y`), or write a hasher. For your own types: Python classes need `__eq__` and `__hash__` (a `@dataclass(frozen=True)` writes both), C++ types need `operator==` and a `std::hash` specialisation.
+
+### And in C?
+
+C has no standard hash map. You write a small one (the previous stop), use a library such as `uthash` or POSIX `hsearch`, or **sort and scan**: sort the items, then equal keys sit next to each other, so counting and grouping become one pass. That's O(*n* log *n*) instead of O(*n*), but simple and cache-friendly. The C programs below sort.
+
+<Callout kind="warn" title="Iteration order">
+Python dicts keep insertion order (guaranteed since 3.7). `set`, `unordered_map` and `unordered_set` don't promise any order, and it can change between runs or library versions. If output order matters, sort it, as every program on this page does.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Two-sum with a map
+
+<Viz kind="two-sum" args="2 7 11 15 1 8 | 9" caption="For each number, ask the map for target − x. If it's there, that's the pair; if not, store x and its index for later numbers to find. Try 3 2 4 | 6 or 1 5 9 13 | 100." />
+
+## <span class="sec-tag">The code</span>Counting, grouping and remembering
+
+<Code title="1. Word counts, the first unrepeated letter and order-keeping deduplication">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+// C has no map: sort, then equal words are neighbours
+static int by_str(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
+
+typedef struct { const char *word; int count; } WC;
+static int by_count(const void *a, const void *b) {
+    const WC *x = a, *y = b;
+    return x->count != y->count ? y->count - x->count : strcmp(x->word, y->word);
+}
+
+int main(void) {
+    const char *text[] = {"the", "cat", "sat", "on", "the", "mat", "the", "cat", "ran", "to", "the", "rat"};
+    int n = 12;
+    const char *w[12];
+    memcpy(w, text, sizeof w);
+    qsort(w, n, sizeof *w, by_str);
+    WC wc[12];
+    int k = 0;
+    for (int i = 0; i < n; i++) {
+        if (k && strcmp(wc[k - 1].word, w[i]) == 0) wc[k - 1].count++;
+        else wc[k++] = (WC){w[i], 1};
+    }
+    qsort(wc, k, sizeof *wc, by_count);
+    printf("%d distinct words; top 3:", k);
+    for (int i = 0; i < 3; i++) printf(" %s=%d", wc[i].word, wc[i].count);
+    printf("\n");
+
+    const char *s = "swiss cheese is tasty";                // first letter that appears once
+    int freq[256] = {0};
+    for (const char *p = s; *p; p++) freq[(unsigned char)*p]++;
+    for (const char *p = s; *p; p++)
+        if (*p != ' ' && freq[(unsigned char)*p] == 1) { printf("first unrepeated letter: %c\n", *p); break; }
+
+    int nums[] = {4, 1, 4, 3, 1, 5, 9, 3, 4}, seen[10] = {0};      // small values: an array works as a set
+    printf("deduplicated:");
+    for (int i = 0; i < 9; i++)
+        if (!seen[nums[i]]) { seen[nums[i]] = 1; printf(" %d", nums[i]); }
+    printf("\n");
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+using namespace std;
+
+int main() {
+    vector<string> text = {"the", "cat", "sat", "on", "the", "mat", "the", "cat", "ran", "to", "the", "rat"};
+    unordered_map<string, int> count;
+    for (auto& w : text) count[w]++;                       // [] inserts 0 first if missing
+    vector<pair<string, int>> wc(count.begin(), count.end());
+    sort(wc.begin(), wc.end(), [](auto& a, auto& b) {
+        return a.second != b.second ? a.second > b.second : a.first < b.first;
+    });
+    printf("%zu distinct words; top 3:", wc.size());
+    for (int i = 0; i < 3; i++) printf(" %s=%d", wc[i].first.c_str(), wc[i].second);
+    printf("\n");
+
+    string s = "swiss cheese is tasty";
+    unordered_map<char, int> freq;
+    for (char c : s) freq[c]++;
+    for (char c : s)
+        if (c != ' ' && freq[c] == 1) { printf("first unrepeated letter: %c\n", c); break; }
+
+    vector<int> nums = {4, 1, 4, 3, 1, 5, 9, 3, 4};
+    unordered_set<int> seen;
+    printf("deduplicated:");
+    for (int x : nums)
+        if (seen.insert(x).second) printf(" %d", x);       // .second is true if it was new
+    printf("\n");
+}
+```
+
+```python
+from collections import Counter
+
+text = "the cat sat on the mat the cat ran to the rat".split()
+count = Counter(text)
+top = sorted(count.items(), key=lambda kv: (-kv[1], kv[0]))[:3]
+print(f"{len(count)} distinct words; top 3:", *(f"{w}={c}" for w, c in top))
+
+s = "swiss cheese is tasty"
+freq = Counter(s)
+first = next(c for c in s if c != " " and freq[c] == 1)
+print("first unrepeated letter:", first)
+
+nums = [4, 1, 4, 3, 1, 5, 9, 3, 4]
+print("deduplicated:", *dict.fromkeys(nums))   # dict keeps insertion order
+```
+
+```text
+8 distinct words; top 3: the=4 cat=2 mat=1
+first unrepeated letter: w
+deduplicated: 4 1 3 5 9
+```
+
+</Code>
+
+`Counter.most_common` breaks ties by first appearance, so the Python version sorts explicitly to match the other two. The deduplication line uses a dict as an "ordered set": its keys are unique and keep their first-seen order.
+
+<Code title="2. Tuple keys, your own hashable type, and set algebra">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+typedef struct { int x, y; } Point;
+static int cmp_pt(const void *a, const void *b) {
+    const Point *p = a, *q = b;
+    return p->x != q->x ? (p->x > q->x) - (p->x < q->x) : (p->y > q->y) - (p->y < q->y);
+}
+static int cmp_int(const void *a, const void *b) { return (*(const int *)a > *(const int *)b) - (*(const int *)a < *(const int *)b); }
+
+int main(void) {
+    // a robot's path: how many distinct cells, and the first cell visited twice
+    const char *moves = "RRUULDDRRRUL";
+    Point path[13] = {{0, 0}};
+    int n = 1;
+    for (const char *m = moves; *m; m++) {
+        Point p = path[n - 1];
+        p.x += *m == 'R' ? 1 : *m == 'L' ? -1 : 0;
+        p.y += *m == 'U' ? 1 : *m == 'D' ? -1 : 0;
+        path[n++] = p;
+    }
+    int first_repeat = -1;
+    for (int i = 1; i < n && first_repeat < 0; i++)          // small input: a quadratic scan is fine
+        for (int j = 0; j < i; j++)
+            if (path[i].x == path[j].x && path[i].y == path[j].y) { first_repeat = i; break; }
+    Point sorted[13];
+    for (int i = 0; i < n; i++) sorted[i] = path[i];
+    qsort(sorted, n, sizeof *sorted, cmp_pt);
+    int distinct = 0;
+    for (int i = 0; i < n; i++) if (i == 0 || cmp_pt(&sorted[i], &sorted[i - 1])) distinct++;
+    printf("cells visited: %d distinct of %d steps\n", distinct, n);
+    printf("first revisit: step %d at (%d, %d)\n", first_repeat, path[first_repeat].x, path[first_repeat].y);
+
+    int a[] = {1, 2, 3, 5, 8, 13}, b[] = {2, 3, 5, 7, 11, 13};      // already sorted: merge-style set algebra
+    printf("both:");
+    for (int i = 0, j = 0; i < 6 && j < 6;) {
+        if (a[i] == b[j]) { printf(" %d", a[i]); i++; j++; }
+        else if (a[i] < b[j]) i++; else j++;
+    }
+    printf("\nonly in a:");
+    for (int i = 0; i < 6; i++) if (!bsearch(&a[i], b, 6, sizeof(int), cmp_int)) printf(" %d", a[i]);
+    printf("\n");
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <functional>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+using namespace std;
+
+struct Point {
+    int x, y;
+    bool operator==(const Point& o) const { return x == o.x && y == o.y; }
+};
+template <> struct std::hash<Point> {                   // equal points must hash equally
+    size_t operator()(const Point& p) const noexcept {
+        return hash<long long>{}(((long long)p.x << 32) ^ (unsigned)p.y);
+    }
+};
+
+int main() {
+    string moves = "RRUULDDRRRUL";
+    Point cur{0, 0};
+    unordered_map<Point, int> first_step{{cur, 0}};
+    int step = 0, first_repeat = -1;
+    Point repeat_at{};
+    for (char m : moves) {
+        step++;
+        cur.x += m == 'R' ? 1 : m == 'L' ? -1 : 0;
+        cur.y += m == 'U' ? 1 : m == 'D' ? -1 : 0;
+        if (first_step.count(cur) && first_repeat < 0) { first_repeat = step; repeat_at = cur; }
+        first_step.emplace(cur, step);                  // keeps the first step if already there
+    }
+    printf("cells visited: %zu distinct of %d steps\n", first_step.size(), step + 1);
+    printf("first revisit: step %d at (%d, %d)\n", first_repeat, repeat_at.x, repeat_at.y);
+
+    unordered_set<int> a = {1, 2, 3, 5, 8, 13}, b = {2, 3, 5, 7, 11, 13};
+    vector<int> both, only_a;
+    for (int x : a) (b.count(x) ? both : only_a).push_back(x);
+    sort(both.begin(), both.end());
+    sort(only_a.begin(), only_a.end());
+    printf("both:");
+    for (int x : both) printf(" %d", x);
+    printf("\nonly in a:");
+    for (int x : only_a) printf(" %d", x);
+    printf("\n");
+}
+```
+
+```python
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)          # frozen: immutable, so @dataclass writes __hash__ too
+class Point:
+    x: int
+    y: int
+
+
+moves = "RRUULDDRRRUL"
+cur = Point(0, 0)
+first_step = {cur: 0}
+first_repeat = None
+for step, m in enumerate(moves, 1):
+    cur = Point(cur.x + (m == "R") - (m == "L"), cur.y + (m == "U") - (m == "D"))
+    if cur in first_step and first_repeat is None:
+        first_repeat = (step, cur)
+    first_step.setdefault(cur, step)
+print(f"cells visited: {len(first_step)} distinct of {len(moves) + 1} steps")
+step, p = first_repeat
+print(f"first revisit: step {step} at ({p.x}, {p.y})")
+
+a, b = {1, 2, 3, 5, 8, 13}, {2, 3, 5, 7, 11, 13}
+print("both:", *sorted(a & b))
+print("only in a:", *sorted(a - b))
+```
+
+```text
+cells visited: 11 distinct of 13 steps
+first revisit: step 7 at (1, 0)
+both: 2 3 5 13
+only in a: 1 8
+```
+
+</Code>
+
+## <span class="sec-tag">Costs at a glance</span>Common operations
+
+| Operation | `dict` / `unordered_map` | sorted array + binary search | `std::map` (tree) |
+|---|---|---|---|
+| insert | O(1) average | O(*n*) | O(log *n*) |
+| look-up | O(1) average | O(log *n*) | O(log *n*) |
+| count *n* items | O(*n*) | O(*n* log *n*) (sort, then scan) | O(*n* log *n*) |
+| iterate in key order | sort first, O(*n* log *n*) | free | free |
+| smallest key, or keys in a range | O(*n*) | O(log *n*) | O(log *n*) |
+| memory overhead | higher (empty slots) | none | higher (tree nodes) |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="Two-sum">
+
+Write `two_sum(nums, target)` returning the indices `(i, j)` with `i < j` of the first pair (smallest `j`, then smallest `i`) whose values add up to `target`, or `None`. One pass with a map from value to its first index.
+
+```python
+def two_sum(nums, target):
+    for i in range(len(nums)):
+        for j in range(i + 1, len(nums)):
+            if nums[i] + nums[j] == target:
+                return (i, j)
+    return None
+```
+
+```python
+two_sum([2, 7, 11, 15], 9) ==> (0, 1)
+two_sum([3, 2, 4], 6) ==> (1, 2)
+two_sum([3, 3], 6) ==> (0, 1)
+two_sum([1, 2, 3], 7) ==> None
+two_sum([5, 1, 4, 1, 4], 8) ==> (2, 4)
+two_sum([9, 1, 0, 8], 9) ==> (0, 2)
+big = list(range(0, 400000, 2)) + [1]
+two_sum(big, 399999) ==> (199999, 200000)
+```
+
+<details>
+<summary>Solution</summary>
+
+For each `j`, ask whether `target − nums[j]` has been seen; if so, its stored index is the smallest `i` for this `j`. Store only the first index of each value (`setdefault`), and store *after* checking, so a number can't pair with itself.
+
+<Code title="Two-sum: solution">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+// values are small here, so an offset array plays the map; a real C program would hash
+int two_sum(const int *a, int n, int target, int *i_out, int *j_out) {
+    enum { LO = -1000, HI = 1000 };
+    int *first = malloc(sizeof(int) * (HI - LO + 1));
+    for (int v = 0; v <= HI - LO; v++) first[v] = -1;
+    for (int j = 0; j < n; j++) {
+        int need = target - a[j];
+        if (need >= LO && need <= HI && first[need - LO] >= 0) { *i_out = first[need - LO]; *j_out = j; free(first); return 1; }
+        if (first[a[j] - LO] < 0) first[a[j] - LO] = j;
+    }
+    free(first);
+    return 0;
+}
+
+int main(void) {
+    int a[] = {5, 1, 4, 1, 4}, i, j;
+    if (two_sum(a, 5, 8, &i, &j)) printf("(%d, %d)\n", i, j);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <optional>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+using namespace std;
+
+optional<pair<int, int>> two_sum(const vector<int>& a, int target) {
+    unordered_map<int, int> first;
+    for (int j = 0; j < (int)a.size(); j++) {
+        auto it = first.find(target - a[j]);
+        if (it != first.end()) return pair{it->second, j};
+        first.emplace(a[j], j);                      // emplace keeps the first index
+    }
+    return nullopt;
+}
+
+int main() {
+    auto r = two_sum({5, 1, 4, 1, 4}, 8);
+    if (r) printf("(%d, %d)\n", r->first, r->second);
+}
+```
+
+```python
+def two_sum(nums, target):
+    first = {}
+    for j, x in enumerate(nums):
+        if target - x in first:
+            return (first[target - x], j)
+        first.setdefault(x, j)
+    return None
+
+
+print(two_sum([5, 1, 4, 1, 4], 8))
+```
+
+```text
+(2, 4)
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="Group anagrams">
+
+Write `group_anagrams(words)` returning the groups of words that are anagrams of each other. Sort each group alphabetically, and sort the list of groups (Python compares lists element by element). Use a map from a key that all anagrams share.
+
+```python
+def group_anagrams(words):
+    groups = []
+    for w in words:
+        for g in groups:
+            if len(g[0]) == len(w) and set(g[0]) == set(w):
+                g.append(w)
+                break
+        else:
+            groups.append([w])
+    return sorted(sorted(g) for g in groups)
+```
+
+```python
+group_anagrams(["eat", "tea", "tan", "ate", "nat", "bat"]) ==> [["ate", "eat", "tea"], ["bat"], ["nat", "tan"]]
+group_anagrams([]) ==> []
+group_anagrams(["a"]) ==> [["a"]]
+group_anagrams(["aab", "abb", "bab", "aba"]) ==> [["aab", "aba"], ["abb", "bab"]]
+group_anagrams(["", "", "x"]) ==> [["", ""], ["x"]]
+```
+
+<details>
+<summary>Solution</summary>
+
+The sorted letters are the same for every anagram, so `"".join(sorted(w))` is the key. (Counting letters into a 26-tuple is the O(*L*) alternative to sorting.) The starter's `set` key wrongly groups "aab" with "abb".
+
+<Code title="Group anagrams: solution">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct { char key[16]; const char *word; } Item;
+static int cmp_char(const void *a, const void *b) { return *(const char *)a - *(const char *)b; }
+static int cmp_item(const void *a, const void *b) {
+    const Item *x = a, *y = b;
+    int c = strcmp(x->key, y->key);
+    return c ? c : strcmp(x->word, y->word);
+}
+typedef struct { int start, len; } Group;
+static Item it[6];
+static int cmp_group(const void *a, const void *b) {
+    return strcmp(it[((const Group *)a)->start].word, it[((const Group *)b)->start].word);
+}
+
+int main(void) {
+    const char *words[] = {"eat", "tea", "tan", "ate", "nat", "bat"};
+    int n = 6;
+    for (int i = 0; i < n; i++) {
+        strcpy(it[i].key, words[i]);
+        qsort(it[i].key, strlen(it[i].key), 1, cmp_char);   // the shared key
+        it[i].word = words[i];
+    }
+    qsort(it, n, sizeof *it, cmp_item);   // sorting by key puts each group together
+    Group g[6];
+    int ng = 0;
+    for (int i = 0; i < n; i++) {
+        if (i == 0 || strcmp(it[i].key, it[i - 1].key) != 0) g[ng++] = (Group){i, 0};
+        g[ng - 1].len++;
+    }
+    qsort(g, ng, sizeof *g, cmp_group);   // order the groups by their first word
+    for (int k = 0; k < ng; k++) {
+        printf("[");
+        for (int i = 0; i < g[k].len; i++) printf(i ? " %s" : "%s", it[g[k].start + i].word);
+        printf("]\n");
+    }
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <map>
+#include <string>
+#include <unordered_map>
+#include <vector>
+using namespace std;
+
+vector<vector<string>> group_anagrams(const vector<string>& words) {
+    unordered_map<string, vector<string>> groups;
+    for (auto& w : words) {
+        string key = w;
+        sort(key.begin(), key.end());
+        groups[key].push_back(w);
+    }
+    vector<vector<string>> out;
+    for (auto& [k, g] : groups) { sort(g.begin(), g.end()); out.push_back(g); }
+    sort(out.begin(), out.end());
+    return out;
+}
+
+int main() {
+    for (auto& g : group_anagrams({"eat", "tea", "tan", "ate", "nat", "bat"})) {
+        printf("[");
+        for (size_t i = 0; i < g.size(); i++) printf(i ? " %s" : "%s", g[i].c_str());
+        printf("]\n");
+    }
+}
+```
+
+```python
+from collections import defaultdict
+
+
+def group_anagrams(words):
+    groups = defaultdict(list)
+    for w in words:
+        groups["".join(sorted(w))].append(w)
+    return sorted(sorted(g) for g in groups.values())
+
+
+for g in group_anagrams(["eat", "tea", "tan", "ate", "nat", "bat"]):
+    print("[" + " ".join(g) + "]")
+```
+
+```text
+[ate eat tea]
+[bat]
+[nat tan]
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Longest consecutive run">
+
+Write `longest_run(nums)` returning the length of the longest run of consecutive integers that appear in `nums` (in any order, duplicates allowed). For example [100, 4, 200, 1, 3, 2] contains 1, 2, 3, 4: length 4. Aim for O(*n*) with a set, not sorting.
+
+```python
+def longest_run(nums):
+    best = 0
+    for x in nums:
+        length = 1
+        while x + length in nums:
+            length += 1
+        best = max(best, length)
+    return best
+```
+
+```python
+longest_run([100, 4, 200, 1, 3, 2]) ==> 4
+longest_run([0, 3, 7, 2, 5, 8, 4, 6, 0, 1]) ==> 9
+longest_run([]) ==> 0
+longest_run([5, 5, 5]) ==> 1
+longest_run([-2, -1, 1, 2, 3]) ==> 3
+big = list(range(200000, 0, -1))
+longest_run(big) ==> 200000
+```
+
+<details>
+<summary>Solution</summary>
+
+Put everything in a set. Only start counting from numbers that begin a run (`x − 1` not in the set); from there walk up while `x + 1` is present. Each number is visited by at most one walk, so the total is O(*n*).
+
+<Code title="Longest consecutive run: solution">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+// C version: sort, then count runs, skipping duplicates. O(n log n)
+static int cmp(const void *a, const void *b) { return (*(const int *)a > *(const int *)b) - (*(const int *)a < *(const int *)b); }
+
+int longest_run(int *a, int n) {
+    if (n == 0) return 0;
+    qsort(a, n, sizeof *a, cmp);
+    int best = 1, cur = 1;
+    for (int i = 1; i < n; i++) {
+        if (a[i] == a[i - 1]) continue;
+        cur = a[i] == a[i - 1] + 1 ? cur + 1 : 1;
+        if (cur > best) best = cur;
+    }
+    return best;
+}
+
+int main(void) {
+    int a[] = {0, 3, 7, 2, 5, 8, 4, 6, 0, 1};
+    printf("%d\n", longest_run(a, 10));
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <unordered_set>
+#include <vector>
+using namespace std;
+
+int longest_run(const vector<int>& nums) {
+    unordered_set<int> s(nums.begin(), nums.end());
+    int best = 0;
+    for (int x : s) {
+        if (s.count(x - 1)) continue;                 // not the start of a run
+        int len = 1;
+        while (s.count(x + len)) len++;
+        best = max(best, len);
+    }
+    return best;
+}
+
+int main() { printf("%d\n", longest_run({0, 3, 7, 2, 5, 8, 4, 6, 0, 1})); }
+```
+
+```python
+def longest_run(nums):
+    s = set(nums)
+    best = 0
+    for x in s:
+        if x - 1 in s:
+            continue                       # not the start of a run
+        length = 1
+        while x + length in s:
+            length += 1
+        best = max(best, length)
+    return best
+
+
+print(longest_run([0, 3, 7, 2, 5, 8, 4, 6, 0, 1]))
+```
+
+```text
+9
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'In C++, what does reading m["x"] do when "x" is not in an unordered_map<string, int>?', o:['Throws an exception','Inserts "x" with value 0 and returns it','Returns -1','Undefined behaviour'], a:1, w:'operator[] default-constructs and inserts. Use find or count to ask without inserting.'},
+{q:'Why can a Python list not be a dict key, but a tuple can?', o:['Lists are slower','Lists are mutable, so their hash could change while stored','Tuples are sorted','Lists cannot be compared'], a:1, w:'A key whose hash changes would be lost in the wrong bucket.'},
+{q:'Which key groups words that are anagrams?', o:['len(w)','set(w)','the sorted letters of w','w[0]'], a:2, w:'set(w) loses counts: "aab" and "abb" would wrongly match.'},
+{q:'Brute-force two-sum is O(n²). With a map from value to index it becomes...', o:['O(log n)','O(n) on average','O(n log n)','O(1)'], a:1, w:'One pass, one O(1) average look-up per item.'},
+{q:'You need all keys in sorted order often, and look-ups too. In C++ the natural choice is...', o:['unordered_map, then sort every time','std::map, a balanced tree with O(log n) operations and ordered iteration','a vector of pairs, unsorted','unordered_set'], a:1, w:'Ordered iteration and range queries are what trees give and hash tables do not.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Isomorphic strings.** "egg" and "add" have the same pattern; "foo" and "bar" don't. Describe an O(*n*) check.
+
+<details>
+<summary>Answer</summary>
+
+Walk both strings together with two maps: `s → t` and `t → s`. For each pair of characters, if either map already has a different partner, fail; otherwise record both directions. Two maps are needed so that two different letters of `s` can't map to the same letter of `t`.
+
+</details>
+
+**2. Pairs with a difference.** Count the distinct pairs (a, b) in a list with b − a = k, for k > 0.
+
+<details>
+<summary>Answer</summary>
+
+Make a set of the values; count each value `x` for which `x + k` is also in the set. Using the set (not the list) avoids counting duplicates twice. For k = 0 you'd instead count values that appear at least twice, using a counter.
+
+</details>
+
+**3. When not to hash.** Give two situations where a sorted array or a tree beats a hash map.
+
+<details>
+<summary>Answer</summary>
+
+When you need order: "the next booking after 3 pm", "all names between M and P", or printing keys sorted (a tree or a sorted array answers these in O(log *n*)). And when the data is built once and read many times with tight memory: a sorted array with binary search has no empty slots and is very cache-friendly. Also when an attacker controls the keys and you can't use a seeded hash: a balanced tree's O(log *n*) is guaranteed.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+A hash map finds an entry in O(1); a doubly linked list moves an entry in O(1). Put them together and you get the LRU cache, the next stop and a favourite interview design question.

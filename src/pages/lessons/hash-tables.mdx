@@ -1,0 +1,1015 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Hash tables"
+module: c1
+meta: about 60 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "A hash table finds a value by its key in O(1) on average, whether it holds ten items or ten million. The trick is a hash function that turns the key into an array index. This stop builds both classic designs from scratch, chaining and open addressing with linear probing, and covers collisions, load factor, resizing, deletion, and why the worst case is still O(n)."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>From a key to a slot
+
+<Fig name="c1-hash" wide caption="<b>Top:</b> the hash function turns a key into a big number; taking it modulo the number of buckets picks a slot. <b>Left:</b> chaining: each bucket holds a short list, and colliding keys share it. <b>Right:</b> open addressing with linear probing: one key per slot, and a collision walks forward to the next free slot." />
+
+Three ideas carry this stop:
+
+1. **Hash, then reduce to an index.** `index = hash(key) % capacity`. A good hash spreads keys evenly, so each bucket gets about *n* / capacity of them: the **load factor** α.
+2. **Collisions are normal, so plan for them.** Two keys can land in the same slot. **Chaining** keeps a small list per bucket. **Open addressing** stores everything in the array itself and probes other slots by a fixed rule.
+3. **Keep α small by resizing.** When α passes a limit (often 0.75 for chaining, 0.5 to 0.7 for probing), double the capacity and re-insert everything. Like a dynamic array, that's O(*n*) rarely and O(1) amortised per insert.
+
+## <span class="sec-tag">The idea</span>Inside a hash table
+
+### Hash functions
+
+A hash function must be **deterministic** (same key, same number) and should **spread** similar keys far apart. For strings, a simple and good choice is **FNV-1a**: start from a fixed number, and for each byte XOR it in and multiply by a prime, keeping 32 or 64 bits. For integers, multiplying by a large odd constant and taking the high bits works well. Real libraries add a random **seed** per process so attackers can't pick keys that all collide (a "hash flooding" attack).
+
+Equal keys **must** hash equally. If you define equality for your own type, define its hash from the same fields.
+
+### Chaining
+
+An array of buckets, each a linked list (or small array) of (key, value) pairs. Look-up: hash, go to the bucket, walk its list comparing keys. With α around 1, lists average one item. C++ `std::unordered_map` and Java's `HashMap` use chaining.
+
+### Open addressing and linear probing
+
+One array of slots. To insert, start at `hash % cap` and step `+1` (wrapping) until you find the key or an empty slot. Look-up follows the same path and stops at an empty slot. It's cache-friendly (one array, neighbouring slots) but sensitive to clustering: runs of full slots grow and attract more keys, so keep α lower. Python's `dict` uses open addressing with a smarter probe sequence.
+
+**Deleting** is the subtle part: emptying a slot would cut the probe path for keys stored after it. Instead mark it with a **tombstone**: look-ups skip over it, inserts may reuse it. Resizing clears tombstones.
+
+### Why the worst case is O(*n*)
+
+If every key hashes to the same slot, chaining builds one long list and probing builds one long run: every operation becomes a linear scan. A decent hash makes this astronomically unlikely for ordinary data; a seeded hash makes it hard for an attacker. Java's `HashMap` even turns a long chain into a balanced tree so the worst case becomes O(log *n*).
+
+<Callout kind="core" title="What 'O(1) average' means here">
+It's an average over keys, assuming the hash spreads them well, plus an amortised average over resizes. Each individual look-up usually touches one or two entries; a resize occasionally touches all of them. That's why a hash table can't promise a deadline the way a balanced tree can, and why it gives no ordering at all.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Linear probing
+
+<Viz kind="probe" args="apple pear fig kiwi plum lime date" caption="Each word is hashed (FNV-1a, modulo 11) to a home slot. If it's taken, the word walks forward one slot at a time. Watch clusters form and probe counts grow. Try more words to raise the load factor." />
+
+## <span class="sec-tag">The code</span>Chaining and linear probing from scratch
+
+All three versions use the same FNV-1a hash, so they place every key in the same bucket and print the same statistics.
+
+<Code title="1. A string-keyed hash map with chaining and resizing">
+
+```c
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+uint32_t fnv1a(const char *s) {
+    uint32_t h = 2166136261u;
+    for (; *s; s++) { h ^= (unsigned char)*s; h *= 16777619u; }
+    return h;
+}
+
+typedef struct Entry { char *key; int value; struct Entry *next; } Entry;
+typedef struct { Entry **buckets; int cap, size, resizes; } Map;
+
+void map_init(Map *m, int cap) { m->buckets = calloc(cap, sizeof(Entry *)); m->cap = cap; m->size = 0; m->resizes = 0; }
+
+static void grow(Map *m) {
+    int old = m->cap;
+    Entry **ob = m->buckets;
+    m->cap *= 2;
+    m->buckets = calloc(m->cap, sizeof(Entry *));
+    for (int i = 0; i < old; i++)                    // re-link every entry into its new bucket
+        for (Entry *e = ob[i], *nx; e; e = nx) {
+            nx = e->next;
+            int j = fnv1a(e->key) % m->cap;
+            e->next = m->buckets[j];
+            m->buckets[j] = e;
+        }
+    free(ob);
+    m->resizes++;
+}
+
+void put(Map *m, const char *key, int value) {
+    int i = fnv1a(key) % m->cap;
+    for (Entry *e = m->buckets[i]; e; e = e->next)
+        if (strcmp(e->key, key) == 0) { e->value = value; return; }
+    if ((m->size + 1) * 4 > m->cap * 3) { grow(m); i = fnv1a(key) % m->cap; }   // load factor > 0.75
+    Entry *e = malloc(sizeof *e);
+    e->key = malloc(strlen(key) + 1);
+    strcpy(e->key, key);
+    e->value = value;
+    e->next = m->buckets[i];
+    m->buckets[i] = e;
+    m->size++;
+}
+
+int *get(Map *m, const char *key) {
+    for (Entry *e = m->buckets[fnv1a(key) % m->cap]; e; e = e->next)
+        if (strcmp(e->key, key) == 0) return &e->value;
+    return NULL;
+}
+
+int main(void) {
+    printf("fnv1a(\"apple\") = %u, bucket %u of 8\n", fnv1a("apple"), fnv1a("apple") % 8);
+    Map m;
+    map_init(&m, 8);
+    const char *fruit[] = {"apple", "pear", "fig", "kiwi", "plum", "lime", "date", "apple", "fig", "fig"};
+    for (int i = 0; i < 10; i++) {
+        int *c = get(&m, fruit[i]);
+        put(&m, fruit[i], c ? *c + 1 : 1);
+    }
+    printf("size %d, capacity %d, resizes %d\n", m.size, m.cap, m.resizes);
+    const char *ask[] = {"fig", "apple", "mango"};
+    for (int i = 0; i < 3; i++) {
+        int *c = get(&m, ask[i]);
+        printf("%s -> %d\n", ask[i], c ? *c : 0);
+    }
+    char word[16];
+    for (int i = 0; i < 1000; i++) { sprintf(word, "w%d", i); put(&m, word, i); }
+    int longest = 0, empty = 0;
+    for (int i = 0; i < m.cap; i++) {
+        int len = 0;
+        for (Entry *e = m.buckets[i]; e; e = e->next) len++;
+        if (len > longest) longest = len;
+        if (len == 0) empty++;
+    }
+    printf("after 1000 more: size %d, capacity %d, resizes %d, longest chain %d, empty buckets %d\n",
+           m.size, m.cap, m.resizes, longest, empty);
+    for (int i = 0; i < m.cap; i++)
+        for (Entry *e = m.buckets[i], *nx; e; e = nx) { nx = e->next; free(e->key); free(e); }
+    free(m.buckets);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdint>
+#include <cstdio>
+#include <list>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+using namespace std;
+
+uint32_t fnv1a(const string& s) {
+    uint32_t h = 2166136261u;
+    for (unsigned char c : s) { h ^= c; h *= 16777619u; }
+    return h;
+}
+
+class Map {
+    vector<list<pair<string, int>>> buckets;
+    int n = 0;
+public:
+    int resizes = 0;
+    explicit Map(int cap) : buckets(cap) {}
+    int size() const { return n; }
+    int capacity() const { return buckets.size(); }
+    void put(const string& key, int value) {
+        for (auto& kv : buckets[fnv1a(key) % buckets.size()])
+            if (kv.first == key) { kv.second = value; return; }
+        if ((n + 1) * 4 > (int)buckets.size() * 3) grow();
+        buckets[fnv1a(key) % buckets.size()].push_front({key, value});
+        n++;
+    }
+    optional<int> get(const string& key) const {
+        for (auto& kv : buckets[fnv1a(key) % buckets.size()])
+            if (kv.first == key) return kv.second;
+        return nullopt;
+    }
+    void grow() {
+        vector<list<pair<string, int>>> nb(buckets.size() * 2);
+        for (auto& b : buckets)
+            for (auto& kv : b) nb[fnv1a(kv.first) % nb.size()].push_front(kv);
+        buckets.swap(nb);
+        resizes++;
+    }
+    pair<int, int> stats() const {                       // longest chain, empty buckets
+        int longest = 0, empty = 0;
+        for (auto& b : buckets) {
+            longest = max(longest, (int)b.size());
+            if (b.empty()) empty++;
+        }
+        return {longest, empty};
+    }
+};
+
+int main() {
+    printf("fnv1a(\"apple\") = %u, bucket %u of 8\n", fnv1a("apple"), fnv1a("apple") % 8);
+    Map m(8);
+    for (string f : {"apple", "pear", "fig", "kiwi", "plum", "lime", "date", "apple", "fig", "fig"})
+        m.put(f, m.get(f).value_or(0) + 1);
+    printf("size %d, capacity %d, resizes %d\n", m.size(), m.capacity(), m.resizes);
+    for (string a : {"fig", "apple", "mango"}) printf("%s -> %d\n", a.c_str(), m.get(a).value_or(0));
+    for (int i = 0; i < 1000; i++) m.put("w" + to_string(i), i);
+    auto [longest, empty] = m.stats();
+    printf("after 1000 more: size %d, capacity %d, resizes %d, longest chain %d, empty buckets %d\n",
+           m.size(), m.capacity(), m.resizes, longest, empty);
+}
+```
+
+```python
+def fnv1a(s):
+    h = 2166136261
+    for b in s.encode():
+        h ^= b
+        h = (h * 16777619) & 0xFFFFFFFF
+    return h
+
+
+class Map:
+    def __init__(self, cap):
+        self.buckets = [[] for _ in range(cap)]
+        self.size = self.resizes = 0
+
+    def put(self, key, value):
+        b = self.buckets[fnv1a(key) % len(self.buckets)]
+        for kv in b:
+            if kv[0] == key:
+                kv[1] = value
+                return
+        if (self.size + 1) * 4 > len(self.buckets) * 3:     # load factor > 0.75
+            self._grow()
+            b = self.buckets[fnv1a(key) % len(self.buckets)]
+        b.insert(0, [key, value])
+        self.size += 1
+
+    def get(self, key, default=None):
+        for k, v in self.buckets[fnv1a(key) % len(self.buckets)]:
+            if k == key:
+                return v
+        return default
+
+    def _grow(self):
+        old = self.buckets
+        self.buckets = [[] for _ in range(len(old) * 2)]
+        for b in old:
+            for k, v in b:
+                self.buckets[fnv1a(k) % len(self.buckets)].insert(0, [k, v])
+        self.resizes += 1
+
+
+print(f'fnv1a("apple") = {fnv1a("apple")}, bucket {fnv1a("apple") % 8} of 8')
+m = Map(8)
+for f in ["apple", "pear", "fig", "kiwi", "plum", "lime", "date", "apple", "fig", "fig"]:
+    m.put(f, m.get(f, 0) + 1)
+print(f"size {m.size}, capacity {len(m.buckets)}, resizes {m.resizes}")
+for a in ["fig", "apple", "mango"]:
+    print(f"{a} -> {m.get(a, 0)}")
+for i in range(1000):
+    m.put(f"w{i}", i)
+longest = max(len(b) for b in m.buckets)
+empty = sum(1 for b in m.buckets if not b)
+print(f"after 1000 more: size {m.size}, capacity {len(m.buckets)}, resizes {m.resizes}, "
+      f"longest chain {longest}, empty buckets {empty}")
+```
+
+```text
+fnv1a("apple") = 280767167, bucket 7 of 8
+size 7, capacity 16, resizes 1
+fig -> 3
+apple -> 2
+mango -> 0
+after 1000 more: size 1007, capacity 2048, resizes 8, longest chain 5, empty buckets 1341
+```
+
+</Code>
+
+With 1007 keys in 2048 buckets (α ≈ 0.49), the longest chain is still only a handful of entries. That's what "O(1) on average" looks like in practice.
+
+The second program is an integer set with linear probing. It counts how many slots each look-up inspects, and shows why a deleted slot needs a tombstone.
+
+<Code title="2. Linear probing with tombstones, and what clustering costs">
+
+```c
+#include <stdio.h>
+
+#define CAP 16
+enum { EMPTY, FULL, TOMB };
+int keys[CAP], state[CAP];
+
+unsigned home(int k) { return ((unsigned)k * 2654435761u) % CAP; }
+
+int find_slot(int k, int *probes) {              // slot holding k, or -1
+    *probes = 0;
+    for (unsigned i = home(k), n = 0; n < CAP; i = (i + 1) % CAP, n++) {
+        (*probes)++;
+        if (state[i] == EMPTY) return -1;         // an empty slot ends the search
+        if (state[i] == FULL && keys[i] == k) return (int)i;
+    }
+    return -1;
+}
+
+void insert(int k) {
+    int p;
+    if (find_slot(k, &p) >= 0) return;
+    for (unsigned i = home(k);; i = (i + 1) % CAP)
+        if (state[i] != FULL) { keys[i] = k; state[i] = FULL; return; }   // reuse a tombstone
+}
+
+void erase(int k, int tombstones) {
+    int p, i = find_slot(k, &p);
+    if (i >= 0) state[i] = tombstones ? TOMB : EMPTY;
+}
+
+void show(void) {
+    for (int i = 0; i < CAP; i++) printf(state[i] == FULL ? "%3d" : state[i] == TOMB ? "  x" : "  .", keys[i]);
+    printf("\n");
+}
+
+void run(int tombstones) {
+    for (int i = 0; i < CAP; i++) state[i] = EMPTY;
+    int ks[] = {7, 23, 39, 55, 4, 20};
+    for (int i = 0; i < 6; i++) insert(ks[i]);
+    printf("%s\n", tombstones ? "with tombstones:" : "deleting by emptying the slot:");
+    show();
+    erase(23, tombstones);
+    show();
+    for (int i = 0; i < 6; i++) {
+        int p, found = find_slot(ks[i], &p) >= 0;
+        printf("  find %2d: %-9s after %d probe%s\n", ks[i], found ? "found" : "NOT FOUND", p, p == 1 ? "" : "s");
+    }
+}
+
+int main(void) {
+    printf("home slots:");
+    int ks[] = {7, 23, 39, 55, 4, 20};
+    for (int i = 0; i < 6; i++) printf(" %d->%u", ks[i], home(ks[i]));
+    printf("\n");
+    run(0);
+    run(1);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdint>
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+class ProbeSet {
+    enum State { EMPTY, FULL, TOMB };
+    vector<int> keys;
+    vector<State> state;
+    bool tombstones;
+public:
+    ProbeSet(int cap, bool use_tombstones) : keys(cap), state(cap, EMPTY), tombstones(use_tombstones) {}
+    unsigned home(int k) const { return ((uint32_t)k * 2654435761u) % keys.size(); }
+    int find_slot(int k, int& probes) const {
+        probes = 0;
+        unsigned cap = keys.size();
+        for (unsigned i = home(k), n = 0; n < cap; i = (i + 1) % cap, n++) {
+            probes++;
+            if (state[i] == EMPTY) return -1;
+            if (state[i] == FULL && keys[i] == k) return i;
+        }
+        return -1;
+    }
+    void insert(int k) {
+        int p;
+        if (find_slot(k, p) >= 0) return;
+        for (unsigned i = home(k);; i = (i + 1) % keys.size())
+            if (state[i] != FULL) { keys[i] = k; state[i] = FULL; return; }
+    }
+    void erase(int k) {
+        int p, i = find_slot(k, p);
+        if (i >= 0) state[i] = tombstones ? TOMB : EMPTY;
+    }
+    void show() const {
+        for (size_t i = 0; i < keys.size(); i++)
+            if (state[i] == FULL) printf("%3d", keys[i]);
+            else printf(state[i] == TOMB ? "  x" : "  .");
+        printf("\n");
+    }
+};
+
+void run(bool tombstones) {
+    ProbeSet s(16, tombstones);
+    vector<int> ks = {7, 23, 39, 55, 4, 20};
+    for (int k : ks) s.insert(k);
+    printf("%s\n", tombstones ? "with tombstones:" : "deleting by emptying the slot:");
+    s.show();
+    s.erase(23);
+    s.show();
+    for (int k : ks) {
+        int p;
+        bool found = s.find_slot(k, p) >= 0;
+        printf("  find %2d: %-9s after %d probe%s\n", k, found ? "found" : "NOT FOUND", p, p == 1 ? "" : "s");
+    }
+}
+
+int main() {
+    ProbeSet s(16, true);
+    printf("home slots:");
+    for (int k : {7, 23, 39, 55, 4, 20}) printf(" %d->%u", k, s.home(k));
+    printf("\n");
+    run(false);
+    run(true);
+}
+```
+
+```python
+EMPTY, FULL, TOMB = 0, 1, 2
+
+
+class ProbeSet:
+    def __init__(self, cap, tombstones):
+        self.keys = [0] * cap
+        self.state = [EMPTY] * cap
+        self.tombstones = tombstones
+
+    def home(self, k):
+        return (k * 2654435761) % 2 ** 32 % len(self.keys)
+
+    def find_slot(self, k):                      # (slot or -1, probes)
+        cap, i, probes = len(self.keys), self.home(k), 0
+        for _ in range(cap):
+            probes += 1
+            if self.state[i] == EMPTY:
+                return -1, probes                # an empty slot ends the search
+            if self.state[i] == FULL and self.keys[i] == k:
+                return i, probes
+            i = (i + 1) % cap
+        return -1, probes
+
+    def insert(self, k):
+        if self.find_slot(k)[0] >= 0:
+            return
+        i = self.home(k)
+        while self.state[i] == FULL:             # a tombstone can be reused
+            i = (i + 1) % len(self.keys)
+        self.keys[i], self.state[i] = k, FULL
+
+    def erase(self, k):
+        i, _ = self.find_slot(k)
+        if i >= 0:
+            self.state[i] = TOMB if self.tombstones else EMPTY
+
+    def show(self):
+        print("".join(f"{k:3d}" if s == FULL else "  x" if s == TOMB else "  ." for k, s in zip(self.keys, self.state)))
+
+
+def run(tombstones):
+    s = ProbeSet(16, tombstones)
+    ks = [7, 23, 39, 55, 4, 20]
+    for k in ks:
+        s.insert(k)
+    print("with tombstones:" if tombstones else "deleting by emptying the slot:")
+    s.show()
+    s.erase(23)
+    s.show()
+    for k in ks:
+        i, p = s.find_slot(k)
+        print(f"  find {k:2d}: {'found' if i >= 0 else 'NOT FOUND':<9} after {p} probe{'' if p == 1 else 's'}")
+
+
+probe = ProbeSet(16, True)
+print("home slots:", *(f"{k}->{probe.home(k)}" for k in [7, 23, 39, 55, 4, 20]))
+run(False)
+run(True)
+```
+
+```text
+home slots: 7->7 23->7 39->7 55->7 4->4 20->4
+deleting by emptying the slot:
+  .  .  .  .  4 20  .  7 23 39 55  .  .  .  .  .
+  .  .  .  .  4 20  .  7  . 39 55  .  .  .  .  .
+  find  7: found     after 1 probe
+  find 23: NOT FOUND after 2 probes
+  find 39: NOT FOUND after 2 probes
+  find 55: NOT FOUND after 2 probes
+  find  4: found     after 1 probe
+  find 20: found     after 2 probes
+with tombstones:
+  .  .  .  .  4 20  .  7 23 39 55  .  .  .  .  .
+  .  .  .  .  4 20  .  7  x 39 55  .  .  .  .  .
+  find  7: found     after 1 probe
+  find 23: NOT FOUND after 5 probes
+  find 39: found     after 3 probes
+  find 55: found     after 4 probes
+  find  4: found     after 1 probe
+  find 20: found     after 2 probes
+```
+
+</Code>
+
+## <span class="sec-tag">Costs at a glance</span>Hash table operations
+
+| Operation | Average | Worst case | Notes |
+|---|---|---|---|
+| insert | O(1) amortised | O(*n*) | includes the occasional resize |
+| look-up | O(1) | O(*n*) | worst case: everything collides |
+| delete | O(1) | O(*n*) | probing needs tombstones |
+| resize | O(*n*) | O(*n*) | rare: at doubling points |
+| iterate in key order | not supported | | sort the keys, or use a tree map |
+| memory | O(*n*) | | extra space for empty buckets or slots |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="FNV-1a by hand">
+
+Write `fnv1a(s)` returning the 32-bit FNV-1a hash of the string's UTF-8 bytes: start with 2166136261; for each byte, XOR it into the hash, then multiply by 16777619 and keep only the low 32 bits.
+
+```python
+def fnv1a(s):
+    h = 2166136261
+    for c in s:
+        h = (h * 16777619) ^ ord(c)
+    return h
+```
+
+```python
+fnv1a("") ==> 2166136261
+fnv1a("a") ==> 3826002220
+fnv1a("apple") ==> 280767167
+fnv1a("banana") ==> 3649609552
+fnv1a("café") ==> 2821410889
+fnv1a("x" * 1000) < 2 ** 32 ==> True
+```
+
+<details>
+<summary>Solution</summary>
+
+XOR comes *before* the multiply in FNV-1a (FNV-1 does it the other way round), and the mask keeps Python's unbounded integers at 32 bits. `é` is two bytes in UTF-8, so iterate over `s.encode()`, not the characters.
+
+<Code title="FNV-1a by hand: solution">
+
+```c
+#include <stdint.h>
+#include <stdio.h>
+
+uint32_t fnv1a(const char *s) {
+    uint32_t h = 2166136261u;
+    for (; *s; s++) { h ^= (unsigned char)*s; h *= 16777619u; }   // uint32_t wraps by itself
+    return h;
+}
+
+int main(void) {
+    printf("%u %u\n", fnv1a("apple"), fnv1a("café"));
+    return 0;
+}
+```
+
+```cpp
+#include <cstdint>
+#include <cstdio>
+#include <string>
+
+uint32_t fnv1a(const std::string& s) {
+    uint32_t h = 2166136261u;
+    for (unsigned char c : s) { h ^= c; h *= 16777619u; }
+    return h;
+}
+
+int main() { printf("%u %u\n", fnv1a("apple"), fnv1a("café")); }
+```
+
+```python
+def fnv1a(s):
+    h = 2166136261
+    for b in s.encode():
+        h ^= b
+        h = (h * 16777619) & 0xFFFFFFFF
+    return h
+
+
+print(fnv1a("apple"), fnv1a("café"))
+```
+
+```text
+280767167 2821410889
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="A chained map that grows">
+
+Write a class `ChainMap` with `put(key, value)`, `get(key)` (returns `None` if missing), `remove(key)` (returns whether it was there) and `__len__`. Use a list of buckets with Python's built-in `hash(key) % len(buckets)`, start with 8 buckets, and double when the load factor would pass 0.75. Every operation must be O(1) on average.
+
+```python
+class ChainMap:
+    def __init__(self):
+        self.pairs = []
+
+    def put(self, key, value):
+        for p in self.pairs:
+            if p[0] == key:
+                p[1] = value
+                return
+        self.pairs.append([key, value])
+
+    def get(self, key):
+        for k, v in self.pairs:
+            if k == key:
+                return v
+        return None
+
+    def remove(self, key):
+        for i, p in enumerate(self.pairs):
+            if p[0] == key:
+                del self.pairs[i]
+                return True
+        return False
+
+    def __len__(self):
+        return len(self.pairs)
+```
+
+```python
+m = ChainMap()
+m.put("a", 1)
+m.put("b", 2)
+m.put("a", 3)
+(m.get("a"), m.get("b"), m.get("z"), len(m)) ==> (3, 2, None, 2)
+(m.remove("a"), m.remove("a"), m.get("a"), len(m)) ==> (True, False, None, 1)
+big = ChainMap()
+for i in range(100000): big.put(i, i * i)
+(len(big), big.get(99999), big.get(100000), len(big.buckets) >= 100000 / 0.75) ==> (100000, 9999800001, None, True)
+```
+
+<details>
+<summary>Solution</summary>
+
+Store buckets in `self.buckets` (the last test checks it grew). On growth, rebuild with twice as many buckets and re-insert every pair, because each key's bucket depends on the bucket count.
+
+<Code title="A chained map that grows: solution">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+// integer keys, to keep C short; the hash is a multiplicative mix
+typedef struct E { long key, value; struct E *next; } E;
+typedef struct { E **b; int cap, n; } ChainMap;
+
+static unsigned slot(long k, int cap) { return (unsigned)(((unsigned long)k * 11400714819323198485ul) >> 32) % cap; }
+void init(ChainMap *m) { m->cap = 8; m->n = 0; m->b = calloc(8, sizeof(E *)); }
+static void grow(ChainMap *m) {
+    int oc = m->cap; E **ob = m->b;
+    m->cap *= 2; m->b = calloc(m->cap, sizeof(E *));
+    for (int i = 0; i < oc; i++)
+        for (E *e = ob[i], *nx; e; e = nx) { nx = e->next; unsigned j = slot(e->key, m->cap); e->next = m->b[j]; m->b[j] = e; }
+    free(ob);
+}
+void put(ChainMap *m, long k, long v) {
+    for (E *e = m->b[slot(k, m->cap)]; e; e = e->next) if (e->key == k) { e->value = v; return; }
+    if ((m->n + 1) * 4 > m->cap * 3) grow(m);
+    unsigned j = slot(k, m->cap);
+    E *e = malloc(sizeof *e); e->key = k; e->value = v; e->next = m->b[j]; m->b[j] = e; m->n++;
+}
+long *get(ChainMap *m, long k) {
+    for (E *e = m->b[slot(k, m->cap)]; e; e = e->next) if (e->key == k) return &e->value;
+    return NULL;
+}
+int removekey(ChainMap *m, long k) {
+    for (E **pp = &m->b[slot(k, m->cap)]; *pp; pp = &(*pp)->next)
+        if ((*pp)->key == k) { E *d = *pp; *pp = d->next; free(d); m->n--; return 1; }
+    return 0;
+}
+
+int main(void) {
+    ChainMap m;
+    init(&m);
+    for (long i = 0; i < 100000; i++) put(&m, i, i * i);
+    int n = m.n;
+    long v = *get(&m, 99999);
+    int missing = get(&m, 100000) != NULL, removed = removekey(&m, 5);
+    printf("%d %ld %d %d\n", n, v, missing, removed);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <functional>
+#include <list>
+#include <optional>
+#include <utility>
+#include <vector>
+using namespace std;
+
+template <class K, class V>
+class ChainMap {
+    vector<list<pair<K, V>>> buckets = vector<list<pair<K, V>>>(8);
+    size_t n = 0;
+    size_t idx(const K& k) const { return hash<K>{}(k) % buckets.size(); }
+public:
+    void put(const K& k, const V& v) {
+        for (auto& kv : buckets[idx(k)]) if (kv.first == k) { kv.second = v; return; }
+        if ((n + 1) * 4 > buckets.size() * 3) {
+            vector<list<pair<K, V>>> nb(buckets.size() * 2);
+            for (auto& b : buckets) for (auto& kv : b) nb[hash<K>{}(kv.first) % nb.size()].push_back(kv);
+            buckets.swap(nb);
+        }
+        buckets[idx(k)].push_back({k, v});
+        n++;
+    }
+    optional<V> get(const K& k) const {
+        for (auto& kv : buckets[idx(k)]) if (kv.first == k) return kv.second;
+        return nullopt;
+    }
+    bool remove(const K& k) {
+        auto& b = buckets[idx(k)];
+        for (auto it = b.begin(); it != b.end(); ++it) if (it->first == k) { b.erase(it); n--; return true; }
+        return false;
+    }
+    size_t size() const { return n; }
+};
+
+int main() {
+    ChainMap<long, long> m;
+    for (long i = 0; i < 100000; i++) m.put(i, i * i);
+    size_t n = m.size();
+    long v = *m.get(99999);
+    bool missing = m.get(100000).has_value(), removed = m.remove(5);
+    printf("%zu %ld %d %d\n", n, v, missing, removed);
+}
+```
+
+```python
+class ChainMap:
+    def __init__(self):
+        self.buckets = [[] for _ in range(8)]
+        self.n = 0
+
+    def _bucket(self, key):
+        return self.buckets[hash(key) % len(self.buckets)]
+
+    def put(self, key, value):
+        for p in self._bucket(key):
+            if p[0] == key:
+                p[1] = value
+                return
+        if (self.n + 1) * 4 > len(self.buckets) * 3:
+            old = self.buckets
+            self.buckets = [[] for _ in range(len(old) * 2)]
+            for b in old:
+                for p in b:
+                    self._bucket(p[0]).append(p)
+        self._bucket(key).append([key, value])
+        self.n += 1
+
+    def get(self, key):
+        for k, v in self._bucket(key):
+            if k == key:
+                return v
+        return None
+
+    def remove(self, key):
+        b = self._bucket(key)
+        for i, p in enumerate(b):
+            if p[0] == key:
+                b.pop(i)
+                self.n -= 1
+                return True
+        return False
+
+    def __len__(self):
+        return self.n
+
+
+m = ChainMap()
+for i in range(100000):
+    m.put(i, i * i)
+print(len(m), m.get(99999), int(m.get(100000) is not None), int(m.remove(5)))
+```
+
+```text
+100000 9999800001 0 1
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Probing with tombstones">
+
+Write a class `ProbeSet(cap)` with `add(k)`, `discard(k)` and `__contains__(k)` for integer keys, using one fixed-size list of slots and linear probing from `k % cap`. The tests never add more than `cap − 1` keys. Deleting must not break look-ups of keys stored further along the probe path, so use a tombstone marker rather than emptying the slot.
+
+```python
+class ProbeSet:
+    def __init__(self, cap):
+        self.slots = [None] * cap
+
+    def add(self, k):
+        if k in self:
+            return
+        i = k % len(self.slots)
+        while self.slots[i] is not None:
+            i = (i + 1) % len(self.slots)
+        self.slots[i] = k
+
+    def discard(self, k):
+        i = k % len(self.slots)
+        while self.slots[i] is not None:
+            if self.slots[i] == k:
+                self.slots[i] = None
+                return
+            i = (i + 1) % len(self.slots)
+
+    def __contains__(self, k):
+        i = k % len(self.slots)
+        while self.slots[i] is not None:
+            if self.slots[i] == k:
+                return True
+            i = (i + 1) % len(self.slots)
+        return False
+```
+
+```python
+s = ProbeSet(8)
+for k in [1, 9, 17, 25]: s.add(k)
+(1 in s, 9 in s, 17 in s, 25 in s, 33 in s) ==> (True, True, True, True, False)
+s.discard(9)
+(9 in s, 17 in s, 25 in s) ==> (False, True, True)
+s.add(33)
+s.discard(1)
+(1 in s, 17 in s, 25 in s, 33 in s) ==> (False, True, True, True)
+t = ProbeSet(4)
+for k in [0, 4, 8]: t.add(k)
+t.discard(0)
+t.discard(4)
+t.add(12)
+(0 in t, 4 in t, 8 in t, 12 in t) ==> (False, False, True, True)
+```
+
+<details>
+<summary>Solution</summary>
+
+Use a unique object as the tombstone. Look-ups skip tombstones and stop only at a truly empty slot (bounded by `cap` steps, since a table full of tombstones has no empty slot). `add` checks the key isn't already present first, then reuses the first tombstone or empty slot on its path.
+
+<Code title="Probing with tombstones: solution">
+
+```c
+#include <stdio.h>
+
+#define CAP 8
+enum { EMPTY, FULL, TOMB };
+int key[CAP], st[CAP];
+
+int contains(int k) {
+    for (int i = k % CAP, n = 0; n < CAP && st[i] != EMPTY; i = (i + 1) % CAP, n++)
+        if (st[i] == FULL && key[i] == k) return 1;
+    return 0;
+}
+void add(int k) {
+    if (contains(k)) return;
+    int i = k % CAP;
+    while (st[i] == FULL) i = (i + 1) % CAP;
+    key[i] = k; st[i] = FULL;
+}
+void discard(int k) {
+    for (int i = k % CAP, n = 0; n < CAP && st[i] != EMPTY; i = (i + 1) % CAP, n++)
+        if (st[i] == FULL && key[i] == k) { st[i] = TOMB; return; }
+}
+
+int main(void) {
+    int ks[] = {1, 9, 17, 25};
+    for (int i = 0; i < 4; i++) add(ks[i]);
+    discard(9);
+    printf("%d %d %d\n", contains(9), contains(17), contains(25));
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+class ProbeSet {
+    enum S { EMPTY, FULL, TOMB };
+    vector<int> key;
+    vector<S> st;
+    int cap;
+public:
+    explicit ProbeSet(int c) : key(c), st(c, EMPTY), cap(c) {}
+    bool contains(int k) const {
+        for (int i = k % cap, n = 0; n < cap && st[i] != EMPTY; i = (i + 1) % cap, n++)
+            if (st[i] == FULL && key[i] == k) return true;
+        return false;
+    }
+    void add(int k) {
+        if (contains(k)) return;
+        int i = k % cap;
+        while (st[i] == FULL) i = (i + 1) % cap;
+        key[i] = k; st[i] = FULL;
+    }
+    void discard(int k) {
+        for (int i = k % cap, n = 0; n < cap && st[i] != EMPTY; i = (i + 1) % cap, n++)
+            if (st[i] == FULL && key[i] == k) { st[i] = TOMB; return; }
+    }
+};
+
+int main() {
+    ProbeSet s(8);
+    for (int k : {1, 9, 17, 25}) s.add(k);
+    s.discard(9);
+    printf("%d %d %d\n", s.contains(9), s.contains(17), s.contains(25));
+}
+```
+
+```python
+_TOMB = object()
+
+
+class ProbeSet:
+    def __init__(self, cap):
+        self.slots = [None] * cap
+
+    def _path(self, k):
+        cap = len(self.slots)
+        i = k % cap
+        for _ in range(cap):
+            if self.slots[i] is None:
+                return
+            yield i
+            i = (i + 1) % cap
+
+    def __contains__(self, k):
+        return any(self.slots[i] is not _TOMB and self.slots[i] == k for i in self._path(k))
+
+    def add(self, k):
+        if k in self:
+            return
+        i = k % len(self.slots)
+        while self.slots[i] is not None and self.slots[i] is not _TOMB:
+            i = (i + 1) % len(self.slots)
+        self.slots[i] = k
+
+    def discard(self, k):
+        for i in self._path(k):
+            if self.slots[i] is not _TOMB and self.slots[i] == k:
+                self.slots[i] = _TOMB
+                return
+
+
+s = ProbeSet(8)
+for k in [1, 9, 17, 25]:
+    s.add(k)
+s.discard(9)
+print(int(9 in s), int(17 in s), int(25 in s))
+```
+
+```text
+0 1 1
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'A hash table with 1000 buckets holds 750 keys. Its load factor is...', o:['1000','0.75','1.33','750'], a:1, w:'Load factor = number of keys ÷ number of buckets.'},
+{q:'Two different keys hash to the same bucket. This is...', o:['a bug in the hash function','a collision, which every hash table must handle','impossible with a good hash','only a problem for integers'], a:1, w:'With more possible keys than buckets, collisions are guaranteed; chaining or probing handles them.'},
+{q:'Why does deleting from a linearly probed table need a tombstone?', o:['To save memory','An emptied slot would stop later look-ups before they reach keys stored further along the probe path','Tombstones speed up inserts','To keep keys sorted'], a:1, w:'Look-ups stop at an empty slot, so emptying a slot can hide keys after it.'},
+{q:'When a chaining table doubles its bucket count, why must every key be re-inserted?', o:['To sort them','Each key’s bucket is hash % capacity, which changes when capacity changes','To remove duplicates','It doesn’t need to'], a:1, w:'Copying lists across unchanged would leave keys in the wrong buckets.'},
+{q:'What makes the worst case of a hash table O(n)?', o:['Resizing','All keys colliding into one bucket or one probe run','Using strings as keys','Deleting keys'], a:1, w:'Then every operation scans all n entries; good and seeded hashes make it vanishingly unlikely.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. A bad hash.** Someone hashes strings by adding up their character codes. Give two different words with the same hash, and say why this hash is poor.
+
+<details>
+<summary>Answer</summary>
+
+Anagrams always collide: "listen" and "silent" have the same sum, as do "stop", "pots", "tops" and "spot". The sum also lands in a narrow range (short words give small numbers), so most buckets of a big table stay empty. A good hash mixes each byte with the position-dependent state, as FNV-1a does.
+
+</details>
+
+**2. Pick the capacity.** You will insert exactly 1,000,000 keys and never delete. For a chaining table with a 0.75 resize limit starting at 8 buckets, how many resizes happen, and how would you avoid them?
+
+<details>
+<summary>Answer</summary>
+
+It resizes whenever size passes 0.75 × capacity: at 6, 12, 24, … up to capacity 2²¹ = 2,097,152 (since 0.75 × 2²⁰ ≈ 786,432 < 1,000,000). That's 18 resizes, from 8 to 2²¹. Reserve up front instead: `unordered_map::reserve(1000000)` in C++, or a pre-sized table, so it never resizes.
+
+</details>
+
+**3. Hash your own type.** In C++, how do you use a `struct Point { int x, y; }` as an `unordered_map` key? What must be true of equality and hashing?
+
+<details>
+<summary>Answer</summary>
+
+Define `operator==` for `Point`, and either specialise `std::hash<Point>` or pass a hasher type, combining the two fields, for example `hash<long long>{}(((long long)p.x << 32) ^ (unsigned)p.y)`. Equal points must produce equal hashes, so the hash must use only the fields that `==` compares.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+You won't usually write your own hash table. The next stop is about using `dict`, `set`, `unordered_map` and `unordered_set` well: counting, grouping, two-sum, and keys made of several values.
