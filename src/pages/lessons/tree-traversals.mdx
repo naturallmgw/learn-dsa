@@ -1,0 +1,874 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Tree traversals"
+module: e2
+meta: about 55 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "A traversal visits every node once, in a fixed order. Depth-first orders (preorder, inorder, postorder) differ only in when a node is handled relative to its children; breadth-first (level order) sweeps level by level. This stop writes each one recursively, then again with an explicit stack or queue, and ends with Morris traversal, which walks a tree in order using no extra memory at all."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>One tree, four orders
+
+<Fig name="e2-orders" wide caption="The same seven-node tree visited four ways. <b>Preorder</b> handles a node before its subtrees, <b>inorder</b> between them, <b>postorder</b> after them. <b>Level order</b> goes row by row. The small numbers give each node's place in the visit order; orange marks the first node visited. Imagine walking around the outside of the tree: preorder lists a node the first time you pass it, inorder when you pass underneath it, postorder the last time." />
+
+Three ideas carry this stop:
+
+1. **Depth-first orders are one recursion with the print moved.** `visit(left); visit(right)` plus "handle this node" before (pre), between (in) or after (post). Each node is touched once: O(*n*) time, O(*h*) stack for height *h*.
+2. **Each order has a natural job.** Preorder copies or serialises a tree (a parent before its children). Inorder lists a search tree in sorted order. Postorder computes things that need the children first: sizes, heights, freeing memory, evaluating an expression tree. Level order finds the nearest node or anything per level.
+3. **Recursion is a hidden stack, so you can make it explicit.** An explicit stack avoids recursion limits on deep trees (Python stops at about 1000 frames). Level order uses a queue instead of a stack. Morris traversal goes further and borrows the tree's own empty pointers as temporary threads.
+
+## <span class="sec-tag">The idea</span>Where the visit goes
+
+```text
+preorder(t):  if t: visit(t); preorder(t.left);  preorder(t.right)
+inorder(t):   if t: inorder(t.left);  visit(t);  inorder(t.right)
+postorder(t): if t: postorder(t.left); postorder(t.right); visit(t)
+```
+
+For the tree with root 1, children 2 and 3, grandchildren 4, 5 (under 2) and 6, 7 (under 3):
+
+| Order | Result |
+|---|---|
+| preorder | 1 2 4 5 3 6 7 |
+| inorder | 4 2 5 1 6 3 7 |
+| postorder | 4 5 2 6 7 3 1 |
+| level order | 1 2 3 4 5 6 7 |
+
+### Iterative versions
+
+- **Preorder**: push the root; repeatedly pop a node, visit it, push its right child then its left (so the left comes out first).
+- **Inorder**: walk left pushing every node; when you can't go further, pop, visit, then step into the right child and repeat. The stack holds the path of nodes whose left side you're still inside.
+- **Postorder**: the neatest trick is to do a "root, right, left" preorder and reverse the output. Doing it in one pass needs to remember whether you came back up from the right child.
+- **Level order**: a queue. Pop a node, visit it, enqueue its children. To process one level at a time, note the queue's length at the start of each level and pop exactly that many.
+
+### Morris inorder in O(1) extra space
+
+For each node with a left subtree, find its **predecessor** (the rightmost node of the left subtree). That node's right pointer is empty. Point it back at the current node (a temporary "thread"), then go left. When you later arrive back through the thread, you know the left subtree is done: remove the thread, visit the node and go right. Every edge is walked at most a few times, so it's still O(*n*), with no stack and no recursion, and the tree is restored at the end.
+
+<Callout kind="core" title="Pick by what the answer depends on">
+If a node's answer depends on its parent (depth, path so far), pass it down: preorder. If it depends on its children (height, size, subtree sums), return it up: postorder. If it depends on distance from the root, use level order. Inorder is for search trees.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>The traversal step by step
+
+<Viz kind="traverse" args="in 1 2 3 4 5 6 7" caption="The first word picks the order (pre, in, post or level); the rest is the tree in level order with # for a missing node. Orange is the node being visited; green nodes are done. Try post 8 3 10 1 6 # 14 # # 4 7 13." />
+
+## <span class="sec-tag">The code</span>Recursive and iterative
+
+<Code title="1. All four orders, recursive, with level order printed level by level">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+typedef struct Node { int val; struct Node *left, *right; } Node;
+
+Node *N(int v, Node *l, Node *r) { Node *n = malloc(sizeof *n); n->val = v; n->left = l; n->right = r; return n; }
+
+void pre(const Node *t)  { if (!t) return; printf(" %d", t->val); pre(t->left); pre(t->right); }
+void in(const Node *t)   { if (!t) return; in(t->left); printf(" %d", t->val); in(t->right); }
+void post(const Node *t) { if (!t) return; post(t->left); post(t->right); printf(" %d", t->val); }
+
+void levels(Node *root) {
+    Node *q[64];
+    int head = 0, tail = 0, depth = 0;
+    q[tail++] = root;
+    while (head < tail) {
+        int width = tail - head;                     // everything in the queue is on one level
+        printf("level %d:", depth++);
+        for (int k = 0; k < width; k++) {
+            Node *t = q[head++];
+            printf(" %d", t->val);
+            if (t->left) q[tail++] = t->left;
+            if (t->right) q[tail++] = t->right;
+        }
+        printf("\n");
+    }
+}
+
+void destroy(Node *t) { if (t) { destroy(t->left); destroy(t->right); free(t); } }   // postorder: children first
+
+int main(void) {
+    Node *t = N(1, N(2, N(4, NULL, NULL), N(5, NULL, NULL)), N(3, N(6, NULL, NULL), N(7, NULL, NULL)));
+    printf("pre: "); pre(t);  printf("\n");
+    printf("in:  "); in(t);   printf("\n");
+    printf("post:"); post(t); printf("\n");
+    levels(t);
+    destroy(t);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <functional>
+#include <memory>
+#include <queue>
+using namespace std;
+
+struct Node {
+    int val;
+    unique_ptr<Node> left, right;
+    Node(int v, unique_ptr<Node> l = nullptr, unique_ptr<Node> r = nullptr) : val(v), left(move(l)), right(move(r)) {}
+};
+unique_ptr<Node> N(int v, unique_ptr<Node> l = nullptr, unique_ptr<Node> r = nullptr) { return make_unique<Node>(v, move(l), move(r)); }
+
+// one walker, three orders: the callback decides when to visit
+void walk(const Node* t, const function<void(const Node*)>& before,
+          const function<void(const Node*)>& between, const function<void(const Node*)>& after) {
+    if (!t) return;
+    before(t);
+    walk(t->left.get(), before, between, after);
+    between(t);
+    walk(t->right.get(), before, between, after);
+    after(t);
+}
+
+int main() {
+    auto t = N(1, N(2, N(4), N(5)), N(3, N(6), N(7)));
+    auto show = [](const Node* n) { printf(" %d", n->val); };
+    auto skip = [](const Node*) {};
+    printf("pre: "); walk(t.get(), show, skip, skip); printf("\n");
+    printf("in:  "); walk(t.get(), skip, show, skip); printf("\n");
+    printf("post:"); walk(t.get(), skip, skip, show); printf("\n");
+    queue<const Node*> q;
+    q.push(t.get());
+    for (int depth = 0; !q.empty(); depth++) {
+        printf("level %d:", depth);
+        for (size_t k = q.size(); k > 0; k--) {
+            const Node* n = q.front(); q.pop();
+            printf(" %d", n->val);
+            if (n->left) q.push(n->left.get());
+            if (n->right) q.push(n->right.get());
+        }
+        printf("\n");
+    }
+}
+```
+
+```python
+from collections import deque
+
+
+class Node:
+    def __init__(self, val, left=None, right=None):
+        self.val, self.left, self.right = val, left, right
+
+
+def pre(t):
+    return [t.val] + pre(t.left) + pre(t.right) if t else []
+
+
+def inorder(t):
+    return inorder(t.left) + [t.val] + inorder(t.right) if t else []
+
+
+def post(t):
+    return post(t.left) + post(t.right) + [t.val] if t else []
+
+
+def levels(root):
+    q, depth = deque([root]), 0
+    while q:
+        row = []
+        for _ in range(len(q)):              # exactly the nodes of this level
+            t = q.popleft()
+            row.append(t.val)
+            if t.left:
+                q.append(t.left)
+            if t.right:
+                q.append(t.right)
+        print(f"level {depth}:", *row)
+        depth += 1
+
+
+t = Node(1, Node(2, Node(4), Node(5)), Node(3, Node(6), Node(7)))
+print("pre: ", *pre(t))
+print("in:  ", *inorder(t))
+print("post:", *post(t))
+levels(t)
+```
+
+```text
+pre:  1 2 4 5 3 6 7
+in:   4 2 5 1 6 3 7
+post: 4 5 2 6 7 3 1
+level 0: 1
+level 1: 2 3
+level 2: 4 5 6 7
+```
+
+</Code>
+
+The C++ version shows that the three depth-first orders really are one walk: the callbacks decide which of the three moments prints.
+
+<Code title="2. Explicit stacks, and Morris inorder with no stack at all">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+typedef struct Node { int val; struct Node *left, *right; } Node;
+Node *N(int v, Node *l, Node *r) { Node *n = malloc(sizeof *n); n->val = v; n->left = l; n->right = r; return n; }
+
+void pre_iter(Node *root) {
+    Node *st[64]; int top = 0;
+    st[top++] = root;
+    while (top) {
+        Node *t = st[--top];
+        printf(" %d", t->val);
+        if (t->right) st[top++] = t->right;          // right first, so left is popped first
+        if (t->left) st[top++] = t->left;
+    }
+}
+
+void in_iter(Node *t) {
+    Node *st[64]; int top = 0;
+    while (top || t) {
+        while (t) { st[top++] = t; t = t->left; }    // go as far left as possible
+        t = st[--top];
+        printf(" %d", t->val);
+        t = t->right;
+    }
+}
+
+void post_iter(Node *root) {                         // "root, right, left" then reverse
+    Node *st[64]; int top = 0, out[64], n = 0;
+    st[top++] = root;
+    while (top) {
+        Node *t = st[--top];
+        out[n++] = t->val;
+        if (t->left) st[top++] = t->left;
+        if (t->right) st[top++] = t->right;
+    }
+    while (n) printf(" %d", out[--n]);
+}
+
+void morris(Node *t) {
+    int threads = 0;
+    while (t) {
+        if (!t->left) { printf(" %d", t->val); t = t->right; continue; }
+        Node *p = t->left;
+        while (p->right && p->right != t) p = p->right;   // predecessor of t
+        if (!p->right) { p->right = t; threads++; t = t->left; }   // make a thread, go left
+        else { p->right = NULL; printf(" %d", t->val); t = t->right; }   // came back: remove it
+    }
+    printf("   (%d threads made and removed)", threads);
+}
+
+int main(void) {
+    Node *t = N(1, N(2, N(4, NULL, NULL), N(5, NULL, NULL)), N(3, N(6, NULL, NULL), N(7, NULL, NULL)));
+    printf("pre:   "); pre_iter(t);  printf("\n");
+    printf("in:    "); in_iter(t);   printf("\n");
+    printf("post:  "); post_iter(t); printf("\n");
+    printf("morris:"); morris(t);    printf("\n");
+    printf("tree still intact, in:"); in_iter(t); printf("\n");
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <stack>
+#include <vector>
+using namespace std;
+
+struct Node { int val; Node *left = nullptr, *right = nullptr; };
+
+vector<int> pre_iter(Node* root) {
+    vector<int> out; stack<Node*> st; st.push(root);
+    while (!st.empty()) {
+        Node* t = st.top(); st.pop();
+        out.push_back(t->val);
+        if (t->right) st.push(t->right);
+        if (t->left) st.push(t->left);
+    }
+    return out;
+}
+vector<int> in_iter(Node* t) {
+    vector<int> out; stack<Node*> st;
+    while (!st.empty() || t) {
+        while (t) { st.push(t); t = t->left; }
+        t = st.top(); st.pop();
+        out.push_back(t->val);
+        t = t->right;
+    }
+    return out;
+}
+vector<int> post_iter(Node* root) {
+    vector<int> out; stack<Node*> st; st.push(root);
+    while (!st.empty()) {
+        Node* t = st.top(); st.pop();
+        out.push_back(t->val);
+        if (t->left) st.push(t->left);
+        if (t->right) st.push(t->right);
+    }
+    reverse(out.begin(), out.end());
+    return out;
+}
+pair<vector<int>, int> morris(Node* t) {
+    vector<int> out; int threads = 0;
+    while (t) {
+        if (!t->left) { out.push_back(t->val); t = t->right; continue; }
+        Node* p = t->left;
+        while (p->right && p->right != t) p = p->right;
+        if (!p->right) { p->right = t; threads++; t = t->left; }
+        else { p->right = nullptr; out.push_back(t->val); t = t->right; }
+    }
+    return {out, threads};
+}
+void show(const char* label, const vector<int>& v) { printf("%s", label); for (int x : v) printf(" %d", x); }
+
+int main() {
+    Node n4{4}, n5{5}, n6{6}, n7{7}, n2{2, &n4, &n5}, n3{3, &n6, &n7}, n1{1, &n2, &n3};
+    show("pre:   ", pre_iter(&n1)); printf("\n");
+    show("in:    ", in_iter(&n1)); printf("\n");
+    show("post:  ", post_iter(&n1)); printf("\n");
+    auto [out, threads] = morris(&n1);
+    show("morris:", out); printf("   (%d threads made and removed)\n", threads);
+    show("tree still intact, in:", in_iter(&n1)); printf("\n");
+}
+```
+
+```python
+class Node:
+    def __init__(self, val, left=None, right=None):
+        self.val, self.left, self.right = val, left, right
+
+
+def pre_iter(root):
+    out, st = [], [root]
+    while st:
+        t = st.pop()
+        out.append(t.val)
+        if t.right:
+            st.append(t.right)
+        if t.left:
+            st.append(t.left)
+    return out
+
+
+def in_iter(t):
+    out, st = [], []
+    while st or t:
+        while t:
+            st.append(t)
+            t = t.left
+        t = st.pop()
+        out.append(t.val)
+        t = t.right
+    return out
+
+
+def post_iter(root):
+    out, st = [], [root]
+    while st:
+        t = st.pop()
+        out.append(t.val)
+        if t.left:
+            st.append(t.left)
+        if t.right:
+            st.append(t.right)
+    return out[::-1]
+
+
+def morris(t):
+    out, threads = [], 0
+    while t:
+        if not t.left:
+            out.append(t.val)
+            t = t.right
+            continue
+        p = t.left
+        while p.right and p.right is not t:
+            p = p.right
+        if not p.right:
+            p.right, t = t, t.left           # thread back to t, then go left
+            threads += 1
+        else:
+            p.right = None                   # second visit: remove the thread
+            out.append(t.val)
+            t = t.right
+    return out, threads
+
+
+t = Node(1, Node(2, Node(4), Node(5)), Node(3, Node(6), Node(7)))
+print("pre:   ", *pre_iter(t))
+print("in:    ", *in_iter(t))
+print("post:  ", *post_iter(t))
+out, threads = morris(t)
+print("morris:", *out, f"  ({threads} threads made and removed)")
+print("tree still intact, in:", *in_iter(t))
+```
+
+```text
+pre:    1 2 4 5 3 6 7
+in:     4 2 5 1 6 3 7
+post:   4 5 2 6 7 3 1
+morris: 4 2 5 1 6 3 7   (3 threads made and removed)
+tree still intact, in: 4 2 5 1 6 3 7
+```
+
+</Code>
+
+## <span class="sec-tag">Costs at a glance</span>Every traversal is O(n) time
+
+| Method | Extra memory | Notes |
+|---|---|---|
+| recursive DFS | O(*h*) call stack | simplest; deep trees can overflow the stack |
+| explicit stack DFS | O(*h*) heap memory | no recursion limit |
+| level order (queue) | O(*w*), *w* = widest level | up to *n*/2 for a perfect tree |
+| Morris | O(1) | modifies the tree temporarily; not safe while others read it |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="Level by level">
+
+Write `level_order(root)` returning a list of levels, each a list of values from left to right.
+
+```python
+def level_order(root):
+    out = []
+    def go(t, d):
+        if not t:
+            return
+        if d == len(out):
+            out.append([])
+        out[d].append(t.val)
+        go(t.right, d + 1)
+        go(t.left, d + 1)
+    go(root, 0)
+    return out
+```
+
+```python
+exec("class Node:\n    def __init__(s, v, l=None, r=None): s.val, s.left, s.right = v, l, r\ndef build(vals):\n    if not vals or vals[0] is None: return None\n    root = Node(vals[0]); q = [root]; i = 1\n    for n in q:\n        if i < len(vals) and vals[i] is not None: n.left = Node(vals[i]); q.append(n.left)\n        i += 1\n        if i < len(vals) and vals[i] is not None: n.right = Node(vals[i]); q.append(n.right)\n        i += 1\n    return root")
+level_order(build([3, 9, 20, None, None, 15, 7])) ==> [[3], [9, 20], [15, 7]]
+level_order(build([1, 2, 3, 4, None, None, 5, 6])) ==> [[1], [2, 3], [4, 5], [6]]
+level_order(build([])) ==> []
+level_order(build([1])) ==> [[1]]
+```
+
+<details>
+<summary>Solution</summary>
+
+A queue, processing exactly `len(queue)` nodes per level. (The starter's depth-first version would also work if it visited the left child first, but it visits the right child first and reverses every level.)
+
+<Code title="Level by level: solution">
+
+```c
+#include <stdio.h>
+
+typedef struct Node { int val; struct Node *left, *right; } Node;
+
+void level_order(Node *root) {
+    Node *q[64]; int head = 0, tail = 0;
+    if (root) q[tail++] = root;
+    while (head < tail) {
+        int width = tail - head;
+        printf("[");
+        for (int k = 0; k < width; k++) {
+            Node *t = q[head++];
+            printf(k ? " %d" : "%d", t->val);
+            if (t->left) q[tail++] = t->left;
+            if (t->right) q[tail++] = t->right;
+        }
+        printf("] ");
+    }
+    printf("\n");
+}
+
+int main(void) {
+    Node f = {15, NULL, NULL}, g = {7, NULL, NULL}, b = {9, NULL, NULL}, c = {20, &f, &g}, a = {3, &b, &c};
+    level_order(&a);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <queue>
+#include <vector>
+using namespace std;
+
+struct Node { int val; Node *left, *right; };
+
+vector<vector<int>> level_order(Node* root) {
+    vector<vector<int>> out;
+    queue<Node*> q;
+    if (root) q.push(root);
+    while (!q.empty()) {
+        out.emplace_back();
+        for (size_t k = q.size(); k > 0; k--) {
+            Node* t = q.front(); q.pop();
+            out.back().push_back(t->val);
+            if (t->left) q.push(t->left);
+            if (t->right) q.push(t->right);
+        }
+    }
+    return out;
+}
+
+int main() {
+    Node f{15, nullptr, nullptr}, g{7, nullptr, nullptr}, b{9, nullptr, nullptr}, c{20, &f, &g}, a{3, &b, &c};
+    for (auto& level : level_order(&a)) {
+        printf("[");
+        for (size_t i = 0; i < level.size(); i++) printf(i ? " %d" : "%d", level[i]);
+        printf("] ");
+    }
+    printf("\n");
+}
+```
+
+```python
+from collections import deque
+
+
+class Node:
+    def __init__(self, val, left=None, right=None):
+        self.val, self.left, self.right = val, left, right
+
+
+def level_order(root):
+    out, q = [], deque([root] if root else [])
+    while q:
+        level = []
+        for _ in range(len(q)):
+            t = q.popleft()
+            level.append(t.val)
+            if t.left:
+                q.append(t.left)
+            if t.right:
+                q.append(t.right)
+        out.append(level)
+    return out
+
+
+root = Node(3, Node(9), Node(20, Node(15), Node(7)))
+print(" ".join("[" + " ".join(map(str, lv)) + "]" for lv in level_order(root)), "")
+```
+
+```text
+[3] [9 20] [15 7] 
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="Zigzag">
+
+Write `zigzag(root)` returning the levels like `level_order`, but every second level (the 2nd, 4th, …) reads right to left.
+
+```python
+from collections import deque
+
+def zigzag(root):
+    out, q = [], deque([root] if root else [])
+    while q:
+        level = []
+        for _ in range(len(q)):
+            t = q.popleft()
+            level.append(t.val)
+            if t.left:
+                q.append(t.left)
+            if t.right:
+                q.append(t.right)
+        out.append(level)
+    return out
+```
+
+```python
+exec("class Node:\n    def __init__(s, v, l=None, r=None): s.val, s.left, s.right = v, l, r\ndef build(vals):\n    if not vals or vals[0] is None: return None\n    root = Node(vals[0]); q = [root]; i = 1\n    for n in q:\n        if i < len(vals) and vals[i] is not None: n.left = Node(vals[i]); q.append(n.left)\n        i += 1\n        if i < len(vals) and vals[i] is not None: n.right = Node(vals[i]); q.append(n.right)\n        i += 1\n    return root")
+zigzag(build([3, 9, 20, None, None, 15, 7])) ==> [[3], [20, 9], [15, 7]]
+zigzag(build([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])) ==> [[1], [3, 2], [4, 5, 6, 7], [10, 9, 8]]
+zigzag(build([])) ==> []
+zigzag(build([1, 2])) ==> [[1], [2]]
+```
+
+<details>
+<summary>Solution</summary>
+
+Do a normal level order and reverse the odd-numbered levels (counting from 0). Building each level from the front with a deque works too; reversing is simpler and costs the same O(*n*).
+
+<Code title="Zigzag: solution">
+
+```c
+#include <stdio.h>
+
+typedef struct Node { int val; struct Node *left, *right; } Node;
+
+void zigzag(Node *root) {
+    Node *q[64]; int head = 0, tail = 0, depth = 0;
+    if (root) q[tail++] = root;
+    while (head < tail) {
+        int start = head, width = tail - head;
+        for (int k = 0; k < width; k++) {
+            Node *t = q[head++];
+            if (t->left) q[tail++] = t->left;
+            if (t->right) q[tail++] = t->right;
+        }
+        printf("[");
+        for (int k = 0; k < width; k++) {            // the level is q[start .. start+width)
+            int i = depth % 2 ? start + width - 1 - k : start + k;
+            printf(k ? " %d" : "%d", q[i]->val);
+        }
+        printf("] ");
+        depth++;
+    }
+    printf("\n");
+}
+
+int main(void) {
+    Node f = {15, NULL, NULL}, g = {7, NULL, NULL}, b = {9, NULL, NULL}, c = {20, &f, &g}, a = {3, &b, &c};
+    zigzag(&a);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <queue>
+#include <vector>
+using namespace std;
+
+struct Node { int val; Node *left, *right; };
+
+vector<vector<int>> zigzag(Node* root) {
+    vector<vector<int>> out;
+    queue<Node*> q;
+    if (root) q.push(root);
+    while (!q.empty()) {
+        vector<int> level;
+        for (size_t k = q.size(); k > 0; k--) {
+            Node* t = q.front(); q.pop();
+            level.push_back(t->val);
+            if (t->left) q.push(t->left);
+            if (t->right) q.push(t->right);
+        }
+        if (out.size() % 2) reverse(level.begin(), level.end());
+        out.push_back(level);
+    }
+    return out;
+}
+
+int main() {
+    Node f{15, nullptr, nullptr}, g{7, nullptr, nullptr}, b{9, nullptr, nullptr}, c{20, &f, &g}, a{3, &b, &c};
+    for (auto& level : zigzag(&a)) {
+        printf("[");
+        for (size_t i = 0; i < level.size(); i++) printf(i ? " %d" : "%d", level[i]);
+        printf("] ");
+    }
+    printf("\n");
+}
+```
+
+```python
+from collections import deque
+
+
+class Node:
+    def __init__(self, val, left=None, right=None):
+        self.val, self.left, self.right = val, left, right
+
+
+def zigzag(root):
+    out, q = [], deque([root] if root else [])
+    while q:
+        level = []
+        for _ in range(len(q)):
+            t = q.popleft()
+            level.append(t.val)
+            if t.left:
+                q.append(t.left)
+            if t.right:
+                q.append(t.right)
+        out.append(level[::-1] if len(out) % 2 else level)
+    return out
+
+
+root = Node(3, Node(9), Node(20, Node(15), Node(7)))
+print(" ".join("[" + " ".join(map(str, lv)) + "]" for lv in zigzag(root)), "")
+```
+
+```text
+[3] [20 9] [15 7] 
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Inorder without recursion">
+
+Write `inorder(root)` returning the inorder list of values. It must work on trees 20,000 levels deep, so recursion (limited to about 1000 frames in Python) is out.
+
+```python
+def inorder(root):
+    if not root:
+        return []
+    return inorder(root.left) + [root.val] + inorder(root.right)
+```
+
+```python
+exec("class Node:\n    def __init__(s, v, l=None, r=None): s.val, s.left, s.right = v, l, r\ndef build(vals):\n    if not vals or vals[0] is None: return None\n    root = Node(vals[0]); q = [root]; i = 1\n    for n in q:\n        if i < len(vals) and vals[i] is not None: n.left = Node(vals[i]); q.append(n.left)\n        i += 1\n        if i < len(vals) and vals[i] is not None: n.right = Node(vals[i]); q.append(n.right)\n        i += 1\n    return root")
+inorder(build([1, None, 2, 3])) ==> [1, 3, 2]
+inorder(build([1, 2, 3, 4, 5, None, 6])) ==> [4, 2, 5, 1, 3, 6]
+inorder(build([])) ==> []
+right_chain = [1] + [x for i in range(2, 20001) for x in (None, i)]
+left_chain = [1] + [x for i in range(2, 20001) for x in (i, None)]
+sum(inorder(build(right_chain))) ==> 200010000
+inorder(build(left_chain))[0] ==> 20000
+```
+
+<details>
+<summary>Solution</summary>
+
+The explicit-stack version from program 2: walk left pushing nodes, pop and record, then step right. Its stack lives on the heap, so depth is no problem.
+
+<Code title="Inorder without recursion: solution">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+typedef struct Node { int val; struct Node *left, *right; } Node;
+
+long long inorder_sum(Node *t, int n) {
+    Node **st = malloc(sizeof(Node *) * n);
+    int top = 0; long long sum = 0;
+    while (top || t) {
+        while (t) { st[top++] = t; t = t->left; }
+        t = st[--top];
+        sum += t->val;
+        t = t->right;
+    }
+    free(st);
+    return sum;
+}
+
+int main(void) {
+    int n = 20000;
+    Node *nodes = malloc(sizeof(Node) * n);
+    for (int i = 0; i < n; i++) { nodes[i].val = i + 1; nodes[i].left = NULL; nodes[i].right = i + 1 < n ? &nodes[i + 1] : NULL; }
+    printf("%lld\n", inorder_sum(&nodes[0], n));
+    free(nodes);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <stack>
+#include <vector>
+using namespace std;
+
+struct Node { int val; Node *left = nullptr, *right = nullptr; };
+
+vector<int> inorder(Node* t) {
+    vector<int> out; stack<Node*> st;
+    while (!st.empty() || t) {
+        while (t) { st.push(t); t = t->left; }
+        t = st.top(); st.pop();
+        out.push_back(t->val);
+        t = t->right;
+    }
+    return out;
+}
+
+int main() {
+    vector<Node> nodes(20000);
+    for (size_t i = 0; i < nodes.size(); i++) { nodes[i].val = i + 1; if (i + 1 < nodes.size()) nodes[i].right = &nodes[i + 1]; }
+    long long sum = 0;
+    for (int v : inorder(&nodes[0])) sum += v;
+    printf("%lld\n", sum);
+}
+```
+
+```python
+class Node:
+    def __init__(self, val, left=None, right=None):
+        self.val, self.left, self.right = val, left, right
+
+
+def inorder(root):
+    out, st, t = [], [], root
+    while st or t:
+        while t:
+            st.append(t)
+            t = t.left
+        t = st.pop()
+        out.append(t.val)
+        t = t.right
+    return out
+
+
+root = None
+for v in range(20000, 0, -1):            # a right-going chain 1 -> 2 -> ... -> 20000
+    root = Node(v, None, root)
+print(sum(inorder(root)))
+```
+
+```text
+200010000
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'Which order lists a binary search tree in sorted order?', o:['preorder','inorder','postorder','level order'], a:1, w:'Left subtree (smaller), node, right subtree (larger).'},
+{q:'To free every node of a tree safely, which order should you use?', o:['preorder','inorder','postorder','any'], a:2, w:'Free the children before the parent, or you lose the pointers to them.'},
+{q:'Preorder is 1 2 4 5 3 and inorder is 4 2 5 1 3. What is the postorder?', o:['4 5 2 3 1','5 4 2 3 1','4 2 5 3 1','1 3 2 5 4'], a:0, w:'Root 1, left subtree {4, 2, 5} with root 2, right subtree {3}.'},
+{q:'In the iterative preorder, why is the right child pushed before the left?', o:['to save memory','so the left child is popped (and visited) first','it does not matter','to visit the right subtree first'], a:1, w:'A stack is last in, first out.'},
+{q:'How much extra memory does Morris inorder traversal use?', o:['O(1)','O(log n)','O(h)','O(n)'], a:0, w:'It temporarily stores threads in empty right pointers instead of using a stack.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Which orders identify a tree?** Can two different binary trees have the same preorder? The same preorder *and* the same postorder?
+
+<details>
+<summary>Answer</summary>
+
+Yes to both. A root 1 with only a left child 2, and a root 1 with only a right child 2, both have preorder 1 2 and postorder 2 1. You need inorder together with preorder or postorder (when values are distinct) to pin the shape down; stop 10 of this line rebuilds a tree that way.
+
+</details>
+
+**2. Right side view.** Describe how to list the value you'd see on each level when looking at the tree from the right.
+
+<details>
+<summary>Answer</summary>
+
+Level order, keeping the last value of each level. Or a depth-first walk that visits the right child first and records a node whenever its depth is reached for the first time.
+
+</details>
+
+**3. One-pass postorder.** Without the reverse trick, how does an iterative postorder know when a node's right subtree is finished?
+
+<details>
+<summary>Answer</summary>
+
+Keep a `last` pointer to the previously visited node. When the top of the stack has a right child that is not `last`, go into it; otherwise (no right child, or we just came back from it) pop, visit the node and set `last` to it.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+With traversals in hand, most tree questions become "which order, and what does each call return?". The next stop answers a batch of classic ones: height and balance, diameter, path sums and the lowest common ancestor.

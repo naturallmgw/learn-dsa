@@ -1,0 +1,900 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Tries"
+module: e9
+meta: about 55 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "A trie (say “try”, from retrieval) stores strings by spelling them out: one edge per character, so words with a common start share a path. Looking up a word, or finding every word that starts with “car”, costs time proportional to the length of the word, however many words are stored. Tries power autocomplete, spell checkers and IP routing tables, and the same idea over bits finds the pair of numbers with the largest XOR."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>Shared prefixes, shared paths
+
+<Fig name="e9-trie" wide caption="<b>Left:</b> a trie holding car, card, care, careful, cart, cat, do, dog and dot. Each edge is one letter; a green node marks the end of a word. All words starting with “car” live under one node. <b>Right:</b> the compressed (radix) version merges chains of single-child nodes into one edge with a string label: 11 nodes instead of 15." />
+
+Three ideas carry this stop:
+
+1. **A node is a position in a word, not a word.** The path from the root spells a prefix. A flag on the node says whether that prefix is itself a stored word. Insert and search walk one character at a time: O(*L*) for a word of length *L*.
+2. **Everything with a prefix is one subtree.** Find the node for the prefix, then walk its subtree: that gives autocomplete, and a counter stored on each node ("how many words pass through here") answers "how many words start with this?" in O(*L*).
+3. **Any key that is a sequence works.** Characters, bits, digits, IP address parts. A **binary trie** over the bits of integers finds, for each number, the stored number that differs from it in the highest bits: the maximum XOR pair.
+
+## <span class="sec-tag">The idea</span>Walking letter by letter
+
+### The node
+
+```c
+struct TrieNode { struct TrieNode *child[26]; int end; int pass; };
+```
+
+`child[c]` is the subtree for the next letter *c* (or empty). `end` counts words ending here; `pass` counts words passing through. A fixed array of 26 is fast but wastes memory when nodes have few children; a hash map (Python's `dict`, C++'s `unordered_map`) or a sorted small list saves space.
+
+### Operations
+
+| Operation | How |
+|---|---|
+| insert *w* | walk/create one child per letter, add 1 to `pass` on the way and to `end` at the last node |
+| contains *w* | walk; fail on a missing child; at the end check `end > 0` |
+| starts with *p* | walk; succeed if you reach the end of *p* |
+| count with prefix *p* | walk to *p*'s node and read `pass` |
+| delete *w* | walk subtracting 1 from `pass`; prune children whose count drops to 0 |
+| autocomplete *p* | walk to *p*'s node, then depth-first in alphabetical order, collecting words |
+
+### Compressed tries
+
+Long chains of single-child nodes waste memory. A **radix tree** (Patricia trie) labels edges with whole strings and splits an edge when a new word branches in the middle of it. Linux's routing tables and many key-value stores use this form.
+
+### The XOR trie
+
+Write each number in binary, most significant bit first, and insert those bit strings into a trie with two children per node. To find the best partner for *x*, walk down choosing, at each bit, the child with the *opposite* bit whenever it exists: a 1 in a high position beats anything in the lower positions. Each query is O(number of bits).
+
+<Callout kind="core" title="Trie or hash set?">
+A hash set answers "is this word stored?" just as fast and uses less memory. Reach for a trie when you need prefix questions (autocomplete, counting, longest common prefix), ordered output, or per-character pruning during a search (the word-search puzzle on the Practice line).
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Inserting words, then a prefix search
+
+<Viz kind="trie" args="car card care cart cat dog do find car" caption="Words are inserted one by one; new nodes are green and existing ones reused are blue. After find, every word with that prefix is collected from one subtree. Try tea ten to tooth find te." />
+
+## <span class="sec-tag">The code</span>A trie and a binary trie
+
+<Code title="1. Insert, search, prefix counts, delete and autocomplete">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct Node { struct Node *child[26]; int end, pass; } Node;
+
+Node *node(void) { return calloc(1, sizeof(Node)); }
+int nodes = 1;
+
+void insert(Node *t, const char *w) {
+    t->pass++;
+    for (; *w; w++) {
+        int c = *w - 'a';
+        if (!t->child[c]) { t->child[c] = node(); nodes++; }
+        t = t->child[c];
+        t->pass++;
+    }
+    t->end++;
+}
+const Node *walk(const Node *t, const char *p) {
+    for (; t && *p; p++) t = t->child[*p - 'a'];
+    return t;
+}
+int contains(const Node *t, const char *w) { t = walk(t, w); return t && t->end > 0; }
+int count_prefix(const Node *t, const char *p) { t = walk(t, p); return t ? t->pass : 0; }
+
+void erase(Node *t, const char *w) {               // assumes w is stored
+    t->pass--;
+    for (; *w; w++) {
+        int c = *w - 'a';
+        Node *next = t->child[c];
+        if (--next->pass == 0) {                     // nothing else uses this branch: free it whole
+            t->child[c] = NULL;
+            Node *stack[64]; int top = 0; stack[top++] = next;
+            while (top) { Node *x = stack[--top]; for (int i = 0; i < 26; i++) if (x->child[i]) stack[top++] = x->child[i]; free(x); nodes--; }
+            return;
+        }
+        t = next;
+    }
+    t->end--;
+}
+
+void collect(const Node *t, char *buf, int len) {   // alphabetical, depth first
+    if (t->end) { buf[len] = 0; printf(" %s", buf); }
+    for (int c = 0; c < 26; c++) if (t->child[c]) { buf[len] = 'a' + c; collect(t->child[c], buf, len + 1); }
+}
+void complete(const Node *t, const char *p) {
+    char buf[64];
+    strcpy(buf, p);
+    printf("starts with %s:", p);
+    const Node *n = walk(t, p);
+    if (n) collect(n, buf, strlen(p));
+    printf("\n");
+}
+
+int main(void) {
+    Node *t = node();
+    const char *words[] = {"car", "card", "care", "careful", "cart", "cat", "dog", "dot", "do"};
+    for (int i = 0; i < 9; i++) insert(t, words[i]);
+    printf("%d words, %d nodes\n", t->pass, nodes);
+    printf("contains care? %s  contains ca? %s\n", contains(t, "care") ? "yes" : "no", contains(t, "ca") ? "yes" : "no");
+    printf("count with prefix ca: %d, car: %d, do: %d, x: %d\n", count_prefix(t, "ca"), count_prefix(t, "car"), count_prefix(t, "do"), count_prefix(t, "x"));
+    complete(t, "car");
+    erase(t, "careful");
+    erase(t, "dog");
+    printf("after deleting careful and dog: %d words, %d nodes\n", t->pass, nodes);
+    complete(t, "car");
+    complete(t, "d");
+    return 0;
+}
+```
+
+```cpp
+#include <array>
+#include <cstdio>
+#include <memory>
+#include <string>
+#include <vector>
+using namespace std;
+
+struct Node {
+    array<unique_ptr<Node>, 26> child;
+    int end = 0, pass = 0;
+};
+
+struct Trie {
+    Node root;
+    int nodes = 1;
+    void insert(const string& w) {
+        Node* t = &root;
+        t->pass++;
+        for (char ch : w) {
+            auto& next = t->child[ch - 'a'];
+            if (!next) { next = make_unique<Node>(); nodes++; }
+            t = next.get();
+            t->pass++;
+        }
+        t->end++;
+    }
+    const Node* walk(const string& p) const {
+        const Node* t = &root;
+        for (char ch : p) { if (!t) break; t = t->child[ch - 'a'].get(); }
+        return t;
+    }
+    bool contains(const string& w) const { auto t = walk(w); return t && t->end > 0; }
+    int count_prefix(const string& p) const { auto t = walk(p); return t ? t->pass : 0; }
+    static int size(const Node* t) { int s = 1; for (auto& c : t->child) if (c) s += size(c.get()); return s; }
+    void erase(const string& w) {
+        Node* t = &root;
+        t->pass--;
+        for (char ch : w) {
+            auto& next = t->child[ch - 'a'];
+            if (--next->pass == 0) { nodes -= size(next.get()); next.reset(); return; }   // frees the whole branch
+            t = next.get();
+        }
+        t->end--;
+    }
+    static void collect(const Node* t, string& buf, vector<string>& out) {
+        if (t->end) out.push_back(buf);
+        for (int c = 0; c < 26; c++) if (t->child[c]) { buf.push_back('a' + c); collect(t->child[c].get(), buf, out); buf.pop_back(); }
+    }
+    vector<string> complete(const string& p) const {
+        vector<string> out;
+        string buf = p;
+        if (auto t = walk(p)) collect(t, buf, out);
+        return out;
+    }
+};
+
+void show(const Trie& t, const string& p) {
+    printf("starts with %s:", p.c_str());
+    for (auto& w : t.complete(p)) printf(" %s", w.c_str());
+    printf("\n");
+}
+
+int main() {
+    Trie t;
+    for (string w : {"car", "card", "care", "careful", "cart", "cat", "dog", "dot", "do"}) t.insert(w);
+    printf("%d words, %d nodes\n", t.root.pass, t.nodes);
+    printf("contains care? %s  contains ca? %s\n", t.contains("care") ? "yes" : "no", t.contains("ca") ? "yes" : "no");
+    printf("count with prefix ca: %d, car: %d, do: %d, x: %d\n", t.count_prefix("ca"), t.count_prefix("car"), t.count_prefix("do"), t.count_prefix("x"));
+    show(t, "car");
+    t.erase("careful");
+    t.erase("dog");
+    printf("after deleting careful and dog: %d words, %d nodes\n", t.root.pass, t.nodes);
+    show(t, "car");
+    show(t, "d");
+}
+```
+
+```python
+class Node:
+    __slots__ = ("child", "end", "pass_")
+
+    def __init__(self):
+        self.child, self.end, self.pass_ = {}, 0, 0
+
+
+class Trie:
+    def __init__(self):
+        self.root, self.nodes = Node(), 1
+
+    def insert(self, w):
+        t = self.root
+        t.pass_ += 1
+        for ch in w:
+            if ch not in t.child:
+                t.child[ch] = Node()
+                self.nodes += 1
+            t = t.child[ch]
+            t.pass_ += 1
+        t.end += 1
+
+    def walk(self, p):
+        t = self.root
+        for ch in p:
+            t = t.child.get(ch)
+            if t is None:
+                return None
+        return t
+
+    def contains(self, w):
+        t = self.walk(w)
+        return t is not None and t.end > 0
+
+    def count_prefix(self, p):
+        t = self.walk(p)
+        return t.pass_ if t else 0
+
+    def erase(self, w):                       # assumes w is stored
+        t = self.root
+        t.pass_ -= 1
+        for ch in w:
+            nxt = t.child[ch]
+            nxt.pass_ -= 1
+            if nxt.pass_ == 0:                # nothing else uses this branch
+                self.nodes -= self.size(nxt)
+                del t.child[ch]
+                return
+            t = nxt
+        t.end -= 1
+
+    def size(self, t):
+        return 1 + sum(self.size(c) for c in t.child.values())
+
+    def complete(self, p):
+        out, start = [], self.walk(p)
+        def collect(t, buf):
+            if t.end:
+                out.append(buf)
+            for ch in sorted(t.child):        # dicts keep insertion order, so sort for A to Z
+                collect(t.child[ch], buf + ch)
+        if start:
+            collect(start, p)
+        return out
+
+
+t = Trie()
+for w in ["car", "card", "care", "careful", "cart", "cat", "dog", "dot", "do"]:
+    t.insert(w)
+yn = lambda b: "yes" if b else "no"
+print(f"{t.root.pass_} words, {t.nodes} nodes")
+print(f"contains care? {yn(t.contains('care'))}  contains ca? {yn(t.contains('ca'))}")
+print(f"count with prefix ca: {t.count_prefix('ca')}, car: {t.count_prefix('car')}, do: {t.count_prefix('do')}, x: {t.count_prefix('x')}")
+print("starts with car:", *t.complete("car"))
+t.erase("careful")
+t.erase("dog")
+print(f"after deleting careful and dog: {t.root.pass_} words, {t.nodes} nodes")
+print("starts with car:", *t.complete("car"))
+print("starts with d:", *t.complete("d"))
+```
+
+```text
+9 words, 15 nodes
+contains care? yes  contains ca? no
+count with prefix ca: 6, car: 5, do: 3, x: 0
+starts with car: car card care careful cart
+after deleting careful and dog: 7 words, 11 nodes
+starts with car: car card care cart
+starts with d: do dot
+```
+
+</Code>
+
+Deleting "careful" frees three nodes (f, u, l) because nothing else passes through them; the e stays because "care" still ends there. The pass counts make that decision in one walk.
+
+<Code title="2. A binary trie: the maximum XOR of any pair">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+#define BITS 24
+typedef struct { int child[2]; } BNode;             // nodes in one array; index 0 is the root, -1 means none
+
+BNode *pool; int used;
+
+void insert(int x) {
+    int t = 0;
+    for (int b = BITS - 1; b >= 0; b--) {
+        int bit = (x >> b) & 1;
+        if (pool[t].child[bit] < 0) { pool[used].child[0] = pool[used].child[1] = -1; pool[t].child[bit] = used++; }
+        t = pool[t].child[bit];
+    }
+}
+int best_partner_xor(int x) {                       // the largest x ^ y over stored y
+    int t = 0, result = 0;
+    for (int b = BITS - 1; b >= 0; b--) {
+        int want = !((x >> b) & 1);                  // the opposite bit makes this XOR bit 1
+        if (pool[t].child[want] >= 0) { result |= 1 << b; t = pool[t].child[want]; }
+        else t = pool[t].child[!want];
+    }
+    return result;
+}
+int max_xor(const int *a, int n) {
+    used = 1; pool[0].child[0] = pool[0].child[1] = -1;
+    int best = 0;
+    for (int i = 0; i < n; i++) {
+        if (i) { int v = best_partner_xor(a[i]); if (v > best) best = v; }   // pair a[i] with an earlier one
+        insert(a[i]);
+    }
+    return best;
+}
+
+int main(void) {
+    pool = malloc(sizeof(BNode) * (1000 * BITS + 1));
+    int small[] = {3, 10, 5, 25, 2, 8};
+    printf("max xor of 3 10 5 25 2 8: %d (5 ^ 25)\n", max_xor(small, 6));
+    int big[1000];
+    unsigned long x = 1;
+    for (int i = 0; i < 1000; i++) { x = (x * 1103515245UL + 12345UL) % 2147483648UL; big[i] = (int)(x >> 8); }
+    int best = max_xor(big, 1000);                  // call first: argument order is unspecified
+    printf("max xor of 1000 random 23-bit numbers: %d, trie nodes %d\n", best, used);
+    long brute = 0;                                  // check against all pairs
+    for (int i = 0; i < 1000; i++) for (int j = i + 1; j < 1000; j++) if ((big[i] ^ big[j]) > brute) brute = big[i] ^ big[j];
+    printf("all-pairs check: %ld\n", brute);
+    free(pool);
+    return 0;
+}
+```
+
+```cpp
+#include <array>
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+constexpr int BITS = 24;
+
+struct BinaryTrie {
+    vector<array<int, 2>> child{{-1, -1}};         // node 0 is the root
+    void insert(int x) {
+        int t = 0;
+        for (int b = BITS - 1; b >= 0; b--) {
+            int bit = (x >> b) & 1;
+            if (child[t][bit] < 0) { child[t][bit] = child.size(); child.push_back({-1, -1}); }
+            t = child[t][bit];
+        }
+    }
+    int best_partner_xor(int x) const {
+        int t = 0, result = 0;
+        for (int b = BITS - 1; b >= 0; b--) {
+            int want = !((x >> b) & 1);
+            if (child[t][want] >= 0) { result |= 1 << b; t = child[t][want]; }
+            else t = child[t][!want];
+        }
+        return result;
+    }
+};
+
+pair<int, size_t> max_xor(const vector<int>& a) {
+    BinaryTrie trie;
+    int best = 0;
+    for (size_t i = 0; i < a.size(); i++) {
+        if (i) best = max(best, trie.best_partner_xor(a[i]));
+        trie.insert(a[i]);
+    }
+    return {best, trie.child.size()};
+}
+
+int main() {
+    printf("max xor of 3 10 5 25 2 8: %d (5 ^ 25)\n", max_xor({3, 10, 5, 25, 2, 8}).first);
+    vector<int> big;
+    unsigned long x = 1;
+    for (int i = 0; i < 1000; i++) { x = (x * 1103515245UL + 12345UL) % 2147483648UL; big.push_back(x >> 8); }
+    auto [best, nodes] = max_xor(big);
+    printf("max xor of 1000 random 23-bit numbers: %d, trie nodes %zu\n", best, nodes);
+    long brute = 0;
+    for (size_t i = 0; i < big.size(); i++) for (size_t j = i + 1; j < big.size(); j++) brute = max(brute, (long)(big[i] ^ big[j]));
+    printf("all-pairs check: %ld\n", brute);
+}
+```
+
+```python
+BITS = 24
+
+
+def max_xor(a):
+    child = [[-1, -1]]                      # node 0 is the root
+    best = 0
+    for i, x in enumerate(a):
+        if i:                               # best partner among the numbers before x
+            t, result = 0, 0
+            for b in range(BITS - 1, -1, -1):
+                want = 1 - ((x >> b) & 1)
+                if child[t][want] >= 0:
+                    result |= 1 << b
+                    t = child[t][want]
+                else:
+                    t = child[t][1 - want]
+            best = max(best, result)
+        t = 0
+        for b in range(BITS - 1, -1, -1):   # insert x
+            bit = (x >> b) & 1
+            if child[t][bit] < 0:
+                child[t][bit] = len(child)
+                child.append([-1, -1])
+            t = child[t][bit]
+    return best, len(child)
+
+
+print(f"max xor of 3 10 5 25 2 8: {max_xor([3, 10, 5, 25, 2, 8])[0]} (5 ^ 25)")
+big, x = [], 1
+for _ in range(1000):
+    x = (x * 1103515245 + 12345) % 2147483648
+    big.append(x >> 8)
+best, nodes = max_xor(big)
+print(f"max xor of 1000 random 23-bit numbers: {best}, trie nodes {nodes}")
+print("all-pairs check:", max(big[i] ^ big[j] for i in range(1000) for j in range(i + 1, 1000)))
+```
+
+```text
+max xor of 3 10 5 25 2 8: 28 (5 ^ 25)
+max xor of 1000 random 23-bit numbers: 8388572, trie nodes 14124
+all-pairs check: 8388572
+```
+
+</Code>
+
+## <span class="sec-tag">Costs at a glance</span>Cost depends on the word, not the count
+
+| Operation | Trie | Hash set | Sorted array |
+|---|---|---|---|
+| insert / delete a word of length *L* | O(*L*) | O(*L*) average | O(*n* + *L*) |
+| contains | O(*L*) | O(*L*) average | O(*L* log *n*) |
+| count words with prefix *p* | O(\|*p*\|) with pass counts | O(*n* *L*) | O(\|*p*\| log *n*) |
+| list words with prefix | O(\|*p*\| + output) | O(*n* *L*) | O(\|*p*\| log *n* + output) |
+| memory | up to one node per character stored | about the total characters | about the total characters |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="Count words by prefix">
+
+Write `count_prefixes(words, queries)` returning a list: for each query string, how many of the words start with it. Words and queries use lowercase letters; the empty string is a prefix of every word. There may be 100,000 words and over ten thousand queries.
+
+```python
+def count_prefixes(words, queries):
+    return [sum(1 for w in words if w.startswith(q)) for q in queries]
+```
+
+```python
+count_prefixes(["car", "card", "care", "cat", "dog"], ["ca", "car", "card", "d", "x", ""]) ==> [4, 3, 1, 1, 0, 5]
+count_prefixes([], ["a"]) ==> [0]
+count_prefixes(["a", "a", "ab"], ["a", "ab", "abc"]) ==> [3, 1, 0]
+from itertools import product
+W = ["".join(p) for p in product("abcdefghij", repeat=5)]
+Q = ["".join(p) for p in product("abcdefghijk", repeat=4)]
+count_prefixes(W, ["", "a", "ab", "abcde", "k"]) ==> [100000, 10000, 1000, 1, 0]
+sum(count_prefixes(W, Q)) ==> 100000
+```
+
+<details>
+<summary>Solution</summary>
+
+Build a trie once with pass counts, then answer each query by walking its letters: O(total letters) to build and O(\|*q*\|) per query. The starter compares every query with every word: about 1.5 billion `startswith` calls for the big test.
+
+<Code title="Count words by prefix: solution">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+typedef struct Node { struct Node *child[26]; int pass; } Node;
+
+void insert(Node *t, const char *w) {
+    t->pass++;
+    for (; *w; w++) {
+        Node **c = &t->child[*w - 'a'];
+        if (!*c) *c = calloc(1, sizeof(Node));
+        t = *c;
+        t->pass++;
+    }
+}
+int count(const Node *t, const char *p) {
+    for (; t && *p; p++) t = t->child[*p - 'a'];
+    return t ? t->pass : 0;
+}
+
+int main(void) {
+    Node *root = calloc(1, sizeof(Node));
+    const char *words[] = {"car", "card", "care", "cat", "dog"}, *qs[] = {"ca", "car", "card", "d", "x", ""};
+    for (int i = 0; i < 5; i++) insert(root, words[i]);
+    for (int i = 0; i < 6; i++) printf("%d ", count(root, qs[i]));
+    printf("\n");
+    return 0;                                         // the OS reclaims the nodes
+}
+```
+
+```cpp
+#include <cstdio>
+#include <string>
+#include <unordered_map>
+#include <vector>
+using namespace std;
+
+struct Node { unordered_map<char, Node*> child; int pass = 0; };   // a map: fine for any alphabet
+
+int main() {
+    vector<Node> pool(64);
+    size_t used = 1;
+    auto insert = [&](const string& w) {
+        Node* t = &pool[0];
+        t->pass++;
+        for (char ch : w) {
+            auto [it, fresh] = t->child.try_emplace(ch, nullptr);
+            if (fresh) it->second = &pool[used++];
+            t = it->second;
+            t->pass++;
+        }
+    };
+    auto count = [&](const string& p) {
+        const Node* t = &pool[0];
+        for (char ch : p) { auto it = t->child.find(ch); if (it == t->child.end()) return 0; t = it->second; }
+        return t->pass;
+    };
+    for (string w : {"car", "card", "care", "cat", "dog"}) insert(w);
+    for (string q : {"ca", "car", "card", "d", "x", ""}) printf("%d ", count(q));
+    printf("\n");
+}
+```
+
+```python
+def count_prefixes(words, queries):
+    root = [{}, 0]                          # [children, pass count]
+    for w in words:
+        t = root
+        t[1] += 1
+        for ch in w:
+            t = t[0].setdefault(ch, [{}, 0])
+            t[1] += 1
+    out = []
+    for q in queries:
+        t = root
+        for ch in q:
+            t = t[0].get(ch)
+            if t is None:
+                break
+        out.append(t[1] if t else 0)
+    return out
+
+
+print(*count_prefixes(["car", "card", "care", "cat", "dog"], ["ca", "car", "card", "d", "x", ""]), "")
+```
+
+```text
+4 3 1 1 0 5 
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="Autocomplete">
+
+Write `autocomplete(words, prefix, k)` returning up to `k` distinct words that start with `prefix`, in alphabetical order.
+
+```python
+def autocomplete(words, prefix, k):
+    out = []
+    for w in words:
+        if w.startswith(prefix) and w not in out:
+            out.append(w)
+    return out[:k]
+```
+
+```python
+autocomplete(["car", "card", "care", "careful", "cart", "cat", "dog"], "car", 3) ==> ["car", "card", "care"]
+autocomplete(["dot", "dog", "do", "door"], "do", 10) ==> ["do", "dog", "door", "dot"]
+autocomplete(["apple"], "b", 5) ==> []
+autocomplete(["b", "a", "b", "c"], "", 2) ==> ["a", "b"]
+autocomplete(["zeta", "zebra", "zero"], "ze", 2) ==> ["zebra", "zero"]
+```
+
+<details>
+<summary>Solution</summary>
+
+Insert the words into a trie, walk to the prefix node, then go depth first trying letters from a to z, stopping once you have *k* words. Visiting children in order is what makes the output alphabetical. The starter keeps the input order.
+
+<Code title="Autocomplete: solution">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct Node { struct Node *child[26]; int end; } Node;
+
+void insert(Node *t, const char *w) {
+    for (; *w; w++) { Node **c = &t->child[*w - 'a']; if (!*c) *c = calloc(1, sizeof(Node)); t = *c; }
+    t->end = 1;
+}
+int left;
+void dfs(const Node *t, char *buf, int len) {
+    if (!left) return;
+    if (t->end) { buf[len] = 0; printf("%s ", buf); left--; }
+    for (int c = 0; c < 26 && left; c++) if (t->child[c]) { buf[len] = 'a' + c; dfs(t->child[c], buf, len + 1); }
+}
+
+int main(void) {
+    Node *root = calloc(1, sizeof(Node));
+    const char *words[] = {"dot", "dog", "do", "door"};
+    for (int i = 0; i < 4; i++) insert(root, words[i]);
+    char buf[32] = "do";
+    const Node *t = root;
+    for (const char *p = "do"; *p && t; p++) t = t->child[*p - 'a'];
+    left = 10;
+    if (t) dfs(t, buf, 2);
+    printf("\n");
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+using namespace std;
+
+struct Node { map<char, unique_ptr<Node>> child; bool end = false; };   // a std::map visits keys in order
+
+void dfs(const Node* t, string& buf, size_t k, vector<string>& out) {
+    if (out.size() == k) return;
+    if (t->end) out.push_back(buf);
+    for (auto& [ch, c] : t->child) { buf.push_back(ch); dfs(c.get(), buf, k, out); buf.pop_back(); }
+}
+
+int main() {
+    Node root;
+    for (string w : {"dot", "dog", "do", "door"}) {
+        Node* t = &root;
+        for (char ch : w) { auto& c = t->child[ch]; if (!c) c = make_unique<Node>(); t = c.get(); }
+        t->end = true;
+    }
+    string prefix = "do", buf = prefix;
+    const Node* t = &root;
+    for (char ch : prefix) { auto it = t->child.find(ch); t = it == t->child.end() ? nullptr : it->second.get(); if (!t) break; }
+    vector<string> out;
+    if (t) dfs(t, buf, 10, out);
+    for (auto& w : out) printf("%s ", w.c_str());
+    printf("\n");
+}
+```
+
+```python
+def autocomplete(words, prefix, k):
+    root = {}
+    for w in words:
+        t = root
+        for ch in w:
+            t = t.setdefault(ch, {})
+        t["$"] = True                        # "$" marks a word end; it sorts before letters
+    t = root
+    for ch in prefix:
+        t = t.get(ch)
+        if t is None:
+            return []
+    out = []
+    def dfs(t, buf):
+        if len(out) == k:
+            return
+        if "$" in t:
+            out.append(buf)
+        for ch in sorted(c for c in t if c != "$"):
+            dfs(t[ch], buf + ch)
+    dfs(t, prefix)
+    return out
+
+
+print(*autocomplete(["dot", "dog", "do", "door"], "do", 10), "")
+```
+
+```text
+do dog door dot 
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Maximum XOR pair">
+
+Write `max_xor(nums)` returning the largest `a ^ b` over pairs of different positions in the list (0 if there are fewer than two numbers). Numbers are below 2²⁴, and there may be 20,000 of them.
+
+```python
+def max_xor(nums):
+    best = 0
+    for i in range(len(nums)):
+        for j in range(i + 1, len(nums)):
+            best = max(best, nums[i] ^ nums[j])
+    return best
+```
+
+```python
+max_xor([3, 10, 5, 25, 2, 8]) ==> 28
+max_xor([0]) ==> 0
+max_xor([8, 1]) ==> 9
+max_xor([7, 7]) ==> 0
+max_xor([]) ==> 0
+from itertools import accumulate
+v = [x >> 8 for x in accumulate(range(20000), lambda x, _: (x * 1103515245 + 12345) % 2147483648, initial=1)][1:]
+max_xor(v) ==> 8388607
+```
+
+<details>
+<summary>Solution</summary>
+
+Insert numbers into a binary trie, most significant bit first. Before inserting each number, walk the trie greedily choosing the opposite bit wherever possible. O(*n* × 24). The starter tries all 200 million pairs.
+
+<Code title="Maximum XOR pair: solution">
+
+```c
+#include <stdio.h>
+
+int child[64 * 24 + 1][2], used;
+
+int main(void) {
+    int a[] = {8, 1, 3, 10, 5, 25, 2}, n = 7, best = 0;
+    used = 1; child[0][0] = child[0][1] = -1;
+    for (int i = 0; i < n; i++) {
+        if (i) {
+            int t = 0, r = 0;
+            for (int b = 23; b >= 0; b--) {
+                int want = !((a[i] >> b) & 1);
+                if (child[t][want] >= 0) { r |= 1 << b; t = child[t][want]; } else t = child[t][!want];
+            }
+            if (r > best) best = r;
+        }
+        int t = 0;
+        for (int b = 23; b >= 0; b--) {
+            int bit = (a[i] >> b) & 1;
+            if (child[t][bit] < 0) { child[used][0] = child[used][1] = -1; child[t][bit] = used++; }
+            t = child[t][bit];
+        }
+    }
+    printf("%d\n", best);
+    return 0;
+}
+```
+
+```cpp
+#include <array>
+#include <cstdio>
+#include <vector>
+
+int max_xor(const std::vector<int>& a) {
+    std::vector<std::array<int, 2>> child{{-1, -1}};
+    int best = 0;
+    for (size_t i = 0; i < a.size(); i++) {
+        if (i) {
+            int t = 0, r = 0;
+            for (int b = 23; b >= 0; b--) {
+                int want = !((a[i] >> b) & 1);
+                if (child[t][want] >= 0) { r |= 1 << b; t = child[t][want]; } else t = child[t][!want];
+            }
+            best = std::max(best, r);
+        }
+        int t = 0;
+        for (int b = 23; b >= 0; b--) {
+            int bit = (a[i] >> b) & 1;
+            if (child[t][bit] < 0) { child[t][bit] = child.size(); child.push_back({-1, -1}); }
+            t = child[t][bit];
+        }
+    }
+    return best;
+}
+
+int main() { printf("%d\n", max_xor({8, 1, 3, 10, 5, 25, 2})); }
+```
+
+```python
+def max_xor(nums):
+    child, best = [[-1, -1]], 0
+    for i, x in enumerate(nums):
+        if i:
+            t, r = 0, 0
+            for b in range(23, -1, -1):
+                want = 1 - ((x >> b) & 1)
+                if child[t][want] >= 0:
+                    r |= 1 << b
+                    t = child[t][want]
+                else:
+                    t = child[t][1 - want]
+            best = max(best, r)
+        t = 0
+        for b in range(23, -1, -1):
+            bit = (x >> b) & 1
+            if child[t][bit] < 0:
+                child[t][bit] = len(child)
+                child.append([-1, -1])
+            t = child[t][bit]
+    return best
+
+
+print(max_xor([8, 1, 3, 10, 5, 25, 2]))
+```
+
+```text
+28
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'Looking up a word of length L in a trie holding n words costs', o:['O(log n)','O(L)','O(n)','O(L log n)'], a:1, w:'One step per character, independent of how many words are stored.'},
+{q:'What does a node in a trie represent?', o:['a whole word','a prefix: the letters on the path from the root','one letter wherever it appears','a hash bucket'], a:1, w:'An end-of-word flag says whether that prefix is also a stored word.'},
+{q:'How do you count the words starting with "pre" in O(3)?', o:['count leaves under the node','store a pass count in every node and read it at the "pre" node','scan all words','it cannot be done'], a:1, w:'Insert adds 1 to the pass count of every node it walks through.'},
+{q:'In the XOR trie, why choose the opposite bit at each level?', o:['to keep the trie balanced','a 1 in a higher bit outweighs all lower bits together','to save memory','opposite bits are always present'], a:1, w:'Greedy from the top bit gives the largest possible XOR.'},
+{q:'When is a hash set a better choice than a trie?', o:['for prefix counting','for autocomplete','when you only need exact-match lookups','for longest common prefix'], a:2, w:'Same speed for membership, less memory, simpler.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Longest common prefix.** How does a trie find the longest prefix shared by all words in a list?
+
+<details>
+<summary>Answer</summary>
+
+Insert them all, then walk from the root while the current node has exactly one child and isn't the end of a word. The letters walked form the answer. (Without a trie: sort the words and compare only the first and last.)
+
+</details>
+
+**2. Memory.** A trie of 100,000 English words with 26-slot arrays uses far more memory than the words themselves. Estimate why, and name two fixes.
+
+<details>
+<summary>Answer</summary>
+
+Such a trie might have around 250,000 nodes, each with 26 pointers of 8 bytes: about 52 MB, against roughly 1 MB of text. Most slots are empty. Fixes: store children in a small sorted list or hash map; compress single-child chains (radix tree); or use a DAWG (a trie with shared suffixes merged).
+
+</details>
+
+**3. Wildcard search.** Support `search("c.t")` where `.` matches any letter. How does the trie help?
+
+<details>
+<summary>Answer</summary>
+
+Walk letter by letter; at a `.`, try every existing child recursively. Branches without a matching path are cut immediately, so you explore only prefixes that exist, not every word.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+The last stop on the Trees line turns things around: instead of building trees one insert at a time, it rebuilds a whole tree from its traversals, writes a tree to a string and reads it back, and builds a perfectly balanced tree from sorted data in one pass.

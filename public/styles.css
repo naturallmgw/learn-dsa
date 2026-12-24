@@ -279,6 +279,7 @@ pre.astro-code{margin:0;padding:14px 16px;overflow-x:auto;font:14px/1.55 var(--m
 .v-edge.hi{stroke:var(--lc,var(--acc));stroke-width:4}
 .v-edge.hot{stroke:#f59f00;stroke-width:4}
 .v-edge.ok{stroke:var(--ok);stroke-width:4}
+.v-edge.bad{stroke:var(--bad);stroke-width:4}
 .v-edge.dim{opacity:.3}
 .v-arr{fill:var(--mut)}
 

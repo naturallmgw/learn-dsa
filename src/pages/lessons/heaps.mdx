@@ -1,0 +1,813 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Heaps and priority queues"
+module: e7
+meta: about 60 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "A priority queue answers one question fast: what's the smallest (or most urgent) item right now? A binary heap does it with nothing but an array. Each parent is no larger than its children, the tree is complete so it packs into the array with no gaps, and adding or removing an item moves one value up or down a single path: O(log n). Building a heap from n items takes only O(n), and repeatedly removing the top gives heap sort."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>A tree that lives in an array
+
+<Fig name="e7-heap" wide caption="<b>Left:</b> a min-heap after pushing 5, 3, 8, 1, 9, 2, 7. Every parent is ≤ its children, so the minimum is at the root. <b>Right:</b> the same heap as an array, level by level. Pushing 2 put it at the end (index 5), then it swapped with its parent 8 and stopped below 1: sift up. Siblings are not ordered with each other, only parent against child." />
+
+Three ideas carry this stop:
+
+1. **The heap property is weaker than sorted order.** A parent is ≤ its children, nothing more. That's enough to find the minimum in O(1), and cheap enough to restore after a change in O(log *n*), because the tree is complete and so has height ⌊log₂ *n*⌋.
+2. **Two repairs: sift up and sift down.** Push appends at the end and swaps the new value up while it's smaller than its parent. Pop moves the last value to the root and swaps it down with its smaller child while it's bigger.
+3. **Building a heap is O(*n*), not O(*n* log *n*).** Sift down every non-leaf, from the last one back to the root. Half the nodes are leaves and do nothing, a quarter move at most one level, an eighth two levels… The sum is under *n*.
+
+## <span class="sec-tag">The idea</span>Push, pop, heapify
+
+### Index arithmetic
+
+Same as the array layout from the first stop: children of *i* at 2*i* + 1 and 2*i* + 2, parent at (*i* − 1) / 2. The heap is always complete, so the array has no gaps and its length is the heap's size.
+
+### Push: sift up
+
+```text
+push(x): a.append(x); i = last index
+         while i > 0 and a[parent(i)] > a[i]: swap them; i = parent(i)
+```
+
+### Pop: sift down
+
+```text
+pop():   top = a[0]; a[0] = a.pop_last()
+         i = 0
+         loop: m = the smallest of a[i], a[left], a[right]
+               if m is i: stop
+               swap a[i] and a[m]; i = m
+         return top
+```
+
+### Heapify in O(n)
+
+```text
+for i from n/2 − 1 down to 0: sift_down(i)
+```
+
+A node at height *h* above the leaves can move down at most *h* levels, and there are about *n* / 2ʰ⁺¹ such nodes. The total, Σ *h* · *n* / 2ʰ⁺¹, is at most *n*. Program 2 counts the swaps.
+
+### Heap sort
+
+Build a **max**-heap in the array. Swap the root (the largest) with the last element, shrink the heap by one and sift the new root down. Repeat. The array fills with sorted values from the back: O(*n* log *n*) time, O(1) extra space, but not stable, and its jumping around the array makes it slower in practice than a good quicksort or merge sort.
+
+### Priority queues in the libraries
+
+- **C++**: `std::priority_queue<T>` is a **max**-heap; for a min-heap use `priority_queue<T, vector<T>, greater<T>>`. `std::make_heap`, `push_heap` and `pop_heap` work on a plain vector.
+- **Python**: `heapq` turns a list into a **min**-heap: `heappush`, `heappop`, `heapify`, `heapreplace`, plus `nlargest` and `nsmallest`. For a max-heap, push negated values or `(−priority, item)` tuples.
+- **C**: none in the standard library; the 40 lines in program 1 are what people write.
+
+<Callout kind="core" title="Ties and payloads">
+Store pairs (priority, item). When priorities tie, the comparison falls through to the item, which may not be comparable (two dicts in Python raise an error). The usual fix is a third field, an increasing counter: (priority, counter, item). It also makes equal priorities come out first-in, first-out.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Sift up and sift down
+
+<Viz kind="heap" args="5 3 8 1 9 2 7 pop pop" caption="Numbers are pushed; each pop removes the minimum. Orange is the value moving; the array underneath shows the same heap. Try 9 8 7 6 5 4 3 2 1 to see every push travel to the root." />
+
+## <span class="sec-tag">The code</span>A binary heap from scratch
+
+<Code title="1. A min-heap: push, pop and peek">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+typedef struct { int *a; int n, cap; } Heap;
+
+void swap(int *x, int *y) { int t = *x; *x = *y; *y = t; }
+
+void push(Heap *h, int x) {
+    if (h->n == h->cap) { h->cap = h->cap ? 2 * h->cap : 8; h->a = realloc(h->a, sizeof(int) * h->cap); }
+    int i = h->n++;
+    h->a[i] = x;
+    while (i > 0 && h->a[(i - 1) / 2] > h->a[i]) { swap(&h->a[i], &h->a[(i - 1) / 2]); i = (i - 1) / 2; }   // sift up
+}
+
+void sift_down(int *a, int n, int i) {
+    for (;;) {
+        int l = 2 * i + 1, m = i;
+        if (l < n && a[l] < a[m]) m = l;
+        if (l + 1 < n && a[l + 1] < a[m]) m = l + 1;
+        if (m == i) return;
+        swap(&a[i], &a[m]);
+        i = m;
+    }
+}
+
+int pop(Heap *h) {
+    int top = h->a[0];
+    h->a[0] = h->a[--h->n];                         // last value to the root
+    sift_down(h->a, h->n, 0);
+    return top;
+}
+
+void show(const Heap *h) { printf("["); for (int i = 0; i < h->n; i++) printf(i ? " %d" : "%d", h->a[i]); printf("]"); }
+
+int main(void) {
+    Heap h = {NULL, 0, 0};
+    int xs[] = {5, 3, 8, 1, 9, 2, 7};
+    for (int i = 0; i < 7; i++) { push(&h, xs[i]); printf("push %d: ", xs[i]); show(&h); printf("\n"); }
+    printf("peek: %d\n", h.a[0]);
+    printf("pop: %d  ", pop(&h)); show(&h); printf("\n");
+    printf("pop: %d  ", pop(&h)); show(&h); printf("\n");
+    printf("rest in order:");
+    while (h.n) printf(" %d", pop(&h));
+    printf("\n");
+    // C has no standard priority queue, so the "library" line reuses this heap
+    int tasks[] = {5, 3, 8, 1, 9, 2, 7};
+    for (int i = 0; i < 7; i++) push(&h, tasks[i]);
+    printf("library heap pops:");
+    while (h.n) printf(" %d", pop(&h));
+    printf("\n");
+    free(h.a);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <functional>
+#include <queue>
+#include <utility>
+#include <vector>
+using namespace std;
+
+class Heap {
+    vector<int> a;
+public:
+    void push(int x) {
+        a.push_back(x);
+        size_t i = a.size() - 1;
+        while (i > 0 && a[(i - 1) / 2] > a[i]) { swap(a[i], a[(i - 1) / 2]); i = (i - 1) / 2; }
+    }
+    int pop() {
+        int top = a[0];
+        a[0] = a.back();
+        a.pop_back();
+        size_t i = 0, n = a.size();
+        for (;;) {
+            size_t l = 2 * i + 1, m = i;
+            if (l < n && a[l] < a[m]) m = l;
+            if (l + 1 < n && a[l + 1] < a[m]) m = l + 1;
+            if (m == i) break;
+            swap(a[i], a[m]);
+            i = m;
+        }
+        return top;
+    }
+    int peek() const { return a[0]; }
+    bool empty() const { return a.empty(); }
+    void show() const { printf("["); for (size_t i = 0; i < a.size(); i++) printf(i ? " %d" : "%d", a[i]); printf("]"); }
+};
+
+int main() {
+    Heap h;
+    for (int x : {5, 3, 8, 1, 9, 2, 7}) { h.push(x); printf("push %d: ", x); h.show(); printf("\n"); }
+    printf("peek: %d\n", h.peek());
+    printf("pop: %d  ", h.pop()); h.show(); printf("\n");
+    printf("pop: %d  ", h.pop()); h.show(); printf("\n");
+    printf("rest in order:");
+    while (!h.empty()) printf(" %d", h.pop());
+    printf("\n");
+    priority_queue<int, vector<int>, greater<int>> pq;   // greater<> makes it a min-heap
+    for (int x : {5, 3, 8, 1, 9, 2, 7}) pq.push(x);
+    printf("library heap pops:");
+    while (!pq.empty()) { printf(" %d", pq.top()); pq.pop(); }
+    printf("\n");
+}
+```
+
+```python
+import heapq
+
+
+class Heap:
+    def __init__(self):
+        self.a = []
+
+    def push(self, x):
+        a = self.a
+        a.append(x)
+        i = len(a) - 1
+        while i > 0 and a[(i - 1) // 2] > a[i]:          # sift up
+            a[i], a[(i - 1) // 2] = a[(i - 1) // 2], a[i]
+            i = (i - 1) // 2
+
+    def pop(self):
+        a = self.a
+        top, last = a[0], a.pop()
+        if a:
+            a[0] = last
+            i, n = 0, len(a)
+            while True:                                   # sift down
+                l, m = 2 * i + 1, i
+                if l < n and a[l] < a[m]:
+                    m = l
+                if l + 1 < n and a[l + 1] < a[m]:
+                    m = l + 1
+                if m == i:
+                    break
+                a[i], a[m] = a[m], a[i]
+                i = m
+        return top
+
+    def show(self):
+        return "[" + " ".join(map(str, self.a)) + "]"
+
+
+h = Heap()
+for x in [5, 3, 8, 1, 9, 2, 7]:
+    h.push(x)
+    print(f"push {x}: {h.show()}")
+print("peek:", h.a[0])
+print(f"pop: {h.pop()}  {h.show()}")
+print(f"pop: {h.pop()}  {h.show()}")
+print("rest in order:", *[h.pop() for _ in range(len(h.a))])
+pq = []
+for x in [5, 3, 8, 1, 9, 2, 7]:
+    heapq.heappush(pq, x)
+print("library heap pops:", *[heapq.heappop(pq) for _ in range(len(pq))])
+```
+
+```text
+push 5: [5]
+push 3: [3 5]
+push 8: [3 5 8]
+push 1: [1 3 8 5]
+push 9: [1 3 8 5 9]
+push 2: [1 3 2 5 9 8]
+push 7: [1 3 2 5 9 8 7]
+peek: 1
+pop: 1  [2 3 7 5 9 8]
+pop: 2  [3 5 7 8 9]
+rest in order: 3 5 7 8 9
+library heap pops: 1 2 3 5 7 8 9
+```
+
+</Code>
+
+<Code title="2. Heapify in O(n), counted, and heap sort in place">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+long swaps;
+void swap(int *x, int *y) { int t = *x; *x = *y; *y = t; swaps++; }
+
+void sift_down_min(int *a, int n, int i) {
+    for (;;) {
+        int l = 2 * i + 1, m = i;
+        if (l < n && a[l] < a[m]) m = l;
+        if (l + 1 < n && a[l + 1] < a[m]) m = l + 1;
+        if (m == i) return;
+        swap(&a[i], &a[m]);
+        i = m;
+    }
+}
+void push_min(int *a, int *n, int x) {
+    int i = (*n)++;
+    a[i] = x;
+    while (i > 0 && a[(i - 1) / 2] > a[i]) { swap(&a[i], &a[(i - 1) / 2]); i = (i - 1) / 2; }
+}
+void sift_down_max(int *a, int n, int i) {
+    for (;;) {
+        int l = 2 * i + 1, m = i;
+        if (l < n && a[l] > a[m]) m = l;
+        if (l + 1 < n && a[l + 1] > a[m]) m = l + 1;
+        if (m == i) return;
+        swap(&a[i], &a[m]);
+        i = m;
+    }
+}
+void heap_sort(int *a, int n) {
+    for (int i = n / 2 - 1; i >= 0; i--) sift_down_max(a, n, i);
+    for (int end = n - 1; end > 0; end--) { swap(&a[0], &a[end]); sift_down_max(a, end, 0); }
+}
+int cmp_desc(const void *x, const void *y) { return *(const int *)y - *(const int *)x; }
+
+void compare(const char *what, const int *vals, int n) {
+    int *a = malloc(sizeof(int) * n), *b = malloc(sizeof(int) * n), m = 0;
+    for (int i = 0; i < n; i++) a[i] = vals[i];
+    swaps = 0;
+    for (int i = n / 2 - 1; i >= 0; i--) sift_down_min(a, n, i);
+    long heapify = swaps;
+    swaps = 0;
+    for (int i = 0; i < n; i++) push_min(b, &m, vals[i]);
+    printf("%s: heapify %ld swaps, %d pushes %ld swaps\n", what, heapify, n, swaps);
+    free(a); free(b);
+}
+
+int main(void) {
+    int n = 100000, *vals = malloc(sizeof(int) * n);
+    unsigned long x = 1;
+    for (int i = 0; i < n; i++) { x = (x * 1103515245UL + 12345UL) % 2147483648UL; vals[i] = (int)(x >> 16); }
+    compare("random    ", vals, n);
+    qsort(vals, n, sizeof(int), cmp_desc);          // largest first: every push climbs to the root
+    compare("descending", vals, n);
+
+    int small[] = {5, 3, 8, 1, 9, 2, 7};
+    heap_sort(small, 7);
+    printf("heap sort:");
+    for (int i = 0; i < 7; i++) printf(" %d", small[i]);
+    printf("\n");
+    x = 1;
+    for (int i = 0; i < n; i++) { x = (x * 1103515245UL + 12345UL) % 2147483648UL; vals[i] = (int)(x >> 16); }
+    heap_sort(vals, n);
+    int ok = 1;
+    for (int i = 1; i < n; i++) if (vals[i - 1] > vals[i]) ok = 0;
+    printf("heap sort of %d values: sorted %s, smallest %d, largest %d\n", n, ok ? "yes" : "no", vals[0], vals[n - 1]);
+    free(vals);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <functional>
+#include <string>
+#include <vector>
+using namespace std;
+
+long swaps;
+void sw(int& x, int& y) { swap(x, y); swaps++; }
+
+template <class Less>
+void sift_down(vector<int>& a, size_t n, size_t i, Less less) {   // less(a, b): should a be above b?
+    for (;;) {
+        size_t l = 2 * i + 1, m = i;
+        if (l < n && less(a[l], a[m])) m = l;
+        if (l + 1 < n && less(a[l + 1], a[m])) m = l + 1;
+        if (m == i) return;
+        sw(a[i], a[m]);
+        i = m;
+    }
+}
+
+void compare(const string& what, const vector<int>& vals) {
+    vector<int> a = vals, b;
+    swaps = 0;
+    for (size_t i = a.size() / 2; i-- > 0;) sift_down(a, a.size(), i, less<int>());
+    long heapify = swaps;
+    swaps = 0;
+    for (int v : vals) {
+        b.push_back(v);
+        size_t i = b.size() - 1;
+        while (i > 0 && b[(i - 1) / 2] > b[i]) { sw(b[i], b[(i - 1) / 2]); i = (i - 1) / 2; }
+    }
+    printf("%s: heapify %ld swaps, %zu pushes %ld swaps\n", what.c_str(), heapify, vals.size(), swaps);
+}
+
+void heap_sort(vector<int>& a) {
+    auto gt = greater<int>();                        // a max-heap: bigger values go above
+    for (size_t i = a.size() / 2; i-- > 0;) sift_down(a, a.size(), i, gt);
+    for (size_t end = a.size() - 1; end > 0; end--) { sw(a[0], a[end]); sift_down(a, end, 0, gt); }
+}
+
+vector<int> random_values(int n) {
+    vector<int> v(n);
+    unsigned long x = 1;
+    for (int& e : v) { x = (x * 1103515245UL + 12345UL) % 2147483648UL; e = x >> 16; }
+    return v;
+}
+
+int main() {
+    vector<int> vals = random_values(100000);
+    compare("random    ", vals);
+    sort(vals.rbegin(), vals.rend());
+    compare("descending", vals);
+    vector<int> small{5, 3, 8, 1, 9, 2, 7};
+    heap_sort(small);
+    printf("heap sort:");
+    for (int x : small) printf(" %d", x);
+    printf("\n");
+    vals = random_values(100000);
+    heap_sort(vals);
+    printf("heap sort of %zu values: sorted %s, smallest %d, largest %d\n", vals.size(),
+           is_sorted(vals.begin(), vals.end()) ? "yes" : "no", vals.front(), vals.back());
+}
+```
+
+```python
+swaps = 0
+
+
+def sift_down(a, n, i, above):            # above(x, y): should x sit above y?
+    global swaps
+    while True:
+        l, m = 2 * i + 1, i
+        if l < n and above(a[l], a[m]):
+            m = l
+        if l + 1 < n and above(a[l + 1], a[m]):
+            m = l + 1
+        if m == i:
+            return
+        a[i], a[m] = a[m], a[i]
+        swaps += 1
+        i = m
+
+
+smaller = lambda x, y: x < y
+larger = lambda x, y: x > y
+
+
+def compare(what, vals):
+    global swaps
+    a = list(vals)
+    swaps = 0
+    for i in range(len(a) // 2 - 1, -1, -1):
+        sift_down(a, len(a), i, smaller)
+    heapify = swaps
+    swaps, b = 0, []
+    for v in vals:
+        b.append(v)
+        i = len(b) - 1
+        while i > 0 and b[(i - 1) // 2] > b[i]:
+            b[i], b[(i - 1) // 2] = b[(i - 1) // 2], b[i]
+            swaps += 1
+            i = (i - 1) // 2
+    print(f"{what}: heapify {heapify} swaps, {len(vals)} pushes {swaps} swaps")
+
+
+def heap_sort(a):
+    global swaps
+    n = len(a)
+    for i in range(n // 2 - 1, -1, -1):
+        sift_down(a, n, i, larger)
+    for end in range(n - 1, 0, -1):
+        a[0], a[end] = a[end], a[0]
+        sift_down(a, end, 0, larger)
+
+
+def random_values(n):
+    out, x = [], 1
+    for _ in range(n):
+        x = (x * 1103515245 + 12345) % 2147483648
+        out.append(x >> 16)
+    return out
+
+
+vals = random_values(100000)
+compare("random    ", vals)
+compare("descending", sorted(vals, reverse=True))
+small = [5, 3, 8, 1, 9, 2, 7]
+heap_sort(small)
+print("heap sort:", *small)
+vals = random_values(100000)
+heap_sort(vals)
+ok = all(vals[i - 1] <= vals[i] for i in range(1, len(vals)))
+print(f"heap sort of {len(vals)} values: sorted {'yes' if ok else 'no'}, smallest {vals[0]}, largest {vals[-1]}")
+```
+
+```text
+random    : heapify 74313 swaps, 100000 pushes 128150 swaps
+descending: heapify 99991 swaps, 100000 pushes 1316268 swaps
+heap sort: 1 2 3 5 7 8 9
+heap sort of 100000 values: sorted yes, smallest 0, largest 32767
+```
+
+</Code>
+
+For descending input every push climbs all the way to the root, so pushes cost about *n* log₂ *n* swaps, while heapify stays under *n*. That's why `heapq.heapify` and `std::make_heap` exist: when you have all the items up front, build the heap in one go.
+
+## <span class="sec-tag">Costs at a glance</span>Priority queue operations
+
+| Operation | Binary heap | Sorted array | Balanced BST |
+|---|---|---|---|
+| peek at min | O(1) | O(1) | O(log *n*) |
+| push | O(log *n*) | O(*n*) | O(log *n*) |
+| pop min | O(log *n*) | O(1) from the end | O(log *n*) |
+| build from *n* items | O(*n*) | O(*n* log *n*) | O(*n* log *n*) |
+| find or delete an arbitrary item | O(*n*) | O(log *n*) / O(*n*) | O(log *n*) |
+| extra memory | none beyond the array | none | 2 pointers per item |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="Push with sift up">
+
+The list `h` is a min-heap. Write `heap_push(h, x)` that adds `x` and restores the heap by sifting up (no library calls, no sorting). The tests check the exact array afterwards.
+
+```python
+def heap_push(h, x):
+    h.append(x)
+    h.sort()
+```
+
+```python
+from functools import reduce
+pushed = lambda xs: reduce(lambda h, x: (heap_push(h, x), h)[1], xs, [])
+pushed([5, 3, 8, 1, 9, 2, 7]) ==> [1, 3, 2, 5, 9, 8, 7]
+pushed([3]) ==> [3]
+pushed([4, 4, 1]) ==> [1, 4, 4]
+pushed([9, 8, 7, 6, 5, 4, 3, 2, 1]) ==> [1, 2, 4, 3, 7, 8, 5, 9, 6]
+```
+
+<details>
+<summary>Solution</summary>
+
+Append, then swap with the parent while the parent is larger. Sorting gives a valid heap too, but it costs O(*n* log *n*) per push and produces a different array.
+
+<Code title="Push with sift up: solution">
+
+```c
+#include <stdio.h>
+
+void heap_push(int *h, int *n, int x) {
+    int i = (*n)++;
+    h[i] = x;
+    while (i > 0 && h[(i - 1) / 2] > h[i]) {
+        int p = (i - 1) / 2, t = h[p]; h[p] = h[i]; h[i] = t;
+        i = p;
+    }
+}
+
+int main(void) {
+    int h[16], n = 0;
+    for (int x = 9; x >= 1; x--) heap_push(h, &n, x);
+    for (int i = 0; i < n; i++) printf("%d ", h[i]);
+    printf("\n");
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <utility>
+#include <vector>
+
+void heap_push(std::vector<int>& h, int x) {
+    h.push_back(x);
+    size_t i = h.size() - 1;
+    while (i > 0 && h[(i - 1) / 2] > h[i]) { std::swap(h[i], h[(i - 1) / 2]); i = (i - 1) / 2; }
+}
+
+int main() {
+    std::vector<int> h;
+    for (int x = 9; x >= 1; x--) heap_push(h, x);
+    for (int x : h) printf("%d ", x);
+    printf("\n");
+}
+```
+
+```python
+def heap_push(h, x):
+    h.append(x)
+    i = len(h) - 1
+    while i > 0 and h[(i - 1) // 2] > h[i]:
+        h[i], h[(i - 1) // 2] = h[(i - 1) // 2], h[i]
+        i = (i - 1) // 2
+
+
+h = []
+for x in range(9, 0, -1):
+    heap_push(h, x)
+print(*h, "")
+```
+
+```text
+1 2 4 3 7 8 5 9 6 
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="Is it a heap?">
+
+Write `is_min_heap(a)` returning whether the list satisfies the min-heap property everywhere: `a[i] <= a[2i+1]` and `a[i] <= a[2i+2]` whenever those children exist.
+
+```python
+def is_min_heap(a):
+    return not a or a[0] == min(a)
+```
+
+```python
+is_min_heap([1, 3, 2, 5, 9, 8, 7]) ==> True
+is_min_heap([]) ==> True
+is_min_heap([1, 3, 2, 0]) ==> False
+is_min_heap([1, 2, 3, 4, 5, 6, 7]) ==> True
+is_min_heap([1, 5, 2, 4]) ==> False
+is_min_heap([2, 2, 2]) ==> True
+is_min_heap(list(range(100000)) + [5]) ==> False
+```
+
+<details>
+<summary>Solution</summary>
+
+Check each non-root element against its parent: `a[(i − 1) // 2] <= a[i]` for every *i* ≥ 1. O(*n*). The starter only checks the root, so it accepts 1, 5, 2, 4, where 4 sits below 5.
+
+<Code title="Is it a heap: solution">
+
+```c
+#include <stdio.h>
+
+int is_min_heap(const int *a, int n) {
+    for (int i = 1; i < n; i++) if (a[(i - 1) / 2] > a[i]) return 0;
+    return 1;
+}
+
+int main(void) {
+    int good[] = {1, 3, 2, 5, 9, 8, 7}, bad[] = {1, 5, 2, 4};
+    printf("%d %d\n", is_min_heap(good, 7), is_min_heap(bad, 4));
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <functional>
+#include <vector>
+
+bool is_min_heap(const std::vector<int>& a) {
+    for (size_t i = 1; i < a.size(); i++) if (a[(i - 1) / 2] > a[i]) return false;
+    return true;
+}
+
+int main() {
+    std::vector<int> good{1, 3, 2, 5, 9, 8, 7}, bad{1, 5, 2, 4};
+    printf("%d %d\n", is_min_heap(good), is_min_heap(bad));
+    // the library check: std::is_heap with greater<> means "min-heap"
+    (void)std::is_heap(good.begin(), good.end(), std::greater<int>());
+}
+```
+
+```python
+def is_min_heap(a):
+    return all(a[(i - 1) // 2] <= a[i] for i in range(1, len(a)))
+
+
+print(int(is_min_heap([1, 3, 2, 5, 9, 8, 7])), int(is_min_heap([1, 5, 2, 4])))
+```
+
+```text
+1 0
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Heap sort">
+
+Write `heap_sort(a)` that sorts the list in place in ascending order using a max-heap, and returns it. It must handle 200,000 numbers in well under a second or two.
+
+```python
+def heap_sort(a):
+    n = len(a)
+    for end in range(n - 1, 0, -1):
+        big = 0
+        for i in range(1, end + 1):
+            if a[i] > a[big]:
+                big = i
+        a[big], a[end] = a[end], a[big]
+    return a
+```
+
+```python
+heap_sort([5, 3, 8, 1, 9, 2, 7]) ==> [1, 2, 3, 5, 7, 8, 9]
+heap_sort([]) ==> []
+heap_sort([2, 1]) ==> [1, 2]
+heap_sort([4, 4, 1, 4]) ==> [1, 4, 4, 4]
+big = [(i * 7919) % 200003 for i in range(200000)]
+heap_sort(list(big)) == sorted(big) ==> True
+```
+
+<details>
+<summary>Solution</summary>
+
+Heapify into a max-heap, then repeatedly swap the root to the end and sift down in the shrinking prefix. O(*n* log *n*). The starter is selection sort: it finds the maximum by scanning, O(*n*²), about 20 billion steps for the big test.
+
+<Code title="Heap sort: solution">
+
+```c
+#include <stdio.h>
+
+void sift_down(int *a, int n, int i) {
+    for (;;) {
+        int l = 2 * i + 1, m = i;
+        if (l < n && a[l] > a[m]) m = l;
+        if (l + 1 < n && a[l + 1] > a[m]) m = l + 1;
+        if (m == i) return;
+        int t = a[i]; a[i] = a[m]; a[m] = t;
+        i = m;
+    }
+}
+void heap_sort(int *a, int n) {
+    for (int i = n / 2 - 1; i >= 0; i--) sift_down(a, n, i);
+    for (int end = n - 1; end > 0; end--) { int t = a[0]; a[0] = a[end]; a[end] = t; sift_down(a, end, 0); }
+}
+
+int main(void) {
+    int a[] = {4, 4, 1, 4, 9, 0, -3};
+    heap_sort(a, 7);
+    for (int i = 0; i < 7; i++) printf("%d ", a[i]);
+    printf("\n");
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <vector>
+
+int main() {
+    std::vector<int> a{4, 4, 1, 4, 9, 0, -3};
+    std::make_heap(a.begin(), a.end());              // the library's heapify (a max-heap)
+    std::sort_heap(a.begin(), a.end());              // repeated pop_heap: heap sort
+    for (int x : a) printf("%d ", x);
+    printf("\n");
+}
+```
+
+```python
+def heap_sort(a):
+    def sift_down(i, n):
+        while True:
+            l, m = 2 * i + 1, i
+            if l < n and a[l] > a[m]:
+                m = l
+            if l + 1 < n and a[l + 1] > a[m]:
+                m = l + 1
+            if m == i:
+                return
+            a[i], a[m] = a[m], a[i]
+            i = m
+    n = len(a)
+    for i in range(n // 2 - 1, -1, -1):
+        sift_down(i, n)
+    for end in range(n - 1, 0, -1):
+        a[0], a[end] = a[end], a[0]
+        sift_down(0, end)
+    return a
+
+
+print(*heap_sort([4, 4, 1, 4, 9, 0, -3]), "")
+```
+
+```text
+-3 0 1 4 4 4 9 
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'In a min-heap, where can the largest value be?', o:['at the root','at index 1 or 2','in any leaf','always at the last index'], a:2, w:'Anything below it would have to be larger, so it has no children: it is a leaf, but which leaf is not fixed.'},
+{q:'What does pop do right after removing the root?', o:['moves the smaller child up','moves the last element to the root and sifts it down','re-sorts the array','rebuilds the heap from scratch'], a:1, w:'That keeps the tree complete; one sift down repairs the order in O(log n).'},
+{q:'Building a heap from n items with heapify costs', o:['O(log n)','O(n)','O(n log n)','O(n^2)'], a:1, w:'Most nodes are near the bottom and move very little; the sum is under n swaps.'},
+{q:'std::priority_queue<int> in C++ is by default a', o:['min-heap','max-heap','sorted vector','balanced tree'], a:1, w:'top() is the largest; pass greater<int> as the comparator for a min-heap.'},
+{q:'Why push (priority, counter, item) instead of (priority, item) in Python?', o:['it is faster','ties then never compare items, and equal priorities come out in insertion order','heapq requires three fields','to make it a max-heap'], a:1, w:'Items may not be comparable, and the counter makes the order stable.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Decrease key.** Dijkstra's algorithm (Graphs line) needs to lower an item's priority while it's in the heap. What does the heap need to know, and what does the operation do?
+
+<details>
+<summary>Answer</summary>
+
+It needs each item's current index, kept in a separate map and updated on every swap. Then set the new, smaller priority and sift up from that index: O(log *n*). The popular shortcut skips this: push a new (priority, item) pair and, when popping, ignore pairs whose priority is out of date ("lazy deletion").
+
+</details>
+
+**2. d-ary heaps.** A 4-ary heap gives each node four children. What happens to the height, to push and to pop?
+
+<details>
+<summary>Answer</summary>
+
+Height drops to log₄ *n*, half of log₂ *n*. Push (sift up) gets cheaper: fewer levels, one comparison each. Pop (sift down) compares four children per level, so about 4 log₄ *n* = 2 log₂ *n* comparisons, a bit more than a binary heap. Useful when pushes (or decrease-keys) outnumber pops, and the wider nodes are friendlier to caches.
+
+</details>
+
+**3. Merge two heaps.** How fast can you merge two binary heaps of sizes *m* and *n*?
+
+<details>
+<summary>Answer</summary>
+
+Concatenate the arrays and heapify: O(*m* + *n*). Pushing one into the other costs O(*m* log(*m* + *n*)). Structures built for fast merging exist (leftist, binomial and pairing heaps), but they need pointers.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+The next stop puts heaps to work: the top *k* items of a stream, merging *k* sorted lists, a running median kept by two heaps facing each other, and scheduling jobs by deadline.

@@ -1,0 +1,843 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Recursive tree problems"
+module: e3
+meta: about 60 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "Most tree questions have the same shape: ask each subtree a question, then combine the two answers at the node. The skill is choosing what each call returns. This stop works through the classics (height and balance, diameter, maximum path sum, path sums, mirror images and the lowest common ancestor) and shows the trick that unlocks the harder ones: return one thing to your parent while updating a separate best answer on the side."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>Answers flow up, context flows down
+
+<Fig name="e3-flow" wide caption="<b>Left:</b> the diameter (longest path between any two nodes, counted in edges). Each node returns its height to its parent (green numbers), and while it's there it checks the path that bends through it: left height + right height. The best bend here is at node 2: 3 + 3 = 6 edges, longer than anything through the root (4 + 1 = 5). <b>Right:</b> path sums pass the running total <i>down</i> to the children instead." />
+
+Three ideas carry this stop:
+
+1. **Postorder: combine the children's answers.** Height, size, balance and subtree sums are all "ask left, ask right, combine". Each node is handled once: O(*n*).
+2. **Return one thing, track another.** For the diameter, a path that bends at a node can't be extended upward, so the node *returns* its height (the part a parent can use) but *updates* a global best with left + right. Maximum path sum works the same way.
+3. **Preorder: carry context down.** A root-to-node sum, the path so far or the current depth is passed as an argument. Combined with a hash map of prefix sums (from the Linear line), it counts downward paths with a given sum in O(*n*).
+
+## <span class="sec-tag">The idea</span>Six classics
+
+### Height and balance in one pass
+
+A tree is **height-balanced** if at every node the two subtree heights differ by at most 1. Computing height separately at every node costs O(*n* log *n*) or O(*n*²). Instead, return the height, or −1 as a signal meaning "already unbalanced below", and check the difference on the way up. One pass, O(*n*).
+
+### Diameter
+
+```text
+h(t): if t is empty: return 0
+      l = h(t.left); r = h(t.right)
+      best = max(best, l + r)        # path bending at t, in edges
+      return 1 + max(l, r)           # what the parent can extend
+```
+
+### Maximum path sum
+
+Values can be negative. A path is any sequence of connected nodes (at least one). At each node, take each child's best downward gain, but clamp it at 0 (a negative branch is better left off). Update `best` with `val + left gain + right gain`; return `val + max(left gain, right gain)`.
+
+### Path sums
+
+- **Root-to-leaf paths with sum *s***: preorder, pushing each value on a path list and popping it on the way back (backtracking).
+- **Any downward path with sum *s***: keep a count of prefix sums seen on the current root path. At a node with running sum *p*, the number of paths ending here is the count of *p* − *s*. Add *p* to the map before recursing, remove it after.
+
+### Mirror
+
+Swap every node's children (any order works, as long as every node is visited). Two trees are mirrors of each other if their roots match, and left of one mirrors right of the other, recursively. A tree is **symmetric** if it mirrors itself.
+
+### Lowest common ancestor (LCA)
+
+The LCA of *p* and *q* is the deepest node that has both below it (a node counts as below itself). Recursively: if the current node is *p* or *q*, return it. Otherwise ask both sides. If both report something, this node is the LCA; otherwise pass up whichever side reported. O(*n*), one pass. (In a search tree you can do better: go left if both are smaller, right if both are larger, otherwise stop.)
+
+<Callout kind="core" title="The recipe">
+Write down what a call must return so that the parent can finish its own job. If the final answer needs more than that (a path that bends, a count across the whole tree), keep it in a variable outside the recursion, or return a small tuple such as (height, best).
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Heights going up, the best bend on the side
+
+<Viz kind="diameter" args="1 2 3 4 5 # # 6 # # 7 8" caption="Postorder: each node gets its children's heights, records the bend left + right, and returns 1 + the larger one. The best bend so far is shown in the message. Try 1 2 3 4 5 6 7 or a chain like 1 2 # 3 # 4." />
+
+## <span class="sec-tag">The code</span>Return values and side results
+
+<Code title="1. Balance, diameter and maximum path sum, each in one pass">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+#define NONE -1000000
+typedef struct Node { int val; struct Node *left, *right; } Node;
+
+Node *build(const int *v, int n) {
+    if (!n || v[0] == NONE) return NULL;
+    Node **q = malloc(sizeof(Node *) * n), *nodes = calloc(n, sizeof(Node));
+    int head = 0, tail = 0, i = 1, used = 0;
+    Node *root = &nodes[used++]; root->val = v[0]; q[tail++] = root;
+    while (head < tail && i < n) {
+        Node *cur = q[head++];
+        if (i < n && v[i] != NONE) { cur->left = &nodes[used++]; cur->left->val = v[i]; q[tail++] = cur->left; }
+        i++;
+        if (i < n && v[i] != NONE) { cur->right = &nodes[used++]; cur->right->val = v[i]; q[tail++] = cur->right; }
+        i++;
+    }
+    free(q);
+    return root;                                  // all nodes live in one block: free(root) frees the tree
+}
+
+int checked_height(const Node *t) {                // -1 means "unbalanced somewhere below"
+    if (!t) return 0;
+    int l = checked_height(t->left), r = checked_height(t->right);
+    if (l < 0 || r < 0 || abs(l - r) > 1) return -1;
+    return 1 + (l > r ? l : r);
+}
+
+int height_and_diameter(const Node *t, int *best) {
+    if (!t) return 0;
+    int l = height_and_diameter(t->left, best), r = height_and_diameter(t->right, best);
+    if (l + r > *best) *best = l + r;              // path bending here, in edges
+    return 1 + (l > r ? l : r);
+}
+
+int gain(const Node *t, int *best) {               // best downward path sum starting at t
+    if (!t) return 0;
+    int l = gain(t->left, best), r = gain(t->right, best);
+    if (l < 0) l = 0;
+    if (r < 0) r = 0;
+    if (t->val + l + r > *best) *best = t->val + l + r;
+    return t->val + (l > r ? l : r);
+}
+
+void report(const char *name, const int *v, int n) {
+    Node *t = build(v, n);
+    int diam = 0, best = -2147483647;
+    height_and_diameter(t, &diam);
+    gain(t, &best);
+    printf("%-8s balanced %-3s diameter %d, max path sum %d\n", name, checked_height(t) >= 0 ? "yes" : "no", diam, best);
+    free(t);
+}
+
+int main(void) {
+    int a[] = {1, 2, 3, 4, 5, NONE, NONE, 6, NONE, NONE, 7, 8};
+    int b[] = {-10, 9, 20, NONE, NONE, 15, 7};
+    int c[] = {1, 2, 2, 3, 3, NONE, NONE, 4, 4};
+    int d[] = {-3, -1, -2};
+    report("bent", a, 12);
+    report("classic", b, 7);
+    report("lopsided", c, 9);
+    report("negative", d, 3);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <climits>
+#include <cstdio>
+#include <deque>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+using namespace std;
+
+struct Node { int val; Node *left = nullptr, *right = nullptr; };
+
+struct Tree {                                      // owns its nodes in a deque, so pointers stay valid
+    deque<Node> store;
+    Node* root = nullptr;
+    explicit Tree(const vector<optional<int>>& v) {
+        if (v.empty() || !v[0]) return;
+        root = &store.emplace_back(Node{*v[0]});
+        deque<Node*> q{root};
+        for (size_t i = 1; !q.empty() && i < v.size();) {
+            Node* cur = q.front(); q.pop_front();
+            if (i < v.size() && v[i]) { cur->left = &store.emplace_back(Node{*v[i]}); q.push_back(cur->left); }
+            i++;
+            if (i < v.size() && v[i]) { cur->right = &store.emplace_back(Node{*v[i]}); q.push_back(cur->right); }
+            i++;
+        }
+    }
+};
+
+int checked_height(const Node* t) {
+    if (!t) return 0;
+    int l = checked_height(t->left), r = checked_height(t->right);
+    if (l < 0 || r < 0 || abs(l - r) > 1) return -1;
+    return 1 + max(l, r);
+}
+
+pair<int, int> height_diameter(const Node* t) {    // returns (height, best diameter inside)
+    if (!t) return {0, 0};
+    auto [lh, ld] = height_diameter(t->left);
+    auto [rh, rd] = height_diameter(t->right);
+    return {1 + max(lh, rh), max({ld, rd, lh + rh})};
+}
+
+pair<int, int> gain_best(const Node* t) {          // (best downward gain, best path anywhere inside)
+    if (!t) return {0, INT_MIN};
+    auto [lg, lb] = gain_best(t->left);
+    auto [rg, rb] = gain_best(t->right);
+    lg = max(lg, 0); rg = max(rg, 0);
+    return {t->val + max(lg, rg), max({lb, rb, t->val + lg + rg})};
+}
+
+void report(const string& name, const vector<optional<int>>& v) {
+    Tree t(v);
+    printf("%-8s balanced %-3s diameter %d, max path sum %d\n", name.c_str(), checked_height(t.root) >= 0 ? "yes" : "no",
+           height_diameter(t.root).second, gain_best(t.root).second);
+}
+
+int main() {
+    report("bent", {1, 2, 3, 4, 5, nullopt, nullopt, 6, nullopt, nullopt, 7, 8});
+    report("classic", {-10, 9, 20, nullopt, nullopt, 15, 7});
+    report("lopsided", {1, 2, 2, 3, 3, nullopt, nullopt, 4, 4});
+    report("negative", {-3, -1, -2});
+}
+```
+
+```python
+from collections import deque
+
+
+class Node:
+    def __init__(self, val, left=None, right=None):
+        self.val, self.left, self.right = val, left, right
+
+
+def build(vals):
+    if not vals or vals[0] is None:
+        return None
+    root = Node(vals[0])
+    q, i = deque([root]), 1
+    while q and i < len(vals):
+        cur = q.popleft()
+        if i < len(vals) and vals[i] is not None:
+            cur.left = Node(vals[i]); q.append(cur.left)
+        i += 1
+        if i < len(vals) and vals[i] is not None:
+            cur.right = Node(vals[i]); q.append(cur.right)
+        i += 1
+    return root
+
+
+def checked_height(t):                       # -1 means unbalanced below
+    if not t:
+        return 0
+    l, r = checked_height(t.left), checked_height(t.right)
+    if l < 0 or r < 0 or abs(l - r) > 1:
+        return -1
+    return 1 + max(l, r)
+
+
+def diameter(root):
+    best = 0
+    def h(t):
+        nonlocal best
+        if not t:
+            return 0
+        l, r = h(t.left), h(t.right)
+        best = max(best, l + r)
+        return 1 + max(l, r)
+    h(root)
+    return best
+
+
+def max_path_sum(root):
+    best = float("-inf")
+    def gain(t):
+        nonlocal best
+        if not t:
+            return 0
+        l, r = max(gain(t.left), 0), max(gain(t.right), 0)
+        best = max(best, t.val + l + r)
+        return t.val + max(l, r)
+    gain(root)
+    return best
+
+
+def report(name, vals):
+    t = build(vals)
+    bal = "yes" if checked_height(t) >= 0 else "no"
+    print(f"{name:<8} balanced {bal:<3} diameter {diameter(t)}, max path sum {max_path_sum(t)}")
+
+
+report("bent", [1, 2, 3, 4, 5, None, None, 6, None, None, 7, 8])
+report("classic", [-10, 9, 20, None, None, 15, 7])
+report("lopsided", [1, 2, 2, 3, 3, None, None, 4, 4])
+report("negative", [-3, -1, -2])
+```
+
+```text
+bent     balanced no  diameter 5, max path sum 32
+classic  balanced yes diameter 3, max path sum 42
+lopsided balanced no  diameter 4, max path sum 12
+negative balanced yes diameter 2, max path sum -1
+```
+
+</Code>
+
+C uses a side variable passed by pointer; C++ returns pairs; Python uses `nonlocal`. All three are the same algorithm. Note the "negative" tree: the best path is the single node −1, which is why `best` starts at minus infinity and not 0.
+
+<Code title="2. Context passed down: path sums, prefix-sum counting, mirror and LCA">
+
+```c
+#include <stdio.h>
+
+typedef struct Node { int val; struct Node *left, *right; } Node;
+
+int path[64], plen;
+void leaf_paths(const Node *t, int target, int sum) {
+    if (!t) return;
+    path[plen++] = t->val;
+    sum += t->val;
+    if (!t->left && !t->right && sum == target) {
+        printf("  path:");
+        for (int i = 0; i < plen; i++) printf(" %d", path[i]);
+        printf("\n");
+    }
+    leaf_paths(t->left, target, sum);
+    leaf_paths(t->right, target, sum);
+    plen--;                                        // backtrack
+}
+
+// prefix sums on the current root path; small tree, so a plain array is enough
+int prefix[64], depth;
+int count_paths(const Node *t, int target, int sum) {
+    if (!t) return 0;
+    sum += t->val;
+    int found = 0;
+    for (int i = 0; i < depth; i++) if (sum - prefix[i] == target) found++;   // paths starting below prefix i
+    prefix[depth++] = sum;
+    found += count_paths(t->left, target, sum) + count_paths(t->right, target, sum);
+    depth--;
+    return found;
+}
+
+void mirror(Node *t) { if (!t) return; Node *x = t->left; t->left = t->right; t->right = x; mirror(t->left); mirror(t->right); }
+void pre(const Node *t) { if (t) { printf(" %d", t->val); pre(t->left); pre(t->right); } }
+
+const Node *lca(const Node *t, int p, int q) {
+    if (!t || t->val == p || t->val == q) return t;
+    const Node *l = lca(t->left, p, q), *r = lca(t->right, p, q);
+    return l && r ? t : l ? l : r;
+}
+
+int main(void) {
+    Node n3b = {3, NULL, NULL}, nm2 = {-2, NULL, NULL}, n1 = {1, NULL, NULL}, n11 = {11, NULL, NULL};
+    Node n3 = {3, &n3b, &nm2}, n2 = {2, NULL, &n1}, n5 = {5, &n3, &n2}, nm3 = {-3, NULL, &n11};
+    Node root = {10, &n5, &nm3};
+    printf("root-to-leaf paths summing to 18:\n");
+    leaf_paths(&root, 18, 0);
+    prefix[0] = 0; depth = 1;                      // the empty prefix
+    printf("downward paths summing to 8: %d\n", count_paths(&root, 8, 0));
+    printf("lca(3, 1) = %d, lca(-2, 3) = %d, lca(11, 5) = %d\n", lca(&root, 3, 1)->val, lca(&root, -2, 3)->val, lca(&root, 11, 5)->val);
+    printf("preorder:"); pre(&root); printf("\n");
+    mirror(&root);
+    printf("mirrored:"); pre(&root); printf("\n");
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <unordered_map>
+#include <vector>
+using namespace std;
+
+struct Node { int val; Node *left = nullptr, *right = nullptr; };
+
+void leaf_paths(const Node* t, int target, vector<int>& path) {
+    if (!t) return;
+    path.push_back(t->val);
+    target -= t->val;
+    if (!t->left && !t->right && target == 0) {
+        printf("  path:");
+        for (int x : path) printf(" %d", x);
+        printf("\n");
+    }
+    leaf_paths(t->left, target, path);
+    leaf_paths(t->right, target, path);
+    path.pop_back();
+}
+
+int count_paths(const Node* t, int target, long long sum, unordered_map<long long, int>& seen) {
+    if (!t) return 0;
+    sum += t->val;
+    int found = seen.count(sum - target) ? seen[sum - target] : 0;
+    seen[sum]++;
+    found += count_paths(t->left, target, sum, seen) + count_paths(t->right, target, sum, seen);
+    seen[sum]--;                                   // leave the path: forget this prefix
+    return found;
+}
+
+void mirror(Node* t) { if (!t) return; swap(t->left, t->right); mirror(t->left); mirror(t->right); }
+void pre(const Node* t) { if (t) { printf(" %d", t->val); pre(t->left); pre(t->right); } }
+
+const Node* lca(const Node* t, int p, int q) {
+    if (!t || t->val == p || t->val == q) return t;
+    const Node *l = lca(t->left, p, q), *r = lca(t->right, p, q);
+    return l && r ? t : l ? l : r;
+}
+
+int main() {
+    Node n3b{3}, nm2{-2}, n1{1}, n11{11};
+    Node n3{3, &n3b, &nm2}, n2{2, nullptr, &n1}, n5{5, &n3, &n2}, nm3{-3, nullptr, &n11};
+    Node root{10, &n5, &nm3};
+    printf("root-to-leaf paths summing to 18:\n");
+    vector<int> path;
+    leaf_paths(&root, 18, path);
+    unordered_map<long long, int> seen{{0, 1}};
+    printf("downward paths summing to 8: %d\n", count_paths(&root, 8, 0, seen));
+    printf("lca(3, 1) = %d, lca(-2, 3) = %d, lca(11, 5) = %d\n", lca(&root, 3, 1)->val, lca(&root, -2, 3)->val, lca(&root, 11, 5)->val);
+    printf("preorder:"); pre(&root); printf("\n");
+    mirror(&root);
+    printf("mirrored:"); pre(&root); printf("\n");
+}
+```
+
+```python
+from collections import Counter
+
+
+class Node:
+    def __init__(self, val, left=None, right=None):
+        self.val, self.left, self.right = val, left, right
+
+
+def leaf_paths(t, target, path):
+    if not t:
+        return
+    path.append(t.val)
+    if not t.left and not t.right and sum(path) == target:
+        print("  path:", *path)
+    leaf_paths(t.left, target, path)
+    leaf_paths(t.right, target, path)
+    path.pop()
+
+
+def count_paths(root, target):
+    seen = Counter({0: 1})
+    def go(t, s):
+        if not t:
+            return 0
+        s += t.val
+        found = seen[s - target]
+        seen[s] += 1
+        found += go(t.left, s) + go(t.right, s)
+        seen[s] -= 1
+        return found
+    return go(root, 0)
+
+
+def mirror(t):
+    if t:
+        t.left, t.right = t.right, t.left
+        mirror(t.left)
+        mirror(t.right)
+
+
+def pre(t):
+    return [t.val] + pre(t.left) + pre(t.right) if t else []
+
+
+def lca(t, p, q):
+    if not t or t.val in (p, q):
+        return t
+    l, r = lca(t.left, p, q), lca(t.right, p, q)
+    return t if l and r else l or r
+
+
+root = Node(10, Node(5, Node(3, Node(3), Node(-2)), Node(2, None, Node(1))), Node(-3, None, Node(11)))
+print("root-to-leaf paths summing to 18:")
+leaf_paths(root, 18, [])
+print("downward paths summing to 8:", count_paths(root, 8))
+print(f"lca(3, 1) = {lca(root, 3, 1).val}, lca(-2, 3) = {lca(root, -2, 3).val}, lca(11, 5) = {lca(root, 11, 5).val}")
+print("preorder:", *pre(root))
+mirror(root)
+print("mirrored:", *pre(root))
+```
+
+```text
+root-to-leaf paths summing to 18:
+  path: 10 5 2 1
+  path: 10 -3 11
+downward paths summing to 8: 3
+lca(3, 1) = 5, lca(-2, 3) = 3, lca(11, 5) = 10
+preorder: 10 5 3 3 -2 2 1 -3 11
+mirrored: 10 -3 11 5 2 1 3 -2 3
+```
+
+</Code>
+
+The three downward paths summing to 8 are 5 → 3, 5 → 2 → 1 and −3 → 11. In `lca(3, 1)` both 3s are fine: the search stops at the first node with value 3, which is the upper one.
+
+## <span class="sec-tag">Costs at a glance</span>One pass each
+
+| Problem | Time | Extra memory | Pattern |
+|---|---|---|---|
+| height, size, balance | O(*n*) | O(*h*) | postorder, return a number (or −1 as a flag) |
+| diameter, max path sum | O(*n*) | O(*h*) | return a height/gain, update a best on the side |
+| root-to-leaf path sums | O(*n* · *h*) to print paths | O(*h*) | preorder with backtracking |
+| downward path count | O(*n*) | O(*h*) | prefix sums in a hash map |
+| mirror, symmetric | O(*n*) | O(*h*) | any order |
+| LCA in a binary tree | O(*n*) | O(*h*) | postorder, pass up what you found |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="Diameter">
+
+Write `diameter(root)` returning the number of edges on the longest path between any two nodes (0 for an empty tree or a single node).
+
+```python
+def diameter(root):
+    def h(t):
+        return 1 + max(h(t.left), h(t.right)) if t else 0
+    return h(root.left) + h(root.right) if root else 0
+```
+
+```python
+exec("class Node:\n    def __init__(s, v, l=None, r=None): s.val, s.left, s.right = v, l, r\ndef build(vals):\n    if not vals or vals[0] is None: return None\n    root = Node(vals[0]); q = [root]; i = 1\n    for n in q:\n        if i < len(vals) and vals[i] is not None: n.left = Node(vals[i]); q.append(n.left)\n        i += 1\n        if i < len(vals) and vals[i] is not None: n.right = Node(vals[i]); q.append(n.right)\n        i += 1\n    return root")
+diameter(build([1, 2, 3, 4, 5])) ==> 3
+diameter(build([1, 2])) ==> 1
+diameter(build([])) ==> 0
+diameter(build([1, 2, None, 3, 4, 5, None, None, 6, 7, None, None, 8])) ==> 6
+diameter(build([1, 2, 3, 4, None, None, 5, 6, None, None, 7, 8, None, None, 9])) ==> 8
+```
+
+<details>
+<summary>Solution</summary>
+
+The longest path may bend at any node, not only the root, so check left + right at every node while returning heights. The starter only checks the bend at the root, which fails when the root has one tall side.
+
+<Code title="Diameter: solution">
+
+```c
+#include <stdio.h>
+
+typedef struct Node { int val; struct Node *left, *right; } Node;
+
+int h(const Node *t, int *best) {
+    if (!t) return 0;
+    int l = h(t->left, best), r = h(t->right, best);
+    if (l + r > *best) *best = l + r;
+    return 1 + (l > r ? l : r);
+}
+
+int main(void) {
+    // root 1 has only a left child; the long path bends below it
+    Node n8 = {8, NULL, NULL}, n7 = {7, NULL, NULL}, n6 = {6, NULL, &n8}, n5 = {5, &n7, NULL};
+    Node n3 = {3, &n5, NULL}, n4 = {4, NULL, &n6}, n2 = {2, &n3, &n4}, n1 = {1, &n2, NULL};
+    int best = 0;
+    h(&n1, &best);
+    printf("%d\n", best);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+
+struct Node { int val; Node *left = nullptr, *right = nullptr; };
+
+int h(const Node* t, int& best) {
+    if (!t) return 0;
+    int l = h(t->left, best), r = h(t->right, best);
+    best = std::max(best, l + r);
+    return 1 + std::max(l, r);
+}
+
+int main() {
+    Node n8{8}, n7{7}, n6{6, nullptr, &n8}, n5{5, &n7};
+    Node n3{3, &n5}, n4{4, nullptr, &n6}, n2{2, &n3, &n4}, n1{1, &n2};
+    int best = 0;
+    h(&n1, best);
+    printf("%d\n", best);
+}
+```
+
+```python
+class Node:
+    def __init__(self, val, left=None, right=None):
+        self.val, self.left, self.right = val, left, right
+
+
+def diameter(root):
+    best = 0
+    def h(t):
+        nonlocal best
+        if not t:
+            return 0
+        l, r = h(t.left), h(t.right)
+        best = max(best, l + r)
+        return 1 + max(l, r)
+    h(root)
+    return best
+
+
+root = Node(1, Node(2, Node(3, Node(5, Node(7))), Node(4, None, Node(6, None, Node(8)))))
+print(diameter(root))
+```
+
+```text
+6
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="Maximum path sum">
+
+Write `max_path_sum(root)` returning the largest sum of values along any path (at least one node; the path may start and end anywhere but can't revisit a node). The tree is never empty.
+
+```python
+def max_path_sum(root):
+    def down(t):
+        if not t:
+            return 0
+        return t.val + max(down(t.left), down(t.right))
+    return down(root)
+```
+
+```python
+exec("class Node:\n    def __init__(s, v, l=None, r=None): s.val, s.left, s.right = v, l, r\ndef build(vals):\n    if not vals or vals[0] is None: return None\n    root = Node(vals[0]); q = [root]; i = 1\n    for n in q:\n        if i < len(vals) and vals[i] is not None: n.left = Node(vals[i]); q.append(n.left)\n        i += 1\n        if i < len(vals) and vals[i] is not None: n.right = Node(vals[i]); q.append(n.right)\n        i += 1\n    return root")
+max_path_sum(build([1, 2, 3])) ==> 6
+max_path_sum(build([-10, 9, 20, None, None, 15, 7])) ==> 42
+max_path_sum(build([-3])) ==> -3
+max_path_sum(build([2, -1])) ==> 2
+max_path_sum(build([5, 4, 8, 11, None, 13, 4, 7, 2, None, None, None, 1])) ==> 48
+max_path_sum(build([-2, -1, -3])) ==> -1
+```
+
+<details>
+<summary>Solution</summary>
+
+Each node returns its best downward gain (never adding a negative branch) and updates the best bend `val + left + right`. The starter only counts paths that start at the root and go straight down, always taking a branch even when it's negative.
+
+<Code title="Maximum path sum: solution">
+
+```c
+#include <limits.h>
+#include <stdio.h>
+
+typedef struct Node { int val; struct Node *left, *right; } Node;
+
+int gain(const Node *t, int *best) {
+    if (!t) return 0;
+    int l = gain(t->left, best), r = gain(t->right, best);
+    if (l < 0) l = 0;
+    if (r < 0) r = 0;
+    if (t->val + l + r > *best) *best = t->val + l + r;
+    return t->val + (l > r ? l : r);
+}
+
+int main(void) {
+    Node a = {15, NULL, NULL}, b = {7, NULL, NULL}, c = {20, &a, &b}, d = {9, NULL, NULL}, root = {-10, &d, &c};
+    int best = INT_MIN;
+    gain(&root, &best);
+    printf("%d\n", best);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <climits>
+#include <cstdio>
+
+struct Node { int val; Node *left = nullptr, *right = nullptr; };
+
+int gain(const Node* t, int& best) {
+    if (!t) return 0;
+    int l = std::max(gain(t->left, best), 0), r = std::max(gain(t->right, best), 0);
+    best = std::max(best, t->val + l + r);
+    return t->val + std::max(l, r);
+}
+
+int main() {
+    Node a{15}, b{7}, c{20, &a, &b}, d{9}, root{-10, &d, &c};
+    int best = INT_MIN;
+    gain(&root, best);
+    printf("%d\n", best);
+}
+```
+
+```python
+class Node:
+    def __init__(self, val, left=None, right=None):
+        self.val, self.left, self.right = val, left, right
+
+
+def max_path_sum(root):
+    best = float("-inf")
+    def gain(t):
+        nonlocal best
+        if not t:
+            return 0
+        l, r = max(gain(t.left), 0), max(gain(t.right), 0)
+        best = max(best, t.val + l + r)
+        return t.val + max(l, r)
+    gain(root)
+    return best
+
+
+print(max_path_sum(Node(-10, Node(9), Node(20, Node(15), Node(7)))))
+```
+
+```text
+42
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Lowest common ancestor">
+
+Write `lca(root, p, q)` returning the **node** that is the lowest common ancestor of the nodes with values `p` and `q`. Values are distinct and both are in the tree; a node counts as its own ancestor.
+
+```python
+def lca(root, p, q):
+    if root is None:
+        return None
+    if root.val == p or root.val == q:
+        return root
+    left = lca(root.left, p, q)
+    if left:
+        return left
+    return lca(root.right, p, q)
+```
+
+```python
+exec("class Node:\n    def __init__(s, v, l=None, r=None): s.val, s.left, s.right = v, l, r\ndef build(vals):\n    if not vals or vals[0] is None: return None\n    root = Node(vals[0]); q = [root]; i = 1\n    for n in q:\n        if i < len(vals) and vals[i] is not None: n.left = Node(vals[i]); q.append(n.left)\n        i += 1\n        if i < len(vals) and vals[i] is not None: n.right = Node(vals[i]); q.append(n.right)\n        i += 1\n    return root")
+T = build([3, 5, 1, 6, 2, 0, 8, None, None, 7, 4])
+lca(T, 5, 1).val ==> 3
+lca(T, 5, 4).val ==> 5
+lca(T, 7, 8).val ==> 3
+lca(T, 6, 4).val ==> 5
+lca(T, 0, 8).val ==> 1
+lca(build([1, 2]), 1, 2).val ==> 1
+```
+
+<details>
+<summary>Solution</summary>
+
+Search both sides before deciding. If each side reports one of the targets, the current node is where their paths split. The starter returns the first target it finds on the left and never looks right, so it answers 5 instead of 3 for (5, 1).
+
+<Code title="Lowest common ancestor: solution">
+
+```c
+#include <stdio.h>
+
+typedef struct Node { int val; struct Node *left, *right; } Node;
+
+const Node *lca(const Node *t, int p, int q) {
+    if (!t || t->val == p || t->val == q) return t;
+    const Node *l = lca(t->left, p, q), *r = lca(t->right, p, q);
+    return l && r ? t : l ? l : r;
+}
+
+int main(void) {
+    Node n7 = {7, NULL, NULL}, n4 = {4, NULL, NULL}, n6 = {6, NULL, NULL}, n2 = {2, &n7, &n4};
+    Node n0 = {0, NULL, NULL}, n8 = {8, NULL, NULL}, n5 = {5, &n6, &n2}, n1 = {1, &n0, &n8}, root = {3, &n5, &n1};
+    printf("%d %d %d\n", lca(&root, 5, 1)->val, lca(&root, 6, 4)->val, lca(&root, 0, 8)->val);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+
+struct Node { int val; Node *left = nullptr, *right = nullptr; };
+
+const Node* lca(const Node* t, int p, int q) {
+    if (!t || t->val == p || t->val == q) return t;
+    const Node *l = lca(t->left, p, q), *r = lca(t->right, p, q);
+    return l && r ? t : l ? l : r;
+}
+
+int main() {
+    Node n7{7}, n4{4}, n6{6}, n2{2, &n7, &n4}, n0{0}, n8{8}, n5{5, &n6, &n2}, n1{1, &n0, &n8}, root{3, &n5, &n1};
+    printf("%d %d %d\n", lca(&root, 5, 1)->val, lca(&root, 6, 4)->val, lca(&root, 0, 8)->val);
+}
+```
+
+```python
+class Node:
+    def __init__(self, val, left=None, right=None):
+        self.val, self.left, self.right = val, left, right
+
+
+def lca(t, p, q):
+    if not t or t.val in (p, q):
+        return t
+    l, r = lca(t.left, p, q), lca(t.right, p, q)
+    return t if l and r else l or r
+
+
+root = Node(3, Node(5, Node(6), Node(2, Node(7), Node(4))), Node(1, Node(0), Node(8)))
+print(lca(root, 5, 1).val, lca(root, 6, 4).val, lca(root, 0, 8).val)
+```
+
+```text
+3 5 1
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'Why does the diameter recursion return the height rather than the diameter?', o:['heights are smaller numbers','a parent can only extend a straight downward path, not one that bends','it is faster to compute','the diameter is always through the root'], a:1, w:'The bend is recorded on the side; the parent needs the longest straight drop.'},
+{q:'In maximum path sum, what does clamping a child gain at 0 mean?', o:['ignore negative nodes everywhere','leave off a branch that would lower the sum','treat empty trees as 0','nothing, it is a bug'], a:1, w:'Taking a branch with negative total only hurts.'},
+{q:'Checking balance by calling a separate height function at every node of a chain of n nodes costs about', o:['O(n)','O(n log n)','O(n^2)','O(log n)'], a:2, w:'Height of each suffix of the chain: n + (n − 1) + … The one-pass version is O(n).'},
+{q:'Counting downward paths with sum s uses a map of prefix sums. Why remove a prefix after visiting a node subtree?', o:['to save memory','prefixes from a finished branch are not ancestors of nodes in other branches','the map gets too large','it is not needed'], a:1, w:'Only prefixes on the current root path can start a downward path.'},
+{q:'In the LCA recursion, both the left and right calls return a node. What is the answer?', o:['the left one','the right one','the current node','the root'], a:2, w:'p and q lie on different sides, so the current node is the lowest place where both are below.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Count nodes in a complete tree faster.** In a complete tree, the left-edge height and right-edge height of a subtree tell you when it's perfect. How does that give a better-than-O(*n*) count?
+
+<details>
+<summary>Answer</summary>
+
+If the leftmost and rightmost depths of a subtree are equal, it's perfect with 2ʰ − 1 nodes and needs no further visits. Otherwise recurse into both children; at most one of them isn't perfect at each level. That's O(log *n*) levels × O(log *n*) to measure: O(log² *n*).
+
+</details>
+
+**2. Return a tuple.** Rewrite "is balanced" so that it returns (balanced, height) instead of using −1 as a flag. Which do you find clearer?
+
+<details>
+<summary>Answer</summary>
+
+`f(t)` returns `(True, 0)` for empty; otherwise `(bl, hl) = f(left)`, `(br, hr) = f(right)`, and the result is `(bl and br and abs(hl − hr) <= 1, 1 + max(hl, hr))`. The tuple is clearer; the −1 flag saves a little memory and lets you stop early.
+
+</details>
+
+**3. LCA with parent pointers.** If every node knows its parent, how can you find the LCA of two nodes without looking at the rest of the tree?
+
+<details>
+<summary>Answer</summary>
+
+Walk up from both to the root to find their depths, lift the deeper one until both are at the same depth, then walk both up together until they meet. Or treat it like finding where two linked lists join: walk each pointer up and, on reaching the root, jump to the other start; they meet at the LCA.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+So far values could sit anywhere in the tree. The next stop orders them: in a binary search tree everything on the left is smaller and everything on the right is larger, which turns search into following one path from the root.

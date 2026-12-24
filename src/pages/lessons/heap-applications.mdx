@@ -1,0 +1,767 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Heap applications"
+module: e8
+meta: about 60 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "Heaps shine whenever you repeatedly need the best of a changing set. This stop collects the patterns that come up again and again: keeping the top k of a stream with a small heap that throws out the weakest, merging k sorted lists by always taking the smallest head, keeping a running median with two heaps back to back, counting meeting rooms by the earliest finish time, and finding the kth smallest value in a sorted matrix."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>Three shapes of heap problem
+
+<Fig name="e8-patterns" wide caption="<b>Top k:</b> a min-heap of size k is a gatekeeper. Its root is the weakest of the current top k; a newcomer gets in only by beating it. <b>Merge k lists:</b> the heap holds one head from each list; pop the smallest, push the next item from the same list. <b>Running median:</b> a max-heap holds the smaller half and a min-heap the larger half; the median sits on top of one or between the two tops." />
+
+Three ideas carry this stop:
+
+1. **A small heap beats a full sort.** To keep the *k* largest of *n* items, a min-heap of size *k* costs O(*n* log *k*) and O(*k*) memory, and works on a stream you can't store. Sorting everything costs O(*n* log *n*).
+2. **The heap holds the frontier.** When several sorted sources (lists, rows of a matrix, meetings ending) each offer a "next" item, the heap holds one candidate per source, and the global next is its root. Each step is O(log *k*).
+3. **Two heaps keep a split point.** A max-heap of the lower half and a min-heap of the upper half, kept within one item of each other in size, give the median in O(1) and take each new value in O(log *n*).
+
+## <span class="sec-tag">The idea</span>Five patterns
+
+### Top k
+
+For the *k* largest: push each item onto a min-heap; when the heap holds more than *k*, pop the minimum. What's left is the top *k*. For the *k* smallest, mirror it with a max-heap. Python's `heapq.nlargest(k, items, key=…)` does exactly this. When the "score" has ties, decide a tie-break rule up front (here: higher count first, then alphabetical) so the answer is well defined.
+
+### Merge k sorted lists
+
+Push (first value, list number, position) for each non-empty list. Pop the smallest; output it; push the next value from the same list. Total O(*N* log *k*) for *N* values in *k* lists. This is the heart of external sorting (merging sorted runs too big for memory) and of `heapq.merge`.
+
+### Running median
+
+```text
+add(x): if lower is empty or x <= max(lower): push x onto lower (a max-heap)
+        else: push x onto upper (a min-heap)
+        rebalance so that size(lower) is size(upper) or size(upper) + 1
+median: if sizes differ: max(lower), else (max(lower) + min(upper)) / 2
+```
+
+### Meeting rooms (interval scheduling)
+
+Sort meetings by start time. Keep a min-heap of end times for rooms in use. For each meeting, if the earliest-ending room is free by its start, reuse it (pop); then push the new end time. The most rooms ever in the heap is the answer. The same skeleton schedules CPU jobs, assigns servers and simulates events.
+
+### kth smallest in a sorted matrix
+
+Each row is sorted, so treat rows as *k* sorted lists and merge them lazily: pop *k* − 1 times, and the next root is the answer. O(*k* log *r*) for *r* rows. (A binary search on the value range is the other approach, from the Searching line.)
+
+<Callout kind="core" title="Spotting a heap problem">
+Words like "k largest", "k closest", "next earliest", "merge", "median of a stream" or "schedule by deadline" all point at a heap. If you need the best item and the set keeps changing, a heap is usually the answer; if you need items in full sorted order once, just sort.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Two heaps tracking a median
+
+<Viz kind="medians" args="5 15 1 3 8 7 9 10 20 2" caption="The left heap (lower half) is a max-heap; the right heap (upper half) is a min-heap. Each new value joins one side, the sides are rebalanced, and the median is read from the tops. Try 1 2 3 4 5 6 7 8, where every value lands on the upper side first." />
+
+## <span class="sec-tag">The code</span>Patterns in code
+
+<Code title="1. Top k frequent words and merging k sorted lists">
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+typedef struct { char word[16]; int count; } WC;
+
+// "a is worse than b": lower count, or equal count and later in the alphabet
+int worse(const WC *a, const WC *b) { return a->count != b->count ? a->count < b->count : strcmp(a->word, b->word) > 0; }
+
+// a small min-heap of WC ordered by worse(): the root is the weakest of the kept words
+WC heap[16]; int hn;
+void wswap(int i, int j) { WC t = heap[i]; heap[i] = heap[j]; heap[j] = t; }
+void hpush(WC x) { int i = hn++; heap[i] = x; while (i > 0 && worse(&heap[i], &heap[(i - 1) / 2])) { wswap(i, (i - 1) / 2); i = (i - 1) / 2; } }
+WC hpop(void) {
+    WC top = heap[0]; heap[0] = heap[--hn];
+    for (int i = 0;;) {
+        int l = 2 * i + 1, m = i;
+        if (l < hn && worse(&heap[l], &heap[m])) m = l;
+        if (l + 1 < hn && worse(&heap[l + 1], &heap[m])) m = l + 1;
+        if (m == i) break;
+        wswap(i, m); i = m;
+    }
+    return top;
+}
+
+int main(void) {
+    char text[] = "the quick brown fox jumps over the lazy dog the fox sees the dog and the dog sees a fox over a hill";
+    WC counts[32]; int distinct = 0;
+    for (char *w = strtok(text, " "); w; w = strtok(NULL, " ")) {
+        int i = 0;
+        while (i < distinct && strcmp(counts[i].word, w)) i++;
+        if (i == distinct) { strcpy(counts[distinct].word, w); counts[distinct++].count = 0; }
+        counts[i].count++;
+    }
+    int k = 3;
+    for (int i = 0; i < distinct; i++) { hpush(counts[i]); if (hn > k) hpop(); }   // throw out the weakest
+    WC top[3];
+    for (int i = k - 1; i >= 0; i--) top[i] = hpop();                                 // weakest comes out first
+    printf("%d distinct words; top %d:", distinct, k);
+    for (int i = 0; i < k; i++) printf(" %s (%d)", top[i].word, top[i].count);
+    printf("\n");
+
+    // merge k sorted lists with a heap of (value, list) pairs
+    int lists[4][5] = {{1, 4, 7, 10}, {2, 5, 8}, {3, 6, 9, 11, 12}, {0}}, len[4] = {4, 3, 5, 1}, pos[4] = {0};
+    int hv[4], hl[4], m = 0;                         // parallel arrays: heap of (value, list)
+    for (int i = 0; i < 4; i++) {
+        int j = m++; hv[j] = lists[i][0]; hl[j] = i;
+        while (j > 0 && hv[(j - 1) / 2] > hv[j]) { int p = (j - 1) / 2, t = hv[p]; hv[p] = hv[j]; hv[j] = t; t = hl[p]; hl[p] = hl[j]; hl[j] = t; j = p; }
+    }
+    printf("merged:");
+    while (m) {
+        int v = hv[0], l = hl[0];
+        printf(" %d", v);
+        if (++pos[l] < len[l]) hv[0] = lists[l][pos[l]];          // replace the root with the next item
+        else { m--; hv[0] = hv[m]; hl[0] = hl[m]; }               // that list is used up
+        for (int i = 0;;) {
+            int a = 2 * i + 1, s = i;
+            if (a < m && hv[a] < hv[s]) s = a;
+            if (a + 1 < m && hv[a + 1] < hv[s]) s = a + 1;
+            if (s == i) break;
+            int t = hv[s]; hv[s] = hv[i]; hv[i] = t; t = hl[s]; hl[s] = hl[i]; hl[i] = t; i = s;
+        }
+    }
+    printf("\n");
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <map>
+#include <queue>
+#include <sstream>
+#include <string>
+#include <tuple>
+#include <vector>
+using namespace std;
+
+int main() {
+    string text = "the quick brown fox jumps over the lazy dog the fox sees the dog and the dog sees a fox over a hill";
+    map<string, int> count;
+    istringstream in(text);
+    for (string w; in >> w;) count[w]++;
+
+    // cmp(a, b) true when a is "better": the queue's top is then the weakest kept word
+    auto better = [](const pair<int, string>& a, const pair<int, string>& b) {
+        return a.first != b.first ? a.first > b.first : a.second < b.second;
+    };
+    priority_queue<pair<int, string>, vector<pair<int, string>>, decltype(better)> keep(better);
+    size_t k = 3;
+    for (auto& [w, c] : count) { keep.push({c, w}); if (keep.size() > k) keep.pop(); }
+    vector<pair<int, string>> top;
+    while (!keep.empty()) { top.push_back(keep.top()); keep.pop(); }
+    printf("%zu distinct words; top %zu:", count.size(), k);
+    for (auto it = top.rbegin(); it != top.rend(); ++it) printf(" %s (%d)", it->second.c_str(), it->first);
+    printf("\n");
+
+    vector<vector<int>> lists{{1, 4, 7, 10}, {2, 5, 8}, {3, 6, 9, 11, 12}, {0}};
+    using Item = tuple<int, size_t, size_t>;         // value, list, position
+    priority_queue<Item, vector<Item>, greater<Item>> heads;
+    for (size_t i = 0; i < lists.size(); i++) if (!lists[i].empty()) heads.push({lists[i][0], i, 0});
+    printf("merged:");
+    while (!heads.empty()) {
+        auto [v, l, p] = heads.top(); heads.pop();
+        printf(" %d", v);
+        if (p + 1 < lists[l].size()) heads.push({lists[l][p + 1], l, p + 1});
+    }
+    printf("\n");
+}
+```
+
+```python
+import heapq
+from collections import Counter
+
+text = "the quick brown fox jumps over the lazy dog the fox sees the dog and the dog sees a fox over a hill"
+count = Counter(text.split())
+k = 3
+keep = []                                       # min-heap of (count, reversed-alphabet key, word)
+for word, c in count.items():
+    # higher count is better; on a tie, earlier in the alphabet is better.
+    # negating each character code makes later words compare smaller, i.e. weaker
+    heapq.heappush(keep, (c, [-ord(ch) for ch in word] + [0], word))
+    if len(keep) > k:
+        heapq.heappop(keep)                     # throw out the weakest
+top = [heapq.heappop(keep) for _ in range(len(keep))][::-1]
+print(f"{len(count)} distinct words; top {k}:", " ".join(f"{w} ({c})" for c, _, w in top))
+# the one-line version: heapq.nsmallest(k, count, key=lambda w: (-count[w], w))
+
+lists = [[1, 4, 7, 10], [2, 5, 8], [3, 6, 9, 11, 12], [0]]
+heads = [(l[0], i, 0) for i, l in enumerate(lists) if l]
+heapq.heapify(heads)
+out = []
+while heads:
+    v, i, p = heapq.heappop(heads)
+    out.append(v)
+    if p + 1 < len(lists[i]):
+        heapq.heappush(heads, (lists[i][p + 1], i, p + 1))
+print("merged:", *out)
+```
+
+```text
+12 distinct words; top 3: the (5) dog (3) fox (3)
+merged: 0 1 2 3 4 5 6 7 8 9 10 11 12
+```
+
+</Code>
+
+The Python top-k shows the awkward part of tie-breaking with a min-heap: "earlier in the alphabet is better" must become "compares larger", so the word is turned into a list of negated character codes (with a 0 at the end so a shorter prefix like "a" beats "ab"). In practice the commented one-liner with `nsmallest` and a key does the same.
+
+<Code title="2. Running median, meeting rooms and the kth smallest in a sorted matrix">
+
+```c
+#include <stdio.h>
+
+// a tiny binary heap on ints; sign = +1 for a min-heap, -1 for a max-heap
+typedef struct { int a[64], n, sign; } Heap;
+int below(const Heap *h, int x, int y) { return h->sign * x < h->sign * y; }   // should x sit above y?
+void push(Heap *h, int x) {
+    int i = h->n++; h->a[i] = x;
+    while (i > 0 && below(h, h->a[i], h->a[(i - 1) / 2])) { int p = (i - 1) / 2, t = h->a[p]; h->a[p] = h->a[i]; h->a[i] = t; i = p; }
+}
+int pop(Heap *h) {
+    int top = h->a[0]; h->a[0] = h->a[--h->n];
+    for (int i = 0;;) {
+        int l = 2 * i + 1, m = i;
+        if (l < h->n && below(h, h->a[l], h->a[m])) m = l;
+        if (l + 1 < h->n && below(h, h->a[l + 1], h->a[m])) m = l + 1;
+        if (m == i) break;
+        int t = h->a[m]; h->a[m] = h->a[i]; h->a[i] = t; i = m;
+    }
+    return top;
+}
+
+int main(void) {
+    Heap lower = {.sign = -1}, upper = {.sign = 1};
+    int stream[] = {5, 15, 1, 3, 8, 7, 9, 10, 20, 2};
+    printf("medians:");
+    for (int i = 0; i < 10; i++) {
+        int x = stream[i];
+        if (!lower.n || x <= lower.a[0]) push(&lower, x); else push(&upper, x);
+        if (lower.n > upper.n + 1) push(&upper, pop(&lower));
+        else if (upper.n > lower.n) push(&lower, pop(&upper));
+        double med = lower.n > upper.n ? lower.a[0] : (lower.a[0] + upper.a[0]) / 2.0;
+        printf(" %.1f", med);
+    }
+    printf("\n");
+
+    int start[] = {0, 5, 10, 15, 22, 31}, end[] = {30, 10, 25, 20, 40, 35};   // already sorted by start
+    Heap ends = {.sign = 1};
+    int rooms = 0;
+    for (int i = 0; i < 6; i++) {
+        if (ends.n && ends.a[0] <= start[i]) pop(&ends);                    // a room is free again
+        push(&ends, end[i]);
+        if (ends.n > rooms) rooms = ends.n;
+    }
+    printf("meeting rooms needed: %d\n", rooms);
+
+    int M[4][4] = {{1, 5, 9, 10}, {2, 6, 11, 13}, {4, 8, 12, 15}, {7, 14, 16, 18}};
+    int ks[] = {1, 5, 8, 16};
+    for (int q = 0; q < 4; q++) {
+        // heap of codes value*16 + row*4 + col, so a plain int heap can carry the position
+        Heap h = {.sign = 1};
+        for (int r = 0; r < 4; r++) push(&h, M[r][0] * 16 + r * 4);
+        for (int step = 1; step < ks[q]; step++) {
+            int code = pop(&h), r = code % 16 / 4, c = code % 4;
+            if (c + 1 < 4) push(&h, M[r][c + 1] * 16 + r * 4 + c + 1);
+        }
+        printf("k = %2d: %d\n", ks[q], h.a[0] / 16);
+    }
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <functional>
+#include <queue>
+#include <tuple>
+#include <utility>
+#include <vector>
+using namespace std;
+
+int main() {
+    priority_queue<int> lower;                               // max-heap
+    priority_queue<int, vector<int>, greater<int>> upper;    // min-heap
+    printf("medians:");
+    for (int x : {5, 15, 1, 3, 8, 7, 9, 10, 20, 2}) {
+        if (lower.empty() || x <= lower.top()) lower.push(x); else upper.push(x);
+        if (lower.size() > upper.size() + 1) { upper.push(lower.top()); lower.pop(); }
+        else if (upper.size() > lower.size()) { lower.push(upper.top()); upper.pop(); }
+        double med = lower.size() > upper.size() ? lower.top() : (lower.top() + upper.top()) / 2.0;
+        printf(" %.1f", med);
+    }
+    printf("\n");
+
+    vector<pair<int, int>> meetings{{0, 30}, {5, 10}, {15, 20}, {10, 25}, {22, 40}, {31, 35}};
+    sort(meetings.begin(), meetings.end());
+    priority_queue<int, vector<int>, greater<int>> ends;
+    size_t rooms = 0;
+    for (auto [s, e] : meetings) {
+        if (!ends.empty() && ends.top() <= s) ends.pop();
+        ends.push(e);
+        rooms = max(rooms, ends.size());
+    }
+    printf("meeting rooms needed: %zu\n", rooms);
+
+    vector<vector<int>> M{{1, 5, 9, 10}, {2, 6, 11, 13}, {4, 8, 12, 15}, {7, 14, 16, 18}};
+    for (int k : {1, 5, 8, 16}) {
+        using Item = tuple<int, int, int>;
+        priority_queue<Item, vector<Item>, greater<Item>> h;
+        for (int r = 0; r < 4; r++) h.push({M[r][0], r, 0});
+        for (int step = 1; step < k; step++) {
+            auto [v, r, c] = h.top(); h.pop();
+            if (c + 1 < 4) h.push({M[r][c + 1], r, c + 1});
+        }
+        printf("k = %2d: %d\n", k, get<0>(h.top()));
+    }
+}
+```
+
+```python
+import heapq
+
+lower, upper, meds = [], [], []            # lower stores negated values: a max-heap
+for x in [5, 15, 1, 3, 8, 7, 9, 10, 20, 2]:
+    if not lower or x <= -lower[0]:
+        heapq.heappush(lower, -x)
+    else:
+        heapq.heappush(upper, x)
+    if len(lower) > len(upper) + 1:
+        heapq.heappush(upper, -heapq.heappop(lower))
+    elif len(upper) > len(lower):
+        heapq.heappush(lower, -heapq.heappop(upper))
+    med = -lower[0] if len(lower) > len(upper) else (-lower[0] + upper[0]) / 2
+    meds.append(f"{med:.1f}")
+print("medians:", *meds)
+
+meetings = sorted([(0, 30), (5, 10), (15, 20), (10, 25), (22, 40), (31, 35)])
+ends, rooms = [], 0
+for s, e in meetings:
+    if ends and ends[0] <= s:
+        heapq.heappop(ends)
+    heapq.heappush(ends, e)
+    rooms = max(rooms, len(ends))
+print("meeting rooms needed:", rooms)
+
+M = [[1, 5, 9, 10], [2, 6, 11, 13], [4, 8, 12, 15], [7, 14, 16, 18]]
+for k in [1, 5, 8, 16]:
+    h = [(M[r][0], r, 0) for r in range(4)]
+    heapq.heapify(h)
+    for _ in range(k - 1):
+        v, r, c = heapq.heappop(h)
+        if c + 1 < 4:
+            heapq.heappush(h, (M[r][c + 1], r, c + 1))
+    print(f"k = {k:2d}: {h[0][0]}")
+```
+
+```text
+medians: 5.0 10.0 5.0 4.0 5.0 6.0 7.0 7.5 8.0 7.5
+meeting rooms needed: 3
+k =  1: 1
+k =  5: 6
+k =  8: 9
+k = 16: 18
+```
+
+</Code>
+
+The C version packs (value, row, column) into one integer, value × 16 + row × 4 + column, so a plain `int` heap can carry the position along: comparing codes compares values first. It's a handy trick when the extra fields are small.
+
+## <span class="sec-tag">Costs at a glance</span>Heap patterns
+
+| Pattern | Time | Memory |
+|---|---|---|
+| top *k* of *n* | O(*n* log *k*) | O(*k*) |
+| merge *k* lists, *N* items | O(*N* log *k*) | O(*k*) |
+| running median, *n* values | O(log *n*) per value, O(1) per query | O(*n*) |
+| meeting rooms, *n* meetings | O(*n* log *n*) | O(*n*) |
+| *k*th smallest of an *r*-row sorted matrix | O(*r* + *k* log *r*) | O(*r*) |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="The k closest points">
+
+Write `k_closest(points, k)` returning the `k` points (tuples) nearest the origin by ordinary straight-line distance, nearest first; break ties by the point itself (smaller tuple first).
+
+```python
+def k_closest(points, k):
+    return sorted(points, key=lambda p: (abs(p[0]) + abs(p[1]), p))[:k]
+```
+
+```python
+k_closest([(1, 3), (-2, 2), (5, -1), (0, 1), (3, 3), (-1, -1), (2, -2)], 3) ==> [(0, 1), (-1, -1), (-2, 2)]
+k_closest([(3, 0), (2, 2)], 1) ==> [(2, 2)]
+k_closest([(1, 0), (0, 1), (-1, 0)], 2) ==> [(-1, 0), (0, 1)]
+k_closest([(5, 5)], 1) ==> [(5, 5)]
+k_closest([(4, 0), (0, 3), (3, 3), (-3, -2)], 4) ==> [(0, 3), (-3, -2), (4, 0), (3, 3)]
+```
+
+<details>
+<summary>Solution</summary>
+
+Compare x² + y² (no square root needed). `heapq.nsmallest(k, points, key=…)` keeps a heap of size *k*. The starter uses |x| + |y|, which ranks (3, 0) ahead of (2, 2) although (2, 2) is closer.
+
+<Code title="The k closest points: solution">
+
+```c
+#include <stdio.h>
+
+typedef struct { int x, y; } P;
+long d2(P p) { return (long)p.x * p.x + (long)p.y * p.y; }
+int before(P a, P b) { return d2(a) != d2(b) ? d2(a) < d2(b) : a.x != b.x ? a.x < b.x : a.y < b.y; }
+
+int main(void) {
+    P pts[] = {{1, 3}, {-2, 2}, {5, -1}, {0, 1}, {3, 3}, {-1, -1}, {2, -2}};
+    int n = 7, k = 3;
+    // keep the k best in a max-heap by "before": the root is the worst kept point
+    P h[8]; int m = 0;
+    for (int i = 0; i < n; i++) {
+        int j = m++; h[j] = pts[i];
+        while (j > 0 && before(h[(j - 1) / 2], h[j])) { P t = h[j]; h[j] = h[(j - 1) / 2]; h[(j - 1) / 2] = t; j = (j - 1) / 2; }
+        if (m > k) {                                 // drop the worst
+            h[0] = h[--m];
+            for (int a = 0;;) {
+                int l = 2 * a + 1, s = a;
+                if (l < m && before(h[s], h[l])) s = l;
+                if (l + 1 < m && before(h[s], h[l + 1])) s = l + 1;
+                if (s == a) break;
+                P t = h[s]; h[s] = h[a]; h[a] = t; a = s;
+            }
+        }
+    }
+    for (int i = 0; i < m; i++) for (int j = i + 1; j < m; j++) if (before(h[j], h[i])) { P t = h[i]; h[i] = h[j]; h[j] = t; }
+    for (int i = 0; i < m; i++) printf("(%d, %d) ", h[i].x, h[i].y);
+    printf("\n");
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <queue>
+#include <tuple>
+#include <vector>
+
+int main() {
+    std::vector<std::pair<int, int>> pts{{1, 3}, {-2, 2}, {5, -1}, {0, 1}, {3, 3}, {-1, -1}, {2, -2}};
+    size_t k = 3;
+    using Key = std::tuple<long, int, int>;          // distance squared, x, y
+    std::priority_queue<Key> worst;                  // max-heap: the root is the worst kept point
+    for (auto [x, y] : pts) {
+        worst.push({(long)x * x + (long)y * y, x, y});
+        if (worst.size() > k) worst.pop();
+    }
+    std::vector<Key> out;
+    while (!worst.empty()) { out.push_back(worst.top()); worst.pop(); }
+    std::reverse(out.begin(), out.end());
+    for (auto [d, x, y] : out) printf("(%d, %d) ", x, y);
+    printf("\n");
+}
+```
+
+```python
+import heapq
+
+
+def k_closest(points, k):
+    return heapq.nsmallest(k, points, key=lambda p: (p[0] ** 2 + p[1] ** 2, p))
+
+
+print(" ".join(f"({x}, {y})" for x, y in k_closest([(1, 3), (-2, 2), (5, -1), (0, 1), (3, 3), (-1, -1), (2, -2)], 3)), "")
+```
+
+```text
+(0, 1) (-1, -1) (-2, 2) 
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="Merge k sorted lists">
+
+Write `merge_k(lists)` returning one sorted list with every value from the given sorted lists. It must cope with 1,000 lists of 200 values each quickly.
+
+```python
+def merge_k(lists):
+    lists = [list(l) for l in lists]
+    out = []
+    while True:
+        best = None
+        for i, l in enumerate(lists):
+            if l and (best is None or l[0] < lists[best][0]):
+                best = i
+        if best is None:
+            return out
+        out.append(lists[best].pop(0))
+```
+
+```python
+merge_k([[1, 4, 7, 10], [2, 5, 8], [3, 6, 9, 11, 12], [0]]) ==> [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+merge_k([]) ==> []
+merge_k([[], [1], []]) ==> [1]
+merge_k([[1, 1, 2], [1, 3]]) ==> [1, 1, 1, 2, 3]
+many = [list(range(i, 200000, 1000)) for i in range(1000)]
+merge_k(many) == list(range(200000)) ==> True
+```
+
+<details>
+<summary>Solution</summary>
+
+A heap of (value, list, position) for the current head of each list. Each of the *N* values is pushed and popped once: O(*N* log *k*). The starter scans all *k* heads for every output value, O(*N k*), 200 million steps here (and `pop(0)` shifts each list too).
+
+<Code title="Merge k sorted lists: solution">
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    int lists[3][4] = {{1, 1, 2}, {1, 3}, {0, 4, 5, 6}}, len[3] = {3, 2, 4}, pos[3] = {0};
+    int hl[3], m = 0;                               // heap of list numbers, ordered by their current head
+    #define HEAD(l) lists[l][pos[l]]
+    for (int i = 0; i < 3; i++) {
+        int j = m++; hl[j] = i;
+        while (j > 0 && HEAD(hl[(j - 1) / 2]) > HEAD(hl[j])) { int t = hl[j]; hl[j] = hl[(j - 1) / 2]; hl[(j - 1) / 2] = t; j = (j - 1) / 2; }
+    }
+    while (m) {
+        int l = hl[0];
+        printf("%d ", HEAD(l));
+        if (++pos[l] == len[l]) hl[0] = hl[--m];    // list used up: move the last list to the root
+        for (int a = 0;;) {
+            int c = 2 * a + 1, s = a;
+            if (c < m && HEAD(hl[c]) < HEAD(hl[s])) s = c;
+            if (c + 1 < m && HEAD(hl[c + 1]) < HEAD(hl[s])) s = c + 1;
+            if (s == a) break;
+            int t = hl[s]; hl[s] = hl[a]; hl[a] = t; a = s;
+        }
+    }
+    printf("\n");
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <queue>
+#include <tuple>
+#include <vector>
+using namespace std;
+
+vector<int> merge_k(const vector<vector<int>>& lists) {
+    using Item = tuple<int, size_t, size_t>;
+    priority_queue<Item, vector<Item>, greater<Item>> h;
+    for (size_t i = 0; i < lists.size(); i++) if (!lists[i].empty()) h.push({lists[i][0], i, 0});
+    vector<int> out;
+    while (!h.empty()) {
+        auto [v, i, p] = h.top(); h.pop();
+        out.push_back(v);
+        if (p + 1 < lists[i].size()) h.push({lists[i][p + 1], i, p + 1});
+    }
+    return out;
+}
+
+int main() {
+    for (int x : merge_k({{1, 1, 2}, {1, 3}, {0, 4, 5, 6}})) printf("%d ", x);
+    printf("\n");
+}
+```
+
+```python
+import heapq
+
+
+def merge_k(lists):
+    h = [(l[0], i, 0) for i, l in enumerate(lists) if l]
+    heapq.heapify(h)
+    out = []
+    while h:
+        v, i, p = heapq.heappop(h)
+        out.append(v)
+        if p + 1 < len(lists[i]):
+            heapq.heappush(h, (lists[i][p + 1], i, p + 1))
+    return out
+
+
+print(*merge_k([[1, 1, 2], [1, 3], [0, 4, 5, 6]]), "")
+```
+
+```text
+0 1 1 1 2 3 4 5 6 
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Running medians">
+
+Write `medians(stream)` returning, after each value, the median of all values so far (a whole number for an odd count, the average of the two middle values for an even count). It must handle 50,000 values quickly.
+
+```python
+def medians(stream):
+    seen, out = [], []
+    for x in stream:
+        seen.append(x)
+        s = sorted(seen)
+        n = len(s)
+        out.append(s[n // 2] if n % 2 else (s[n // 2 - 1] + s[n // 2]) / 2)
+    return out
+```
+
+```python
+medians([5, 15, 1, 3, 8, 7, 9, 10, 20, 2]) ==> [5, 10.0, 5, 4.0, 5, 6.0, 7, 7.5, 8, 7.5]
+medians([]) ==> []
+medians([4, 4, 4]) ==> [4, 4.0, 4]
+medians([1, 2, 3, 4]) ==> [1, 1.5, 2, 2.5]
+from itertools import accumulate
+big = [x >> 16 for x in accumulate(range(50000), lambda x, _: (x * 1103515245 + 12345) % 2147483648, initial=1)][1:]
+sum(medians(big)) ==> 824891716.0
+medians(big)[-1] ==> 16485.5
+```
+
+<details>
+<summary>Solution</summary>
+
+Two heaps: a max-heap (negated values) for the lower half and a min-heap for the upper half, rebalanced after every value. O(log *n*) per value. The starter re-sorts everything at each step: O(*n*² log *n*) in total.
+
+<Code title="Running medians: solution">
+
+```c
+#include <stdio.h>
+
+typedef struct { int a[64], n, sign; } Heap;     // sign -1: max-heap, +1: min-heap
+int above(const Heap *h, int x, int y) { return h->sign * x < h->sign * y; }
+void push(Heap *h, int x) {
+    int i = h->n++; h->a[i] = x;
+    while (i > 0 && above(h, h->a[i], h->a[(i - 1) / 2])) { int p = (i - 1) / 2, t = h->a[p]; h->a[p] = h->a[i]; h->a[i] = t; i = p; }
+}
+int pop(Heap *h) {
+    int top = h->a[0]; h->a[0] = h->a[--h->n];
+    for (int i = 0;;) {
+        int l = 2 * i + 1, m = i;
+        if (l < h->n && above(h, h->a[l], h->a[m])) m = l;
+        if (l + 1 < h->n && above(h, h->a[l + 1], h->a[m])) m = l + 1;
+        if (m == i) break;
+        int t = h->a[m]; h->a[m] = h->a[i]; h->a[i] = t; i = m;
+    }
+    return top;
+}
+
+int main(void) {
+    Heap lo = {.sign = -1}, hi = {.sign = 1};
+    int xs[] = {1, 2, 3, 4};
+    for (int i = 0; i < 4; i++) {
+        if (!lo.n || xs[i] <= lo.a[0]) push(&lo, xs[i]); else push(&hi, xs[i]);
+        if (lo.n > hi.n + 1) push(&hi, pop(&lo));
+        else if (hi.n > lo.n) push(&lo, pop(&hi));
+        printf("%.1f ", lo.n > hi.n ? lo.a[0] : (lo.a[0] + hi.a[0]) / 2.0);
+    }
+    printf("\n");
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <functional>
+#include <queue>
+#include <vector>
+
+int main() {
+    std::priority_queue<int> lo;
+    std::priority_queue<int, std::vector<int>, std::greater<int>> hi;
+    for (int x : {1, 2, 3, 4}) {
+        if (lo.empty() || x <= lo.top()) lo.push(x); else hi.push(x);
+        if (lo.size() > hi.size() + 1) { hi.push(lo.top()); lo.pop(); }
+        else if (hi.size() > lo.size()) { lo.push(hi.top()); hi.pop(); }
+        printf("%.1f ", lo.size() > hi.size() ? lo.top() : (lo.top() + hi.top()) / 2.0);
+    }
+    printf("\n");
+}
+```
+
+```python
+import heapq
+
+
+def medians(stream):
+    lo, hi, out = [], [], []
+    for x in stream:
+        if not lo or x <= -lo[0]:
+            heapq.heappush(lo, -x)
+        else:
+            heapq.heappush(hi, x)
+        if len(lo) > len(hi) + 1:
+            heapq.heappush(hi, -heapq.heappop(lo))
+        elif len(hi) > len(lo):
+            heapq.heappush(lo, -heapq.heappop(hi))
+        out.append(-lo[0] if len(lo) > len(hi) else (-lo[0] + hi[0]) / 2)
+    return out
+
+
+print(*(f"{m:.1f}" for m in medians([1, 2, 3, 4])), "")
+```
+
+```text
+1.0 1.5 2.0 2.5 
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'To keep the 10 largest values of a long stream, which heap do you keep?', o:['a max-heap of everything','a min-heap of size 10','a max-heap of size 10','two heaps'], a:1, w:'Its root is the smallest of the current top 10, the one a newcomer must beat.'},
+{q:'Merging k sorted lists with N values in total costs', o:['O(N)','O(N log k)','O(N log N)','O(Nk)'], a:1, w:'Each value is pushed and popped once on a heap of at most k items.'},
+{q:'In the two-heap median, which heap is a max-heap?', o:['the one holding the larger half','the one holding the smaller half','both','neither'], a:1, w:'The lower half needs its largest value on top; the upper half its smallest.'},
+{q:'In the meeting-rooms algorithm, what does the heap hold?', o:['start times','end times of meetings currently using a room','meeting lengths','room numbers'], a:1, w:'Its root is the room that frees up earliest.'},
+{q:'Python heapq is a min-heap. How do you get max-heap behaviour for numbers?', o:['heapq.maxheap()','push negated values','sort in reverse','use heapq.nlargest only'], a:1, w:'Negate on the way in and on the way out.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Sliding-window median.** You need the median of every window of *k* consecutive values. What breaks in the two-heap method, and how is it usually fixed?
+
+<details>
+<summary>Answer</summary>
+
+Values must leave as the window slides, and heaps can't delete an arbitrary item cheaply. The common fix is lazy deletion: record outgoing values in a "to delete" counter and discard them when they reach a heap's top, tracking each heap's real size separately. Alternatively use a sorted container (`std::multiset` with an iterator to the middle, or `SortedList`).
+
+</details>
+
+**2. Task scheduler.** Jobs have a deadline and a profit; each takes one day. Which jobs should you do to earn the most?
+
+<details>
+<summary>Answer</summary>
+
+Sort jobs by deadline. Go through them, pushing each profit onto a min-heap; whenever the heap holds more jobs than the current deadline allows, pop the smallest profit. The heap at the end holds the best set. O(*n* log *n*). This kind of "greedy with an exchange" returns on the Paradigms line.
+
+</details>
+
+**3. Top k of a huge file.** A log has a billion lines and you want the 100 most common IP addresses, but the counts don't fit in memory. Outline a plan.
+
+<details>
+<summary>Answer</summary>
+
+Hash each IP into one of, say, 256 bucket files, so every copy of an IP lands in the same file. Count each file in memory with a hash map and keep a size-100 min-heap of (count, IP) across all files. The heap never holds more than 100 entries, and each file fits in memory.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+The next stop leaves numbers for words. A trie stores strings by their letters, one level per character, so looking up a word or every word with a given prefix costs time proportional to the word, not to how many words are stored.

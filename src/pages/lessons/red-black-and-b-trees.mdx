@@ -1,0 +1,1064 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Red-black trees and B-trees"
+module: e6
+meta: about 65 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "Two more ways to keep a search tree balanced. A red-black tree colours each node and keeps every root-to-leaf path with the same number of black nodes; it does less rebalancing than AVL, which is why C++'s std::map, Java's TreeMap and the Linux kernel use it. A B-tree goes the other way: fat nodes holding hundreds of keys, all leaves on one level, so a database can find one row among a billion in three or four disk reads. Underneath, the two are the same idea."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>Red links are glue
+
+<Fig name="e6-rb-btree" wide caption="<b>Top left:</b> a left-leaning red-black tree. <b>Top right:</b> glue each red node to its parent and you get a 2-3 tree, where a node holds one or two keys and every leaf is on the same level. That is why red-black trees stay balanced. <b>Bottom:</b> a B-tree generalises the 2-3 tree to wide nodes: the keys in a node split the key range into slices, one child per slice." />
+
+Three ideas carry this stop:
+
+1. **Red-black rules.** Every node is red or black; the root is black; a red node has no red child; and every path from a node down to an empty spot passes the same number of black nodes (its **black height**). Together these force the longest path to be at most twice the shortest, so the height is at most 2 log₂(*n* + 1).
+2. **A red-black tree is a 2-3 (or 2-3-4) tree in disguise.** Each black node with its red children is one "fat" node. Rotations and colour flips are exactly the splits of a fat node that got too full. The left-leaning variant (LLRB) allows red links only on the left, which cuts the insert code to a few lines.
+3. **B-trees keep the fat nodes.** A B-tree of minimum degree *t* stores between *t* − 1 and 2*t* − 1 sorted keys per node (the root may have fewer). Inserting into a full node splits it and pushes the middle key up; the tree only grows at the root, so all leaves stay at the same depth.
+
+## <span class="sec-tag">The idea</span>Two balancing schemes
+
+### Left-leaning red-black insert
+
+Insert at the bottom as a red node (a new key glued into an existing 2-3 node). Then, on the way back up, three local fixes, in this order:
+
+```text
+if right child is red and left is not:     rotate left       (keep red links on the left)
+if left child and left-left grandchild red: rotate right     (two reds in a row: a 4-node)
+if both children red:                       flip colours     (split the 4-node, send the middle up)
+finally: colour the root black
+```
+
+A colour flip turns the two children black and the node red, passing a red link up a level. That's the 2-3 tree's "split and push the middle key up", done with colours instead of copying keys.
+
+### Red-black compared with AVL
+
+| | AVL | red-black |
+|---|---|---|
+| height bound | 1.44 log₂ *n* | 2 log₂ *n* |
+| rotations per insert | at most 2 | at most 2 (classic version) |
+| rotations per delete | up to O(log *n*) | at most 3 (classic version) |
+| best for | lookups | frequent inserts and deletes |
+
+### B-tree search and insert
+
+**Search**: in each node, binary search the keys; if found, stop, otherwise descend into the child between the two keys that bracket yours. Reads: one per level.
+
+**Insert** (the "split on the way down" version): walk down, and whenever the next node is full (2*t* − 1 keys), split it first: its middle key moves up into the parent, and its two halves become siblings. The parent is never full when you get there, because you split it earlier. When the root itself is full, split it and make a new root: that's the only way the tree gets taller.
+
+### Why disks love B-trees
+
+Reading from a disk or SSD costs about the same for 4 bytes or 4 kilobytes, so the cost that matters is the number of reads. A binary tree of a billion keys is 30 levels deep; a B-tree with 500 keys per node is 4. Databases (PostgreSQL, MySQL's InnoDB, SQLite) and file systems use **B+ trees**: all values live in the leaves, which are linked left to right for fast range scans, and internal nodes hold only keys for routing.
+
+<Callout kind="core" title="Sorted containers in each language">
+C++: `std::map`, `std::set` and their `multi` versions are red-black trees, with `lower_bound`, `upper_bound` and ordered iteration. C: no standard tree; use a library or write one. Python: no built-in sorted tree; `bisect` on a list gives O(log *n*) search but O(*n*) insert, and the third-party `sortedcontainers` package uses a list of sorted lists (B-tree-like) and is fast in practice.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>A B-tree splitting as it grows
+
+<Viz kind="btree" args="10 20 30 40 50 60 70 80 90 25 35 45" caption="A B-tree with minimum degree 2 (nodes hold 1 to 3 keys). Going down, any full node is split before you enter it: its middle key moves up. Watch the root split: that is the only moment the tree gets taller, and every leaf moves down together." />
+
+## <span class="sec-tag">The code</span>A left-leaning red-black tree and a B-tree
+
+<Code title="1. Left-leaning red-black tree: insert, invariant check, heights">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+typedef struct Node { int key; int red; struct Node *left, *right; } Node;
+
+int rotations, flips;
+int is_red(const Node *t) { return t && t->red; }
+
+Node *rot_left(Node *h)  { Node *x = h->right; h->right = x->left; x->left = h; x->red = h->red; h->red = 1; rotations++; return x; }
+Node *rot_right(Node *h) { Node *x = h->left; h->left = x->right; x->right = h; x->red = h->red; h->red = 1; rotations++; return x; }
+void flip(Node *h) { h->red = 1; h->left->red = 0; h->right->red = 0; flips++; }
+
+Node *ins(Node *h, int key) {
+    if (!h) { h = malloc(sizeof *h); h->key = key; h->red = 1; h->left = h->right = NULL; return h; }
+    if (key < h->key) h->left = ins(h->left, key);
+    else if (key > h->key) h->right = ins(h->right, key);
+    if (is_red(h->right) && !is_red(h->left)) h = rot_left(h);
+    if (is_red(h->left) && is_red(h->left->left)) h = rot_right(h);
+    if (is_red(h->left) && is_red(h->right)) flip(h);
+    return h;
+}
+Node *insert(Node *root, int key) { root = ins(root, key); root->red = 0; return root; }
+
+int check(const Node *t) {                          // black height (counting the empty spot), or -1
+    if (!t) return 1;
+    if (is_red(t->right)) return -1;                // left-leaning: no red right links
+    if (t->red && is_red(t->left)) return -1;       // no two reds in a row
+    int l = check(t->left), r = check(t->right);
+    if (l < 0 || r < 0 || l != r) return -1;
+    return l + !t->red;
+}
+int height(const Node *t) { if (!t) return 0; int l = height(t->left), r = height(t->right); return 1 + (l > r ? l : r); }
+int reds(const Node *t) { return t ? t->red + reds(t->left) + reds(t->right) : 0; }
+void pre(const Node *t) { if (t) { printf(" %d%s", t->key, t->red ? "r" : ""); pre(t->left); pre(t->right); } }
+void destroy(Node *t) { if (t) { destroy(t->left); destroy(t->right); free(t); } }
+
+void report(const char *what, const Node *t) {
+    int bh = check(t);
+    printf("%s: height %d, black height %d, red nodes %d, valid %s, rotations %d, flips %d\n",
+           what, height(t), bh - 1, reds(t), bh > 0 ? "yes" : "no", rotations, flips);
+}
+
+int main(void) {
+    Node *t = NULL;
+    int keys[] = {5, 2, 8, 1, 4, 7, 9, 3, 6};
+    for (int i = 0; i < 9; i++) t = insert(t, keys[i]);
+    printf("preorder (r = red):"); pre(t); printf("\n");
+    destroy(t);
+
+    t = NULL; rotations = flips = 0;
+    for (int i = 1; i <= 1000; i++) t = insert(t, i);
+    report("1000 sorted keys", t);
+    destroy(t);
+
+    t = NULL; rotations = flips = 0;
+    char *seen = calloc(100000, 1);
+    unsigned long x = 1;
+    for (int n = 0; n < 1000;) {
+        x = (x * 1103515245UL + 12345UL) % 2147483648UL;
+        int k = (int)((x >> 16) % 100000);
+        if (!seen[k]) { seen[k] = 1; t = insert(t, k); n++; }
+    }
+    report("1000 random keys", t);
+    destroy(t); free(seen);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <memory>
+#include <unordered_set>
+using namespace std;
+
+struct Node {
+    int key;
+    bool red = true;
+    unique_ptr<Node> left, right;
+    explicit Node(int k) : key(k) {}
+};
+using Ptr = unique_ptr<Node>;
+
+int rotations, flips;
+bool is_red(const Ptr& t) { return t && t->red; }
+
+void rot_left(Ptr& h)  { Ptr x = move(h->right); h->right = move(x->left); x->red = h->red; h->red = true; x->left = move(h); h = move(x); rotations++; }
+void rot_right(Ptr& h) { Ptr x = move(h->left); h->left = move(x->right); x->red = h->red; h->red = true; x->right = move(h); h = move(x); rotations++; }
+void flip(Ptr& h) { h->red = true; h->left->red = false; h->right->red = false; flips++; }
+
+void ins(Ptr& h, int key) {
+    if (!h) { h = make_unique<Node>(key); return; }
+    if (key < h->key) ins(h->left, key);
+    else if (key > h->key) ins(h->right, key);
+    if (is_red(h->right) && !is_red(h->left)) rot_left(h);
+    if (is_red(h->left) && is_red(h->left->left)) rot_right(h);
+    if (is_red(h->left) && is_red(h->right)) flip(h);
+}
+void insert(Ptr& root, int key) { ins(root, key); root->red = false; }
+
+int check(const Ptr& t) {
+    if (!t) return 1;
+    if (is_red(t->right)) return -1;
+    if (t->red && is_red(t->left)) return -1;
+    int l = check(t->left), r = check(t->right);
+    if (l < 0 || r < 0 || l != r) return -1;
+    return l + !t->red;
+}
+int height(const Ptr& t) { return t ? 1 + max(height(t->left), height(t->right)) : 0; }
+int reds(const Ptr& t) { return t ? t->red + reds(t->left) + reds(t->right) : 0; }
+void pre(const Ptr& t) { if (t) { printf(" %d%s", t->key, t->red ? "r" : ""); pre(t->left); pre(t->right); } }
+
+void report(const char* what, const Ptr& t) {
+    int bh = check(t);
+    printf("%s: height %d, black height %d, red nodes %d, valid %s, rotations %d, flips %d\n",
+           what, height(t), bh - 1, reds(t), bh > 0 ? "yes" : "no", rotations, flips);
+}
+
+int main() {
+    Ptr t;
+    for (int k : {5, 2, 8, 1, 4, 7, 9, 3, 6}) insert(t, k);
+    printf("preorder (r = red):"); pre(t); printf("\n");
+
+    Ptr sorted; rotations = flips = 0;
+    for (int i = 1; i <= 1000; i++) insert(sorted, i);
+    report("1000 sorted keys", sorted);
+
+    Ptr rnd; rotations = flips = 0;
+    unordered_set<int> seen;
+    unsigned long x = 1;
+    while (seen.size() < 1000) {
+        x = (x * 1103515245UL + 12345UL) % 2147483648UL;
+        int k = (x >> 16) % 100000;
+        if (seen.insert(k).second) insert(rnd, k);
+    }
+    report("1000 random keys", rnd);
+}
+```
+
+```python
+class Node:
+    def __init__(self, key):
+        self.key, self.red, self.left, self.right = key, True, None, None
+
+
+stats = {"rotations": 0, "flips": 0}
+
+
+def is_red(t):
+    return t is not None and t.red
+
+
+def rot_left(h):
+    x = h.right
+    h.right, x.left = x.left, h
+    x.red, h.red = h.red, True
+    stats["rotations"] += 1
+    return x
+
+
+def rot_right(h):
+    x = h.left
+    h.left, x.right = x.right, h
+    x.red, h.red = h.red, True
+    stats["rotations"] += 1
+    return x
+
+
+def flip(h):
+    h.red, h.left.red, h.right.red = True, False, False
+    stats["flips"] += 1
+
+
+def ins(h, key):
+    if not h:
+        return Node(key)
+    if key < h.key:
+        h.left = ins(h.left, key)
+    elif key > h.key:
+        h.right = ins(h.right, key)
+    if is_red(h.right) and not is_red(h.left):
+        h = rot_left(h)
+    if is_red(h.left) and is_red(h.left.left):
+        h = rot_right(h)
+    if is_red(h.left) and is_red(h.right):
+        flip(h)
+    return h
+
+
+def insert(root, key):
+    root = ins(root, key)
+    root.red = False
+    return root
+
+
+def check(t):                       # black height counting the empty spot, or -1
+    if not t:
+        return 1
+    if is_red(t.right) or (t.red and is_red(t.left)):
+        return -1
+    l, r = check(t.left), check(t.right)
+    if l < 0 or r < 0 or l != r:
+        return -1
+    return l + (0 if t.red else 1)
+
+
+def height(t):
+    return 1 + max(height(t.left), height(t.right)) if t else 0
+
+
+def reds(t):
+    return t.red + reds(t.left) + reds(t.right) if t else 0
+
+
+def pre(t):
+    return [f"{t.key}{'r' if t.red else ''}"] + pre(t.left) + pre(t.right) if t else []
+
+
+def report(what, t):
+    bh = check(t)
+    print(f"{what}: height {height(t)}, black height {bh - 1}, red nodes {reds(t)}, "
+          f"valid {'yes' if bh > 0 else 'no'}, rotations {stats['rotations']}, flips {stats['flips']}")
+
+
+t = None
+for k in [5, 2, 8, 1, 4, 7, 9, 3, 6]:
+    t = insert(t, k)
+print("preorder (r = red):", *pre(t))
+
+t, stats["rotations"], stats["flips"] = None, 0, 0
+for i in range(1, 1001):
+    t = insert(t, i)
+report("1000 sorted keys", t)
+
+t, stats["rotations"], stats["flips"] = None, 0, 0
+seen, x = set(), 1
+while len(seen) < 1000:
+    x = (x * 1103515245 + 12345) % 2147483648
+    k = (x >> 16) % 100000
+    if k not in seen:
+        seen.add(k)
+        t = insert(t, k)
+report("1000 random keys", t)
+```
+
+```text
+preorder (r = red): 5 2 1 4 3r 8 7 6r 9
+1000 sorted keys: height 10, black height 9, red nodes 6, valid yes, rotations 991, flips 985
+1000 random keys: height 14, black height 8, red nodes 245, valid yes, rotations 1217, flips 747
+```
+
+</Code>
+
+Random keys give a taller tree here (14) than sorted keys (10), but both are far below the 2 log₂ 1001 ≈ 20 bound. In the sorted run almost every insert rotates and flips, yet the work per insert stays O(log *n*).
+
+<Code title="2. A B-tree with minimum degree 2: insert by splitting, search by levels">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+#define T 2                                         // minimum degree: 1 to 3 keys per node
+typedef struct B { int n, leaf, keys[2 * T - 1]; struct B *kids[2 * T]; } B;
+
+B *new_node(int leaf) { B *b = calloc(1, sizeof *b); b->leaf = leaf; return b; }
+
+void split(B *x, int i) {                           // x->kids[i] is full: move its middle key up into x
+    B *y = x->kids[i], *z = new_node(y->leaf);
+    z->n = T - 1;
+    for (int j = 0; j < T - 1; j++) z->keys[j] = y->keys[j + T];
+    if (!y->leaf) for (int j = 0; j < T; j++) z->kids[j] = y->kids[j + T];
+    for (int j = x->n; j > i; j--) x->kids[j + 1] = x->kids[j];
+    x->kids[i + 1] = z;
+    for (int j = x->n - 1; j >= i; j--) x->keys[j + 1] = x->keys[j];
+    x->keys[i] = y->keys[T - 1];
+    x->n++;
+    y->n = T - 1;
+}
+
+B *insert(B *root, int k) {
+    if (root->n == 2 * T - 1) { B *s = new_node(0); s->kids[0] = root; split(s, 0); root = s; }   // grow at the top
+    B *x = root;
+    while (!x->leaf) {
+        int i = 0;
+        while (i < x->n && k > x->keys[i]) i++;
+        if (x->kids[i]->n == 2 * T - 1) { split(x, i); if (k > x->keys[i]) i++; }   // split before entering
+        x = x->kids[i];
+    }
+    int j = x->n - 1;
+    while (j >= 0 && x->keys[j] > k) { x->keys[j + 1] = x->keys[j]; j--; }
+    x->keys[j + 1] = k;
+    x->n++;
+    return root;
+}
+
+int search(const B *x, int k, int *reads) {
+    for (*reads = 1;; (*reads)++) {
+        int i = 0;
+        while (i < x->n && k > x->keys[i]) i++;
+        if (i < x->n && x->keys[i] == k) return 1;
+        if (x->leaf) return 0;
+        x = x->kids[i];
+    }
+}
+
+void print_levels(B *root) {
+    B *level[64], *next[64];
+    int n = 1;
+    level[0] = root;
+    while (n) {
+        int m = 0;
+        for (int i = 0; i < n; i++) {
+            printf(i ? " [" : "[");
+            for (int j = 0; j < level[i]->n; j++) printf(j ? " %d" : "%d", level[i]->keys[j]);
+            printf("]");
+            if (!level[i]->leaf) for (int j = 0; j <= level[i]->n; j++) next[m++] = level[i]->kids[j];
+        }
+        printf("\n");
+        for (int i = 0; i < m; i++) level[i] = next[i];
+        n = m;
+    }
+}
+
+int worst_levels(long long n, long long t) {        // most levels a B-tree with n keys can have
+    int h = 1;
+    long long p = 1;                                // t^(h-1); the sparsest tree of h levels has 2t^(h-1) - 1 keys
+    while (2 * p * t - 1 <= n) { p *= t; h++; }
+    return h;
+}
+
+int main(void) {
+    B *root = new_node(1);
+    for (int k = 1; k <= 20; k++) root = insert(root, k);
+    print_levels(root);
+    int reads, found = search(root, 13, &reads);
+    printf("search 13: %s after %d reads\n", found ? "found" : "missing", reads);
+    found = search(root, 21, &reads);
+    printf("search 21: %s after %d reads\n", found ? "found" : "missing", reads);
+    long long ns[] = {1000000, 1000000, 1000000, 1000000000};
+    long long ts[] = {2, 50, 500, 500};
+    for (int i = 0; i < 4; i++) printf("n = %lld, t = %lld: at most %d levels\n", ns[i], ts[i], worst_levels(ns[i], ts[i]));
+    return 0;                                       // a short demo: the OS reclaims the nodes
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <memory>
+#include <vector>
+using namespace std;
+
+constexpr int T = 2;
+
+struct B {
+    vector<int> keys;
+    vector<unique_ptr<B>> kids;                     // empty for a leaf
+    bool leaf() const { return kids.empty(); }
+};
+
+void split(B& x, int i) {
+    B& y = *x.kids[i];
+    auto z = make_unique<B>();
+    int mid = y.keys[T - 1];
+    z->keys.assign(y.keys.begin() + T, y.keys.end());
+    y.keys.resize(T - 1);
+    if (!y.leaf()) {
+        for (int j = T; j < 2 * T; j++) z->kids.push_back(move(y.kids[j]));
+        y.kids.resize(T);
+    }
+    x.kids.insert(x.kids.begin() + i + 1, move(z));
+    x.keys.insert(x.keys.begin() + i, mid);
+}
+
+void insert(unique_ptr<B>& root, int k) {
+    if ((int)root->keys.size() == 2 * T - 1) {
+        auto s = make_unique<B>();
+        s->kids.push_back(move(root));
+        split(*s, 0);
+        root = move(s);
+    }
+    B* x = root.get();
+    while (!x->leaf()) {
+        int i = lower_bound(x->keys.begin(), x->keys.end(), k) - x->keys.begin();
+        if ((int)x->kids[i]->keys.size() == 2 * T - 1) { split(*x, i); if (k > x->keys[i]) i++; }
+        x = x->kids[i].get();
+    }
+    x->keys.insert(lower_bound(x->keys.begin(), x->keys.end(), k), k);
+}
+
+pair<bool, int> search(const B* x, int k) {
+    for (int reads = 1;; reads++) {
+        auto it = lower_bound(x->keys.begin(), x->keys.end(), k);
+        if (it != x->keys.end() && *it == k) return {true, reads};
+        if (x->leaf()) return {false, reads};
+        x = x->kids[it - x->keys.begin()].get();
+    }
+}
+
+void print_levels(const B* root) {
+    vector<const B*> level{root};
+    while (!level.empty()) {
+        vector<const B*> next;
+        for (size_t i = 0; i < level.size(); i++) {
+            printf(i ? " [" : "[");
+            for (size_t j = 0; j < level[i]->keys.size(); j++) printf(j ? " %d" : "%d", level[i]->keys[j]);
+            printf("]");
+            for (auto& c : level[i]->kids) next.push_back(c.get());
+        }
+        printf("\n");
+        level = next;
+    }
+}
+
+int worst_levels(long long n, long long t) {
+    int h = 1;
+    long long p = 1;
+    while (2 * p * t - 1 <= n) { p *= t; h++; }
+    return h;
+}
+
+int main() {
+    auto root = make_unique<B>();
+    for (int k = 1; k <= 20; k++) insert(root, k);
+    print_levels(root.get());
+    for (int k : {13, 21}) {
+        auto [found, reads] = search(root.get(), k);
+        printf("search %d: %s after %d reads\n", k, found ? "found" : "missing", reads);
+    }
+    long long ns[] = {1000000, 1000000, 1000000, 1000000000}, ts[] = {2, 50, 500, 500};
+    for (int i = 0; i < 4; i++) printf("n = %lld, t = %lld: at most %d levels\n", ns[i], ts[i], worst_levels(ns[i], ts[i]));
+}
+```
+
+```python
+import bisect
+
+T = 2
+
+
+class B:
+    def __init__(self):
+        self.keys, self.kids = [], []         # no kids means a leaf
+
+
+def split(x, i):
+    y, z = x.kids[i], B()
+    mid = y.keys[T - 1]
+    z.keys, y.keys = y.keys[T:], y.keys[:T - 1]
+    if y.kids:
+        z.kids, y.kids = y.kids[T:], y.kids[:T]
+    x.kids.insert(i + 1, z)
+    x.keys.insert(i, mid)
+
+
+def insert(root, k):
+    if len(root.keys) == 2 * T - 1:          # a full root: the only way to grow taller
+        s = B()
+        s.kids = [root]
+        split(s, 0)
+        root = s
+    x = root
+    while x.kids:
+        i = bisect.bisect_left(x.keys, k)
+        if len(x.kids[i].keys) == 2 * T - 1:
+            split(x, i)
+            if k > x.keys[i]:
+                i += 1
+        x = x.kids[i]
+    bisect.insort(x.keys, k)
+    return root
+
+
+def search(x, k):
+    reads = 1
+    while True:
+        i = bisect.bisect_left(x.keys, k)
+        if i < len(x.keys) and x.keys[i] == k:
+            return True, reads
+        if not x.kids:
+            return False, reads
+        x, reads = x.kids[i], reads + 1
+
+
+def print_levels(root):
+    level = [root]
+    while level:
+        print(" ".join("[" + " ".join(map(str, b.keys)) + "]" for b in level))
+        level = [c for b in level for c in b.kids]
+
+
+def worst_levels(n, t):
+    h, p = 1, 1
+    while 2 * p * t - 1 <= n:
+        p, h = p * t, h + 1
+    return h
+
+
+root = B()
+for k in range(1, 21):
+    root = insert(root, k)
+print_levels(root)
+for k in (13, 21):
+    found, reads = search(root, k)
+    print(f"search {k}: {'found' if found else 'missing'} after {reads} reads")
+for n, t in [(10**6, 2), (10**6, 50), (10**6, 500), (10**9, 500)]:
+    print(f"n = {n}, t = {t}: at most {worst_levels(n, t)} levels")
+```
+
+```text
+[8]
+[4] [12]
+[2] [6] [10] [14 16 18]
+[1] [3] [5] [7] [9] [11] [13] [15] [17] [19 20]
+search 13: found after 4 reads
+search 21: missing after 4 reads
+n = 1000000, t = 2: at most 19 levels
+n = 1000000, t = 50: at most 4 levels
+n = 1000000, t = 500: at most 3 levels
+n = 1000000000, t = 500: at most 4 levels
+```
+
+</Code>
+
+With *t* = 500 (about 4 KB of keys per node), even a billion keys need at most 4 levels, and the top two levels usually stay cached in memory, so a lookup costs one or two real disk reads.
+
+## <span class="sec-tag">Costs at a glance</span>Balanced trees side by side
+
+| | AVL | Red-black | B-tree (degree *t*) |
+|---|---|---|---|
+| height | ≤ 1.44 log₂ *n* | ≤ 2 log₂ *n* | ≤ log_*t* *n* levels |
+| search | O(log *n*) | O(log *n*) | O(log *n*) comparisons, O(log_*t* *n*) node reads |
+| insert / delete | O(log *n*) | O(log *n*) | O(*t* log_*t* *n*) |
+| extra per node | height | 1 colour bit | key count; up to 2*t* children |
+| where you meet it | in-memory indexes | `std::map`, `TreeMap`, Linux scheduler | databases, file systems |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="Check the red-black rules">
+
+Write `rb_ok(root, reds)` where `reds` is the set of values whose nodes are red (all others are black). Return whether: the root is black (an empty tree is fine), no red node has a red child, and every path from the root to an empty spot passes the same number of black nodes. You may assume the keys are already in search-tree order.
+
+```python
+def rb_ok(root, reds):
+    def bh(t):
+        if not t:
+            return 1
+        l, r = bh(t.left), bh(t.right)
+        if l < 0 or r < 0 or l != r:
+            return -1
+        return l + (0 if t.val in reds else 1)
+    return bh(root) > 0
+```
+
+```python
+exec("class Node:\n    def __init__(s, v, l=None, r=None): s.val, s.left, s.right = v, l, r\ndef build(vals):\n    if not vals or vals[0] is None: return None\n    root = Node(vals[0]); q = [root]; i = 1\n    for n in q:\n        if i < len(vals) and vals[i] is not None: n.left = Node(vals[i]); q.append(n.left)\n        i += 1\n        if i < len(vals) and vals[i] is not None: n.right = Node(vals[i]); q.append(n.right)\n        i += 1\n    return root")
+rb_ok(build([5, 2, 8, 1, 4, 7, 9, 3, 6]), {3, 6}) ==> True
+rb_ok(build([5, 2, 8, 1, 4, 7, 9, 3, 6]), set()) ==> False
+rb_ok(build([5, 2, 8, 1, 4, 7, 9]), {2, 8, 1, 4, 7, 9}) ==> False
+rb_ok(build([1]), {1}) ==> False
+rb_ok(build([5, 2, 8, 1]), {1}) ==> True
+rb_ok(build([5, 2, 8, 1]), set()) ==> False
+rb_ok(build([]), set()) ==> True
+```
+
+<details>
+<summary>Solution</summary>
+
+The same height-or-−1 recursion as before, with two more checks: a red node with a red child fails, and the root must be black. The starter only compares black heights, so it accepts a red root and red nodes stacked on red nodes.
+
+<Code title="Check the red-black rules: solution">
+
+```c
+#include <stdio.h>
+
+typedef struct Node { int val, red; struct Node *left, *right; } Node;
+
+int is_red(const Node *t) { return t && t->red; }
+int bh(const Node *t) {
+    if (!t) return 1;
+    if (t->red && (is_red(t->left) || is_red(t->right))) return -1;
+    int l = bh(t->left), r = bh(t->right);
+    if (l < 0 || r < 0 || l != r) return -1;
+    return l + !t->red;
+}
+int rb_ok(const Node *root) { return !is_red(root) && bh(root) > 0; }
+
+int main(void) {
+    // every node below the black root is red: black heights match, but reds touch reds
+    Node a = {1, 1, NULL, NULL}, b = {4, 1, NULL, NULL}, c = {7, 1, NULL, NULL}, d = {9, 1, NULL, NULL};
+    Node l = {2, 1, &a, &b}, r = {8, 1, &c, &d}, root = {5, 0, &l, &r};
+    printf("%d\n", rb_ok(&root));
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+
+struct Node { int val; bool red; Node *left = nullptr, *right = nullptr; };
+
+bool is_red(const Node* t) { return t && t->red; }
+int bh(const Node* t) {
+    if (!t) return 1;
+    if (t->red && (is_red(t->left) || is_red(t->right))) return -1;
+    int l = bh(t->left), r = bh(t->right);
+    if (l < 0 || r < 0 || l != r) return -1;
+    return l + !t->red;
+}
+bool rb_ok(const Node* root) { return !is_red(root) && bh(root) > 0; }
+
+int main() {
+    Node a{1, true}, b{4, true}, c{7, true}, d{9, true};
+    Node l{2, true, &a, &b}, r{8, true, &c, &d}, root{5, false, &l, &r};
+    printf("%d\n", rb_ok(&root));
+}
+```
+
+```python
+class Node:
+    def __init__(self, val, left=None, right=None):
+        self.val, self.left, self.right = val, left, right
+
+
+def rb_ok(root, reds):
+    red = lambda t: t is not None and t.val in reds
+    def bh(t):
+        if not t:
+            return 1
+        if red(t) and (red(t.left) or red(t.right)):
+            return -1
+        l, r = bh(t.left), bh(t.right)
+        if l < 0 or r < 0 or l != r:
+            return -1
+        return l + (0 if red(t) else 1)
+    return not red(root) and bh(root) > 0
+
+
+root = Node(5, Node(2, Node(1), Node(4)), Node(8, Node(7), Node(9)))
+print(int(rb_ok(root, {2, 8, 1, 4, 7, 9})))
+```
+
+```text
+0
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="A left-leaning red-black insert">
+
+Write `insert(root, key)` for a left-leaning red-black tree and return the new root. Use your own node class with fields `val`, `left`, `right` and `red` (a bool): the tests read them. Inserting 1 to 2000 in either order must keep the height at most 22 and the colours valid.
+
+```python
+class RBNode:
+    def __init__(self, val):
+        self.val, self.left, self.right, self.red = val, None, None, False
+
+def insert(root, key):
+    if root is None:
+        return RBNode(key)
+    t = root
+    while True:
+        if key == t.val:
+            return root
+        side = "left" if key < t.val else "right"
+        if getattr(t, side) is None:
+            setattr(t, side, RBNode(key))
+            return root
+        t = getattr(t, side)
+```
+
+```python
+from functools import reduce
+H = lambda t: 1 + max(H(t.left), H(t.right)) if t else 0
+ino = lambda t: ino(t.left) + [t.val] + ino(t.right) if t else []
+isr = lambda t: t is not None and t.red
+bh = lambda t: 1 if t is None else (-1 if isr(t) and (isr(t.left) or isr(t.right)) else (lambda l, r: -1 if l < 0 or l != r else l + (0 if t.red else 1))(bh(t.left), bh(t.right)))
+up = reduce(insert, range(1, 2001), None)
+H(up) <= 22 ==> True
+bh(up) > 0 ==> True
+up.red ==> False
+ino(up) == list(range(1, 2001)) ==> True
+down = reduce(insert, range(2000, 0, -1), None)
+H(down) <= 22 ==> True
+bh(down) > 0 ==> True
+small = reduce(insert, [5, 2, 8, 1, 4, 7, 9, 3, 6, 4], None)
+ino(small) ==> [1, 2, 3, 4, 5, 6, 7, 8, 9]
+bh(small) ==> 4
+```
+
+<details>
+<summary>Solution</summary>
+
+New nodes are red; on the way up, rotate left, rotate right, flip, in that order; then blacken the root. The starter builds a plain search tree with every node black, so sorted keys make a 2000-long chain.
+
+<Code title="A left-leaning red-black insert: solution">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+typedef struct Node { int val, red; struct Node *left, *right; } Node;
+
+int is_red(const Node *t) { return t && t->red; }
+Node *rot_l(Node *h) { Node *x = h->right; h->right = x->left; x->left = h; x->red = h->red; h->red = 1; return x; }
+Node *rot_r(Node *h) { Node *x = h->left; h->left = x->right; x->right = h; x->red = h->red; h->red = 1; return x; }
+
+Node *ins(Node *h, int key) {
+    if (!h) { h = calloc(1, sizeof *h); h->val = key; h->red = 1; return h; }
+    if (key < h->val) h->left = ins(h->left, key);
+    else if (key > h->val) h->right = ins(h->right, key);
+    if (is_red(h->right) && !is_red(h->left)) h = rot_l(h);
+    if (is_red(h->left) && is_red(h->left->left)) h = rot_r(h);
+    if (is_red(h->left) && is_red(h->right)) { h->red = 1; h->left->red = h->right->red = 0; }
+    return h;
+}
+int height(const Node *t) { if (!t) return 0; int l = height(t->left), r = height(t->right); return 1 + (l > r ? l : r); }
+
+int main(void) {
+    Node *root = NULL;
+    for (int k = 1; k <= 2000; k++) { root = ins(root, k); root->red = 0; }
+    printf("%d\n", height(root) <= 22);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <memory>
+
+struct Node {
+    int val;
+    bool red = true;
+    std::unique_ptr<Node> left, right;
+    explicit Node(int v) : val(v) {}
+};
+using Ptr = std::unique_ptr<Node>;
+
+bool is_red(const Ptr& t) { return t && t->red; }
+void rot_l(Ptr& h) { Ptr x = std::move(h->right); h->right = std::move(x->left); x->red = h->red; h->red = true; x->left = std::move(h); h = std::move(x); }
+void rot_r(Ptr& h) { Ptr x = std::move(h->left); h->left = std::move(x->right); x->red = h->red; h->red = true; x->right = std::move(h); h = std::move(x); }
+
+void ins(Ptr& h, int key) {
+    if (!h) { h = std::make_unique<Node>(key); return; }
+    if (key < h->val) ins(h->left, key);
+    else if (key > h->val) ins(h->right, key);
+    if (is_red(h->right) && !is_red(h->left)) rot_l(h);
+    if (is_red(h->left) && is_red(h->left->left)) rot_r(h);
+    if (is_red(h->left) && is_red(h->right)) { h->red = true; h->left->red = h->right->red = false; }
+}
+int height(const Ptr& t) { return t ? 1 + std::max(height(t->left), height(t->right)) : 0; }
+
+int main() {
+    Ptr root;
+    for (int k = 1; k <= 2000; k++) { ins(root, k); root->red = false; }
+    printf("%d\n", height(root) <= 22);
+}
+```
+
+```python
+class RBNode:
+    def __init__(self, val):
+        self.val, self.left, self.right, self.red = val, None, None, True
+
+
+def is_red(t):
+    return t is not None and t.red
+
+
+def rot_l(h):
+    x = h.right
+    h.right, x.left = x.left, h
+    x.red, h.red = h.red, True
+    return x
+
+
+def rot_r(h):
+    x = h.left
+    h.left, x.right = x.right, h
+    x.red, h.red = h.red, True
+    return x
+
+
+def ins(h, key):
+    if h is None:
+        return RBNode(key)
+    if key < h.val:
+        h.left = ins(h.left, key)
+    elif key > h.val:
+        h.right = ins(h.right, key)
+    if is_red(h.right) and not is_red(h.left):
+        h = rot_l(h)
+    if is_red(h.left) and is_red(h.left.left):
+        h = rot_r(h)
+    if is_red(h.left) and is_red(h.right):
+        h.red, h.left.red, h.right.red = True, False, False
+    return h
+
+
+def insert(root, key):
+    root = ins(root, key)
+    root.red = False
+    return root
+
+
+def height(t):
+    return 1 + max(height(t.left), height(t.right)) if t else 0
+
+
+root = None
+for k in range(1, 2001):
+    root = insert(root, k)
+print(int(height(root) <= 22))
+```
+
+```text
+1
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Search a B-tree">
+
+A B-tree node is a dict: `{'keys': [sorted keys], 'kids': [child nodes]}`, with `kids` empty for a leaf and otherwise one longer than `keys`. Write `btree_find(node, key)` returning a pair `(found, reads)`: whether the key is present, and how many nodes you looked at (the root counts as 1).
+
+```python
+def btree_find(node, key):
+    reads = 0
+    while node:
+        reads += 1
+        if key in node['keys']:
+            return (True, reads)
+        if not node['kids']:
+            return (False, reads)
+        node = node['kids'][0]
+```
+
+```python
+D = {'keys': [8], 'kids': [{'keys': [4], 'kids': [{'keys': [2], 'kids': [{'keys': [1], 'kids': []}, {'keys': [3], 'kids': []}]}, {'keys': [6], 'kids': [{'keys': [5], 'kids': []}, {'keys': [7], 'kids': []}]}]}, {'keys': [12], 'kids': [{'keys': [10], 'kids': [{'keys': [9], 'kids': []}, {'keys': [11], 'kids': []}]}, {'keys': [14, 16, 18], 'kids': [{'keys': [13], 'kids': []}, {'keys': [15], 'kids': []}, {'keys': [17], 'kids': []}, {'keys': [19, 20], 'kids': []}]}]}]}
+btree_find(D, 8) ==> (True, 1)
+btree_find(D, 12) ==> (True, 2)
+btree_find(D, 13) ==> (True, 4)
+btree_find(D, 16) ==> (True, 3)
+btree_find(D, 20) ==> (True, 4)
+btree_find(D, 0) ==> (False, 4)
+btree_find(D, 21) ==> (False, 4)
+btree_find(D, 10.5) ==> (False, 4)
+btree_find({'keys': [], 'kids': []}, 5) ==> (False, 1)
+```
+
+<details>
+<summary>Solution</summary>
+
+In each node, find the first key ≥ the target (binary search with `bisect_left`). If it equals the target, stop; otherwise its index is exactly the child to descend into. The starter always descends into the leftmost child.
+
+<Code title="Search a B-tree: solution">
+
+```c
+#include <stdio.h>
+
+typedef struct B { int n, keys[3]; struct B *kids[4]; } B;   // kids[0] == NULL for a leaf
+
+int find(const B *x, int key, int *reads) {
+    for (*reads = 1;; (*reads)++) {
+        int lo = 0, hi = x->n;                      // first index with keys[i] >= key
+        while (lo < hi) { int mid = (lo + hi) / 2; if (x->keys[mid] < key) lo = mid + 1; else hi = mid; }
+        if (lo < x->n && x->keys[lo] == key) return 1;
+        if (!x->kids[0]) return 0;
+        x = x->kids[lo];
+    }
+}
+
+int main(void) {
+    B l1 = {2, {1, 3}, {NULL}}, l2 = {1, {6}, {NULL}}, l3 = {3, {9, 11, 15}, {NULL}}, l4 = {1, {20}, {NULL}};
+    B root = {3, {5, 8, 17}, {&l1, &l2, &l3, &l4}};
+    int reads, found = find(&root, 11, &reads);
+    printf("%d %d\n", found, reads);
+    found = find(&root, 18, &reads);
+    printf("%d %d\n", found, reads);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <utility>
+#include <vector>
+
+struct B { std::vector<int> keys; std::vector<const B*> kids; };
+
+std::pair<bool, int> find(const B* x, int key) {
+    for (int reads = 1;; reads++) {
+        auto it = std::lower_bound(x->keys.begin(), x->keys.end(), key);
+        if (it != x->keys.end() && *it == key) return {true, reads};
+        if (x->kids.empty()) return {false, reads};
+        x = x->kids[it - x->keys.begin()];
+    }
+}
+
+int main() {
+    B l1{{1, 3}, {}}, l2{{6}, {}}, l3{{9, 11, 15}, {}}, l4{{20}, {}};
+    B root{{5, 8, 17}, {&l1, &l2, &l3, &l4}};
+    for (int k : {11, 18}) {
+        auto [found, reads] = find(&root, k);
+        printf("%d %d\n", found, reads);
+    }
+}
+```
+
+```python
+import bisect
+
+
+def btree_find(node, key):
+    reads = 1
+    while True:
+        i = bisect.bisect_left(node["keys"], key)
+        if i < len(node["keys"]) and node["keys"][i] == key:
+            return (True, reads)
+        if not node["kids"]:
+            return (False, reads)
+        node, reads = node["kids"][i], reads + 1
+
+
+leaf = lambda *ks: {"keys": list(ks), "kids": []}
+root = {"keys": [5, 8, 17], "kids": [leaf(1, 3), leaf(6), leaf(9, 11, 15), leaf(20)]}
+for k in (11, 18):
+    found, reads = btree_find(root, k)
+    print(int(found), reads)
+```
+
+```text
+1 2
+0 2
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'Which red-black rule, together with equal black heights, limits the longest path to twice the shortest?', o:['the root is black','a red node has no red child','leaves are black','red nodes lean left'], a:1, w:'Reds can at most alternate with blacks, so a path has at most as many reds as blacks.'},
+{q:'In a 2-3 tree view of a red-black tree, what does a red link mean?', o:['a deleted node','two keys glued into one fat node','a path to a leaf','a rotation in progress'], a:1, w:'The red child and its black parent form one 3-node.'},
+{q:'A B-tree only gets taller when', o:['a leaf splits','the root splits','a key is deleted','a rotation happens'], a:1, w:'Splits push keys up; only a root split adds a level, so all leaves stay level.'},
+{q:'Why do databases prefer B-trees to red-black trees on disk?', o:['B-trees use less memory','each node read brings in hundreds of keys, so far fewer reads are needed','red-black trees cannot be stored on disk','B-trees are simpler'], a:1, w:'The cost on disk is the number of reads, which is the height: log base t instead of log base 2.'},
+{q:'Which C++ standard container is normally implemented as a red-black tree?', o:['std::unordered_map','std::vector','std::map','std::priority_queue'], a:2, w:'std::map and std::set are ordered balanced trees, almost always red-black.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Black height and size.** Show that a red-black subtree with black height *b* (not counting empty spots) has at least 2ᵇ − 1 nodes. Why does that give height ≤ 2 log₂(*n* + 1)?
+
+<details>
+<summary>Answer</summary>
+
+By induction: each child has black height at least *b* − 1, so at least 2ᵇ⁻¹ − 1 nodes each, plus the node itself: 2ᵇ − 1. No red has a red child, so at least half the nodes on any root path are black: *b* ≥ *h* / 2. Then *n* ≥ 2^(*h*/2) − 1, so *h* ≤ 2 log₂(*n* + 1).
+
+</details>
+
+**2. B+ tree range scan.** In a B+ tree, all keys are in the leaves and each leaf points to the next. How does a query "all rows with 100 ≤ key ≤ 200" run?
+
+<details>
+<summary>Answer</summary>
+
+Search down to the leaf that would hold 100 (one read per level), then follow the leaf-to-leaf links, reading keys until one exceeds 200. The cost is the height plus the number of leaves the answer spans; no walking back up the tree.
+
+</details>
+
+**3. Choose a container.** You need a leaderboard: add scores, remove scores, and ask "how many players scored more than *x*?" many times a second. Which structure from this line fits, and in each language what would you reach for?
+
+<details>
+<summary>Answer</summary>
+
+A balanced BST with subtree sizes (an order-statistics tree) answers counts in O(log *n*). C++: GCC's policy-based `tree` with `tree_order_statistics_node_update`, or your own augmented AVL. Python: `sortedcontainers.SortedList` with `bisect_right`. C: write the augmented tree. A Fenwick tree over score values (Range queries line) is another option when scores are small integers.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+Search trees keep everything in order. Often you only care about the smallest (or largest) item, over and over. The next stop's heap gives that in O(log *n*) with a plain array and no pointers at all.

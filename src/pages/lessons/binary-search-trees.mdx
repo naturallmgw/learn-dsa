@@ -1,0 +1,968 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Binary search trees"
+module: e4
+meta: about 60 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "A binary search tree keeps every key in a node's left subtree smaller than the node and every key in its right subtree larger. That one rule turns search into a walk down a single path, keeps the keys in sorted order for free, and lets you insert, delete and find the nearest key without shifting anything. The catch is that the path can be as long as the tree is tall, and a plain BST fed sorted data becomes a linked list."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>Smaller to the left, larger to the right
+
+<Fig name="e4-bst" wide caption="<b>Left:</b> a BST and the search path for 60: compare with 50 (go right), 70 (go left), found. Each step drops one level, so search costs O(height). <b>Middle:</b> deleting 30, which has two children: copy in its successor 35 (the smallest key in its right subtree), then delete 35 from there. <b>Right:</b> the same keys inserted in sorted order form a chain, and every operation becomes O(n)." />
+
+Three ideas carry this stop:
+
+1. **The BST property holds for whole subtrees**, not just children: every key left of a node is smaller, every key right is larger. Inorder traversal therefore lists the keys sorted.
+2. **Every operation is one path from the root.** Search, insert, minimum, maximum, floor, ceiling, successor and delete each walk down at most `height` nodes. The hard case is deleting a node with two children, solved by swapping in its successor.
+3. **Height depends on insertion order.** Random insertions give a height of about 2–3 × log₂ *n*; sorted insertions give *n*. The next two stops fix that by rebalancing as you go.
+
+## <span class="sec-tag">The idea</span>Walking one path
+
+### Search and insert
+
+Start at the root. If the key equals the node's, you're done; if smaller go left, if larger go right. Falling off the tree means the key isn't there, and that empty spot is exactly where an insert would put it.
+
+### Minimum, maximum, floor and ceiling
+
+The minimum is the leftmost node, the maximum the rightmost. The **floor** of *x* is the largest key ≤ *x*: walk down, and whenever a node's key is ≤ *x*, remember it and go right (a bigger candidate may exist); otherwise go left. **Ceiling** mirrors it.
+
+### Successor
+
+The next key in sorted order. If the node has a right subtree, it's the minimum there. Otherwise it's the nearest ancestor that you reached by going left. Without parent pointers, search from the root and remember the last node where you turned left.
+
+### Delete: three cases
+
+1. **A leaf**: just remove it.
+2. **One child**: let the child take the node's place.
+3. **Two children**: find the successor (the minimum of the right subtree, which has no left child), copy its key into the node, then delete the successor from the right subtree; that's case 1 or 2.
+
+### Validating
+
+Checking that each node is bigger than its left child and smaller than its right child is **not enough**: a 3 deep in the right subtree of 5 breaks the rule even if its parent is happy. Pass down the allowed range (*lo*, *hi*) instead, or check that the inorder sequence is strictly increasing.
+
+<Callout kind="core" title="Duplicates">
+Pick a rule and keep it: reject duplicates (a set), store a count in the node (a multiset), or always send equal keys to one side. The library containers below do the first or keep a count.
+</Callout>
+
+### In the standard libraries
+
+C++'s `std::set` and `std::map` are balanced BSTs (red-black trees, two stops ahead), with `lower_bound` and `upper_bound` for floor and ceiling queries. C has no tree in its standard library. Python has no built-in sorted tree; the usual stand-ins are a sorted list with `bisect` (O(*n*) inserts but fast in practice) or the third-party `sortedcontainers` package.
+
+## <span class="sec-tag">Watch it run</span>Insert, search and delete
+
+<Viz kind="bst" args="50 30 70 20 40 60 80 35 find 35 del 30 del 50" caption="Numbers are inserted in order; after find, each number is searched for; after del, each is deleted. Watch the two-children case: the successor's key moves up. Try 1 2 3 4 5 6 to see the chain." />
+
+## <span class="sec-tag">The code</span>A BST from scratch
+
+<Code title="1. Insert, search, delete, floor and ceiling">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+typedef struct Node { int key; struct Node *left, *right; } Node;
+
+Node *insert(Node *t, int key) {
+    if (!t) { t = malloc(sizeof *t); t->key = key; t->left = t->right = NULL; return t; }
+    if (key < t->key) t->left = insert(t->left, key);
+    else if (key > t->key) t->right = insert(t->right, key);
+    return t;                                       // equal: already present
+}
+
+int contains(const Node *t, int key) {
+    while (t && t->key != key) t = key < t->key ? t->left : t->right;
+    return t != NULL;
+}
+
+Node *delete(Node *t, int key) {
+    if (!t) return NULL;
+    if (key < t->key) t->left = delete(t->left, key);
+    else if (key > t->key) t->right = delete(t->right, key);
+    else if (!t->left || !t->right) {               // zero or one child
+        Node *child = t->left ? t->left : t->right;
+        free(t);
+        return child;
+    } else {                                        // two children: take the successor's key
+        Node *s = t->right;
+        while (s->left) s = s->left;
+        t->key = s->key;
+        t->right = delete(t->right, s->key);
+    }
+    return t;
+}
+
+int floor_key(const Node *t, int x, int *out) {
+    int found = 0;
+    while (t) {
+        if (t->key == x) { *out = x; return 1; }
+        if (t->key < x) { *out = t->key; found = 1; t = t->right; }   // candidate; look for a bigger one
+        else t = t->left;
+    }
+    return found;
+}
+int ceil_key(const Node *t, int x, int *out) {
+    int found = 0;
+    while (t) {
+        if (t->key == x) { *out = x; return 1; }
+        if (t->key > x) { *out = t->key; found = 1; t = t->left; }
+        else t = t->right;
+    }
+    return found;
+}
+
+void inorder(const Node *t) { if (t) { inorder(t->left); printf(" %d", t->key); inorder(t->right); } }
+void destroy(Node *t) { if (t) { destroy(t->left); destroy(t->right); free(t); } }
+
+int main(void) {
+    Node *t = NULL;
+    int keys[] = {50, 30, 70, 20, 40, 60, 80, 35, 45, 65};
+    for (int i = 0; i < 10; i++) t = insert(t, keys[i]);
+    printf("sorted:"); inorder(t); printf("\n");
+    printf("contains 65? %s  contains 66? %s\n", contains(t, 65) ? "yes" : "no", contains(t, 66) ? "yes" : "no");
+    int queries[] = {10, 33, 50, 67, 99};
+    for (int i = 0; i < 5; i++) {
+        int f, c, hf = floor_key(t, queries[i], &f), hc = ceil_key(t, queries[i], &c);
+        printf("x = %2d: floor ", queries[i]);
+        if (hf) printf("%2d", f); else printf("--");
+        printf(", ceiling ");
+        if (hc) printf("%d\n", c); else printf("--\n");
+    }
+    t = delete(t, 20);                              // leaf
+    t = delete(t, 60);                              // one child
+    t = delete(t, 30);                              // two children
+    t = delete(t, 50);                              // the root, two children
+    printf("after deleting 20, 60, 30, 50:"); inorder(t); printf("\n");
+    printf("new root: %d\n", t->key);
+    destroy(t);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <memory>
+#include <optional>
+using namespace std;
+
+struct Node {
+    int key;
+    unique_ptr<Node> left, right;
+    explicit Node(int k) : key(k) {}
+};
+using Ptr = unique_ptr<Node>;
+
+void insert(Ptr& t, int key) {
+    if (!t) { t = make_unique<Node>(key); return; }
+    if (key < t->key) insert(t->left, key);
+    else if (key > t->key) insert(t->right, key);
+}
+bool contains(const Node* t, int key) {
+    while (t && t->key != key) t = key < t->key ? t->left.get() : t->right.get();
+    return t != nullptr;
+}
+void erase(Ptr& t, int key) {
+    if (!t) return;
+    if (key < t->key) erase(t->left, key);
+    else if (key > t->key) erase(t->right, key);
+    else if (!t->left) t = move(t->right);         // the old node is freed here
+    else if (!t->right) t = move(t->left);
+    else {
+        Node* s = t->right.get();
+        while (s->left) s = s->left.get();
+        t->key = s->key;
+        erase(t->right, s->key);
+    }
+}
+optional<int> floor_key(const Node* t, int x) {
+    optional<int> best;
+    while (t) {
+        if (t->key == x) return x;
+        if (t->key < x) { best = t->key; t = t->right.get(); } else t = t->left.get();
+    }
+    return best;
+}
+optional<int> ceil_key(const Node* t, int x) {
+    optional<int> best;
+    while (t) {
+        if (t->key == x) return x;
+        if (t->key > x) { best = t->key; t = t->left.get(); } else t = t->right.get();
+    }
+    return best;
+}
+void inorder(const Node* t) { if (t) { inorder(t->left.get()); printf(" %d", t->key); inorder(t->right.get()); } }
+
+int main() {
+    Ptr t;
+    for (int k : {50, 30, 70, 20, 40, 60, 80, 35, 45, 65}) insert(t, k);
+    printf("sorted:"); inorder(t.get()); printf("\n");
+    printf("contains 65? %s  contains 66? %s\n", contains(t.get(), 65) ? "yes" : "no", contains(t.get(), 66) ? "yes" : "no");
+    for (int x : {10, 33, 50, 67, 99}) {
+        auto f = floor_key(t.get(), x), c = ceil_key(t.get(), x);
+        printf("x = %2d: floor ", x);
+        if (f) printf("%2d", *f); else printf("--");
+        printf(", ceiling ");
+        if (c) printf("%d\n", *c); else printf("--\n");
+    }
+    for (int k : {20, 60, 30, 50}) erase(t, k);
+    printf("after deleting 20, 60, 30, 50:"); inorder(t.get()); printf("\n");
+    printf("new root: %d\n", t->key);
+}
+```
+
+```python
+class Node:
+    def __init__(self, key):
+        self.key, self.left, self.right = key, None, None
+
+
+def insert(t, key):
+    if not t:
+        return Node(key)
+    if key < t.key:
+        t.left = insert(t.left, key)
+    elif key > t.key:
+        t.right = insert(t.right, key)
+    return t
+
+
+def contains(t, key):
+    while t and t.key != key:
+        t = t.left if key < t.key else t.right
+    return t is not None
+
+
+def delete(t, key):
+    if not t:
+        return None
+    if key < t.key:
+        t.left = delete(t.left, key)
+    elif key > t.key:
+        t.right = delete(t.right, key)
+    elif not t.left or not t.right:
+        return t.left or t.right                   # zero or one child
+    else:
+        s = t.right
+        while s.left:
+            s = s.left
+        t.key = s.key                              # successor's key moves up
+        t.right = delete(t.right, s.key)
+    return t
+
+
+def floor_key(t, x):
+    best = None
+    while t:
+        if t.key == x:
+            return x
+        if t.key < x:
+            best, t = t.key, t.right
+        else:
+            t = t.left
+    return best
+
+
+def ceil_key(t, x):
+    best = None
+    while t:
+        if t.key == x:
+            return x
+        if t.key > x:
+            best, t = t.key, t.left
+        else:
+            t = t.right
+    return best
+
+
+def inorder(t):
+    return inorder(t.left) + [t.key] + inorder(t.right) if t else []
+
+
+t = None
+for k in [50, 30, 70, 20, 40, 60, 80, 35, 45, 65]:
+    t = insert(t, k)
+print("sorted:", *inorder(t))
+yn = lambda b: "yes" if b else "no"
+print(f"contains 65? {yn(contains(t, 65))}  contains 66? {yn(contains(t, 66))}")
+for x in [10, 33, 50, 67, 99]:
+    f, c = floor_key(t, x), ceil_key(t, x)
+    fs = f"{f:2d}" if f is not None else "--"
+    cs = str(c) if c is not None else "--"
+    print(f"x = {x:2d}: floor {fs}, ceiling {cs}")
+for k in [20, 60, 30, 50]:
+    t = delete(t, k)
+print("after deleting 20, 60, 30, 50:", *inorder(t))
+print("new root:", t.key)
+```
+
+```text
+sorted: 20 30 35 40 45 50 60 65 70 80
+contains 65? yes  contains 66? no
+x = 10: floor --, ceiling 20
+x = 33: floor 30, ceiling 35
+x = 50: floor 50, ceiling 50
+x = 67: floor 65, ceiling 70
+x = 99: floor 80, ceiling --
+after deleting 20, 60, 30, 50: 35 40 45 65 70 80
+new root: 65
+```
+
+</Code>
+
+In the C++ version, `t = move(t->right)` replaces the owning pointer, which frees the old node automatically: no `delete`, no leak. In everyday C++ you'd use `std::set` instead: `lower_bound(x)` is the ceiling, and the element just before `upper_bound(x)` is the floor.
+
+<Code title="2. Validating a BST, successors, and how insertion order sets the height">
+
+```c
+#include <limits.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+typedef struct Node { int key; struct Node *left, *right; } Node;
+
+Node *pool; int used;
+Node *new_node(int k) { Node *n = &pool[used++]; n->key = k; n->left = n->right = NULL; return n; }
+
+Node *insert(Node *root, int key) {                // iterative: no recursion depth problem
+    if (!root) return new_node(key);
+    Node *t = root;
+    for (;;) {
+        if (key == t->key) return root;
+        Node **next = key < t->key ? &t->left : &t->right;
+        if (!*next) { *next = new_node(key); return root; }
+        t = *next;
+    }
+}
+
+int valid(const Node *t, long lo, long hi) {
+    if (!t) return 1;
+    if (t->key <= lo || t->key >= hi) return 0;
+    return valid(t->left, lo, t->key) && valid(t->right, t->key, hi);
+}
+
+const Node *successor(const Node *root, int key) { // smallest key > key
+    const Node *best = NULL;
+    while (root) {
+        if (root->key > key) { best = root; root = root->left; }   // turned left: candidate
+        else root = root->right;
+    }
+    return best;
+}
+
+int height(const Node *root) {                      // level by level, to avoid deep recursion
+    if (!root) return 0;
+    const Node **q = malloc(sizeof(Node *) * used);
+    int head = 0, tail = 0, h = 0;
+    q[tail++] = root;
+    while (head < tail) {
+        int width = tail - head;
+        h++;
+        while (width--) {
+            const Node *t = q[head++];
+            if (t->left) q[tail++] = t->left;
+            if (t->right) q[tail++] = t->right;
+        }
+    }
+    free(q);
+    return h;
+}
+
+int main(void) {
+    pool = malloc(sizeof(Node) * 1000);
+    used = 0;
+    Node *t = NULL;
+    int keys[] = {50, 30, 70, 20, 40, 60, 80};
+    for (int i = 0; i < 7; i++) t = insert(t, keys[i]);
+    printf("valid: %s\n", valid(t, LONG_MIN, LONG_MAX) ? "yes" : "no");
+    t->right->left->key = 45;                       // 60 -> 45: smaller than its parent 70, but left of 50 is required
+    printf("after changing 60 to 45, valid: %s\n", valid(t, LONG_MIN, LONG_MAX) ? "yes" : "no");
+    t->right->left->key = 60;
+    printf("successor of 40: %d, of 50: %d, of 80: %s\n", successor(t, 40)->key, successor(t, 50)->key, successor(t, 80) ? "?" : "none");
+
+    used = 0; t = NULL;
+    for (int i = 1; i <= 1000; i++) t = insert(t, i);
+    printf("1000 keys inserted in sorted order: height %d\n", height(t));
+
+    used = 0; t = NULL;
+    char *seen = calloc(100000, 1);
+    unsigned long x = 1;
+    while (used < 1000) {
+        x = (x * 1103515245UL + 12345UL) % 2147483648UL;
+        int k = (int)((x >> 16) % 100000);
+        if (seen[k]) continue;
+        seen[k] = 1;
+        t = insert(t, k);
+    }
+    printf("1000 keys inserted in random order: height %d\n", height(t));
+    free(seen); free(pool);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <deque>
+#include <limits>
+#include <queue>
+#include <unordered_set>
+using namespace std;
+
+struct Node { int key; Node *left = nullptr, *right = nullptr; };
+
+struct BST {
+    deque<Node> pool;                              // owns the nodes
+    Node* root = nullptr;
+    void insert(int key) {
+        Node** slot = &root;
+        while (*slot && (*slot)->key != key) slot = key < (*slot)->key ? &(*slot)->left : &(*slot)->right;
+        if (!*slot) *slot = &pool.emplace_back(Node{key});
+    }
+    int height() const {
+        if (!root) return 0;
+        queue<const Node*> q; q.push(root);
+        int h = 0;
+        while (!q.empty()) {
+            h++;
+            for (size_t w = q.size(); w > 0; w--) {
+                const Node* t = q.front(); q.pop();
+                if (t->left) q.push(t->left);
+                if (t->right) q.push(t->right);
+            }
+        }
+        return h;
+    }
+};
+
+bool valid(const Node* t, long lo, long hi) {
+    if (!t) return true;
+    if (t->key <= lo || t->key >= hi) return false;
+    return valid(t->left, lo, t->key) && valid(t->right, t->key, hi);
+}
+const Node* successor(const Node* t, int key) {
+    const Node* best = nullptr;
+    while (t) {
+        if (t->key > key) { best = t; t = t->left; } else t = t->right;
+    }
+    return best;
+}
+
+int main() {
+    const long LO = numeric_limits<long>::min(), HI = numeric_limits<long>::max();
+    BST b;
+    for (int k : {50, 30, 70, 20, 40, 60, 80}) b.insert(k);
+    printf("valid: %s\n", valid(b.root, LO, HI) ? "yes" : "no");
+    b.root->right->left->key = 45;
+    printf("after changing 60 to 45, valid: %s\n", valid(b.root, LO, HI) ? "yes" : "no");
+    b.root->right->left->key = 60;
+    printf("successor of 40: %d, of 50: %d, of 80: %s\n", successor(b.root, 40)->key, successor(b.root, 50)->key, successor(b.root, 80) ? "?" : "none");
+
+    BST sorted;
+    for (int i = 1; i <= 1000; i++) sorted.insert(i);
+    printf("1000 keys inserted in sorted order: height %d\n", sorted.height());
+
+    BST rnd;
+    unordered_set<int> seen;
+    unsigned long x = 1;
+    while (seen.size() < 1000) {
+        x = (x * 1103515245UL + 12345UL) % 2147483648UL;
+        int k = (x >> 16) % 100000;
+        if (seen.insert(k).second) rnd.insert(k);
+    }
+    printf("1000 keys inserted in random order: height %d\n", rnd.height());
+}
+```
+
+```python
+from collections import deque
+
+
+class Node:
+    def __init__(self, key):
+        self.key, self.left, self.right = key, None, None
+
+
+def insert(root, key):                       # iterative: a 1000-deep chain would break recursion
+    if not root:
+        return Node(key)
+    t = root
+    while True:
+        if key == t.key:
+            return root
+        side = "left" if key < t.key else "right"
+        nxt = getattr(t, side)
+        if nxt is None:
+            setattr(t, side, Node(key))
+            return root
+        t = nxt
+
+
+def valid(t, lo=float("-inf"), hi=float("inf")):
+    if not t:
+        return True
+    if not lo < t.key < hi:
+        return False
+    return valid(t.left, lo, t.key) and valid(t.right, t.key, hi)
+
+
+def successor(t, key):
+    best = None
+    while t:
+        if t.key > key:
+            best, t = t, t.left
+        else:
+            t = t.right
+    return best
+
+
+def height(root):
+    h, q = 0, deque([root] if root else [])
+    while q:
+        h += 1
+        for _ in range(len(q)):
+            t = q.popleft()
+            q.extend(c for c in (t.left, t.right) if c)
+    return h
+
+
+t = None
+for k in [50, 30, 70, 20, 40, 60, 80]:
+    t = insert(t, k)
+yn = lambda b: "yes" if b else "no"
+print("valid:", yn(valid(t)))
+t.right.left.key = 45                        # smaller than 70, but it sits right of 50
+print("after changing 60 to 45, valid:", yn(valid(t)))
+t.right.left.key = 60
+s80 = successor(t, 80)
+print(f"successor of 40: {successor(t, 40).key}, of 50: {successor(t, 50).key}, of 80: {'?' if s80 else 'none'}")
+
+t = None
+for i in range(1, 1001):
+    t = insert(t, i)
+print("1000 keys inserted in sorted order: height", height(t))
+
+t, seen, x = None, set(), 1
+while len(seen) < 1000:
+    x = (x * 1103515245 + 12345) % 2147483648
+    k = (x >> 16) % 100000
+    if k not in seen:
+        seen.add(k)
+        t = insert(t, k)
+print("1000 keys inserted in random order: height", height(t))
+```
+
+```text
+valid: yes
+after changing 60 to 45, valid: no
+successor of 40: 50, of 50: 60, of 80: none
+1000 keys inserted in sorted order: height 1000
+1000 keys inserted in random order: height 22
+```
+
+</Code>
+
+A height of 22 for 1000 random keys is about 2.2 × log₂ 1000: fine. A height of 1000 means every search walks a linked list. You can't control the order your data arrives in, which is why balanced trees exist.
+
+## <span class="sec-tag">Costs at a glance</span>Everything is O(height)
+
+| Operation | Balanced (*h* ≈ log *n*) | Degenerate (*h* = *n*) |
+|---|---|---|
+| search, insert, delete | O(log *n*) | O(*n*) |
+| min, max, floor, ceiling, successor | O(log *n*) | O(*n*) |
+| list all keys in order | O(*n*) | O(*n*) |
+| build from *n* keys | O(*n* log *n*) | O(*n*²) |
+| validate | O(*n*) | O(*n*) |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+Here nodes still have `val`, `left` and `right`.
+
+<Challenge n="1" title="Is it a valid BST?">
+
+Write `is_bst(root)` returning whether every node's value is strictly greater than everything in its left subtree and strictly less than everything in its right subtree.
+
+```python
+def is_bst(root):
+    if not root:
+        return True
+    if root.left and root.left.val >= root.val:
+        return False
+    if root.right and root.right.val <= root.val:
+        return False
+    return is_bst(root.left) and is_bst(root.right)
+```
+
+```python
+exec("class Node:\n    def __init__(s, v, l=None, r=None): s.val, s.left, s.right = v, l, r\ndef build(vals):\n    if not vals or vals[0] is None: return None\n    root = Node(vals[0]); q = [root]; i = 1\n    for n in q:\n        if i < len(vals) and vals[i] is not None: n.left = Node(vals[i]); q.append(n.left)\n        i += 1\n        if i < len(vals) and vals[i] is not None: n.right = Node(vals[i]); q.append(n.right)\n        i += 1\n    return root")
+is_bst(build([2, 1, 3])) ==> True
+is_bst(build([5, 1, 4, None, None, 3, 6])) ==> False
+is_bst(build([5, 4, 6, None, None, 3, 7])) ==> False
+is_bst(build([])) ==> True
+is_bst(build([2, 2, 2])) ==> False
+is_bst(build([8, 4, 12, 2, 6, 10, 14, 1, 3, 5, 7, 9, 11, 13, 15])) ==> True
+```
+
+<details>
+<summary>Solution</summary>
+
+Pass the allowed open interval down. A left child inherits the parent's lower bound and gets the parent's value as its upper bound; a right child the other way round. The starter only compares parents with their children, so it accepts the 3 hidden in the right subtree of 5.
+
+<Code title="Is it a valid BST: solution">
+
+```c
+#include <limits.h>
+#include <stdio.h>
+
+typedef struct Node { int val; struct Node *left, *right; } Node;
+
+int valid(const Node *t, long lo, long hi) {
+    if (!t) return 1;
+    if (t->val <= lo || t->val >= hi) return 0;
+    return valid(t->left, lo, t->val) && valid(t->right, t->val, hi);
+}
+
+int main(void) {
+    Node a = {3, NULL, NULL}, b = {7, NULL, NULL}, c = {6, &a, &b}, d = {4, NULL, NULL}, root = {5, &d, &c};
+    printf("%d\n", valid(&root, LONG_MIN, LONG_MAX));
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <limits>
+
+struct Node { int val; Node *left = nullptr, *right = nullptr; };
+
+bool valid(const Node* t, long lo, long hi) {
+    if (!t) return true;
+    if (t->val <= lo || t->val >= hi) return false;
+    return valid(t->left, lo, t->val) && valid(t->right, t->val, hi);
+}
+
+int main() {
+    Node a{3}, b{7}, c{6, &a, &b}, d{4}, root{5, &d, &c};
+    printf("%d\n", valid(&root, std::numeric_limits<long>::min(), std::numeric_limits<long>::max()));
+}
+```
+
+```python
+class Node:
+    def __init__(self, val, left=None, right=None):
+        self.val, self.left, self.right = val, left, right
+
+
+def is_bst(t, lo=float("-inf"), hi=float("inf")):
+    if not t:
+        return True
+    if not lo < t.val < hi:
+        return False
+    return is_bst(t.left, lo, t.val) and is_bst(t.right, t.val, hi)
+
+
+print(int(is_bst(Node(5, Node(4), Node(6, Node(3), Node(7))))))
+```
+
+```text
+0
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="The kth smallest key">
+
+Write `kth_smallest(root, k)` for a valid BST, returning the *k*-th smallest value (1-based). Stop as soon as you have it rather than listing the whole tree.
+
+```python
+def kth_smallest(root, k):
+    out = []
+    def walk(t):
+        if t:
+            out.append(t.val)
+            walk(t.left)
+            walk(t.right)
+    walk(root)
+    return out[k - 1]
+```
+
+```python
+exec("class Node:\n    def __init__(s, v, l=None, r=None): s.val, s.left, s.right = v, l, r\ndef build(vals):\n    if not vals or vals[0] is None: return None\n    root = Node(vals[0]); q = [root]; i = 1\n    for n in q:\n        if i < len(vals) and vals[i] is not None: n.left = Node(vals[i]); q.append(n.left)\n        i += 1\n        if i < len(vals) and vals[i] is not None: n.right = Node(vals[i]); q.append(n.right)\n        i += 1\n    return root")
+kth_smallest(build([3, 1, 4, None, 2]), 1) ==> 1
+kth_smallest(build([3, 1, 4, None, 2]), 3) ==> 3
+kth_smallest(build([5, 3, 6, 2, 4, None, None, 1]), 3) ==> 3
+kth_smallest(build([8, 4, 12, 2, 6, 10, 14, 1, 3, 5, 7, 9, 11, 13, 15]), 15) ==> 15
+kth_smallest(build([8, 4, 12, 2, 6, 10, 14, 1, 3, 5, 7, 9, 11, 13, 15]), 9) ==> 9
+```
+
+<details>
+<summary>Solution</summary>
+
+Inorder visits keys smallest first, so count as you go and stop at *k*. With the explicit stack from the previous stop, you only touch about *h* + *k* nodes. The starter collects values in preorder, which isn't sorted.
+
+<Code title="The kth smallest key: solution">
+
+```c
+#include <stdio.h>
+
+typedef struct Node { int val; struct Node *left, *right; } Node;
+
+int kth_smallest(Node *t, int k) {
+    Node *st[64]; int top = 0;
+    while (top || t) {
+        while (t) { st[top++] = t; t = t->left; }
+        t = st[--top];
+        if (--k == 0) return t->val;
+        t = t->right;
+    }
+    return -1;
+}
+
+int main(void) {
+    Node n1 = {1, NULL, NULL}, n2 = {2, &n1, NULL}, n4 = {4, NULL, NULL}, n3 = {3, &n2, &n4}, n6 = {6, NULL, NULL}, n5 = {5, &n3, &n6};
+    printf("%d %d %d\n", kth_smallest(&n5, 1), kth_smallest(&n5, 3), kth_smallest(&n5, 6));
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <stack>
+
+struct Node { int val; Node *left = nullptr, *right = nullptr; };
+
+int kth_smallest(Node* t, int k) {
+    std::stack<Node*> st;
+    while (!st.empty() || t) {
+        while (t) { st.push(t); t = t->left; }
+        t = st.top(); st.pop();
+        if (--k == 0) return t->val;
+        t = t->right;
+    }
+    return -1;
+}
+
+int main() {
+    Node n1{1}, n2{2, &n1}, n4{4}, n3{3, &n2, &n4}, n6{6}, n5{5, &n3, &n6};
+    printf("%d %d %d\n", kth_smallest(&n5, 1), kth_smallest(&n5, 3), kth_smallest(&n5, 6));
+}
+```
+
+```python
+class Node:
+    def __init__(self, val, left=None, right=None):
+        self.val, self.left, self.right = val, left, right
+
+
+def kth_smallest(root, k):
+    st, t = [], root
+    while st or t:
+        while t:
+            st.append(t)
+            t = t.left
+        t = st.pop()
+        k -= 1
+        if k == 0:
+            return t.val
+        t = t.right
+
+
+root = Node(5, Node(3, Node(2, Node(1)), Node(4)), Node(6))
+print(kth_smallest(root, 1), kth_smallest(root, 3), kth_smallest(root, 6))
+```
+
+```text
+1 3 6
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Delete a key">
+
+Write `delete(root, key)` that removes `key` from the BST (if present) and returns the new root. The tree must still be a valid BST afterwards.
+
+```python
+def delete(root, key):
+    if not root:
+        return None
+    if key < root.val:
+        root.left = delete(root.left, key)
+    elif key > root.val:
+        root.right = delete(root.right, key)
+    else:
+        return root.left if root.left else root.right
+    return root
+```
+
+```python
+exec("class Node:\n    def __init__(s, v, l=None, r=None): s.val, s.left, s.right = v, l, r\ndef build(vals):\n    if not vals or vals[0] is None: return None\n    root = Node(vals[0]); q = [root]; i = 1\n    for n in q:\n        if i < len(vals) and vals[i] is not None: n.left = Node(vals[i]); q.append(n.left)\n        i += 1\n        if i < len(vals) and vals[i] is not None: n.right = Node(vals[i]); q.append(n.right)\n        i += 1\n    return root")
+ino = lambda t: ino(t.left) + [t.val] + ino(t.right) if t else []
+ok = lambda t, lo=float('-inf'), hi=float('inf'): t is None or (lo < t.val < hi and ok(t.left, lo, t.val) and ok(t.right, t.val, hi))
+ino(delete(build([5, 3, 6, 2, 4, None, 7]), 3)) ==> [2, 4, 5, 6, 7]
+ino(delete(build([5, 3, 6, 2, 4, None, 7]), 5)) ==> [2, 3, 4, 6, 7]
+ok(delete(build([5, 3, 6, 2, 4, None, 7]), 5)) ==> True
+ino(delete(build([5, 3, 6, 2, 4, None, 7]), 9)) ==> [2, 3, 4, 5, 6, 7]
+ino(delete(build([5, 3, 6, 2, 4, None, 7]), 7)) ==> [2, 3, 4, 5, 6]
+delete(build([1]), 1) ==> None
+ok(delete(build([8, 4, 12, 2, 6, 10, 14, 1, 3, 5, 7, 9, 11, 13, 15]), 8)) ==> True
+```
+
+<details>
+<summary>Solution</summary>
+
+Handle the two-children case with the successor. The starter returns the left child when both exist, which throws away the whole right subtree.
+
+<Code title="Delete a key: solution">
+
+```c
+#include <stdio.h>
+
+typedef struct Node { int val; struct Node *left, *right; } Node;
+
+Node *delete(Node *t, int key) {                    // nodes are on the stack here, so nothing is freed
+    if (!t) return NULL;
+    if (key < t->val) t->left = delete(t->left, key);
+    else if (key > t->val) t->right = delete(t->right, key);
+    else if (!t->left || !t->right) return t->left ? t->left : t->right;
+    else {
+        Node *s = t->right;
+        while (s->left) s = s->left;
+        t->val = s->val;
+        t->right = delete(t->right, s->val);
+    }
+    return t;
+}
+void inorder(const Node *t) { if (t) { inorder(t->left); printf("%d ", t->val); inorder(t->right); } }
+
+int main(void) {
+    Node n2 = {2, NULL, NULL}, n4 = {4, NULL, NULL}, n7 = {7, NULL, NULL}, n3 = {3, &n2, &n4}, n6 = {6, NULL, &n7}, n5 = {5, &n3, &n6};
+    Node *root = delete(&n5, 5);
+    inorder(root);
+    printf("root %d\n", root->val);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+
+struct Node { int val; Node *left = nullptr, *right = nullptr; };
+
+Node* erase(Node* t, int key) {
+    if (!t) return nullptr;
+    if (key < t->val) t->left = erase(t->left, key);
+    else if (key > t->val) t->right = erase(t->right, key);
+    else if (!t->left || !t->right) return t->left ? t->left : t->right;
+    else {
+        Node* s = t->right;
+        while (s->left) s = s->left;
+        t->val = s->val;
+        t->right = erase(t->right, s->val);
+    }
+    return t;
+}
+void inorder(const Node* t) { if (t) { inorder(t->left); printf("%d ", t->val); inorder(t->right); } }
+
+int main() {
+    Node n2{2}, n4{4}, n7{7}, n3{3, &n2, &n4}, n6{6, nullptr, &n7}, n5{5, &n3, &n6};
+    Node* root = erase(&n5, 5);
+    inorder(root);
+    printf("root %d\n", root->val);
+}
+```
+
+```python
+class Node:
+    def __init__(self, val, left=None, right=None):
+        self.val, self.left, self.right = val, left, right
+
+
+def delete(t, key):
+    if not t:
+        return None
+    if key < t.val:
+        t.left = delete(t.left, key)
+    elif key > t.val:
+        t.right = delete(t.right, key)
+    elif not t.left or not t.right:
+        return t.left or t.right
+    else:
+        s = t.right
+        while s.left:
+            s = s.left
+        t.val = s.val
+        t.right = delete(t.right, s.val)
+    return t
+
+
+def inorder(t):
+    return inorder(t.left) + [t.val] + inorder(t.right) if t else []
+
+
+root = delete(Node(5, Node(3, Node(2), Node(4)), Node(6, None, Node(7))), 5)
+print(*inorder(root), "root", root.val)
+```
+
+```text
+2 3 4 6 7 root 6
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'Which traversal of a BST lists its keys in increasing order?', o:['preorder','inorder','postorder','level order'], a:1, w:'Everything smaller (left) comes before the node, everything larger after.'},
+{q:'When deleting a node with two children, which key replaces it?', o:['its left child','its parent','the smallest key in its right subtree','the root'], a:2, w:'The successor (or, equally valid, the largest key in the left subtree).'},
+{q:'Inserting 1, 2, 3, …, n into an empty plain BST gives what height?', o:['log n','√n','n/2','n'], a:3, w:'Each key becomes the right child of the previous one: a chain.'},
+{q:'The floor of x is the largest key ≤ x. When the current key is less than x, what do you do?', o:['return it','remember it and go right','go left','go to the parent'], a:1, w:'It is a candidate, but a larger one may still exist on the right.'},
+{q:'Why is checking each node against its two children not enough to validate a BST?', o:['it is too slow','it misses keys deeper down that break the rule for an ancestor','it fails on empty trees','it is enough'], a:1, w:'Every key in a subtree must respect every ancestor, so pass down bounds.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Order statistics.** Store in every node the size of its subtree. How do you find the *k*-th smallest key in O(height) time, and what must insert and delete now do?
+
+<details>
+<summary>Answer</summary>
+
+At a node, let *L* be the size of the left subtree. If *k* ≤ *L*, go left; if *k* = *L* + 1, this node is the answer; otherwise go right looking for *k* − *L* − 1. Insert and delete must update the size of every node on the path they walk. The same field answers "how many keys are less than *x*" (the rank).
+
+</details>
+
+**2. Range query.** Print all keys between *lo* and *hi*. Which subtrees can you skip?
+
+<details>
+<summary>Answer</summary>
+
+Inorder, but only go left if the node's key is greater than *lo* and only go right if it is less than *hi*. You visit O(*h* + *k*) nodes, where *k* is the number of keys printed.
+
+</details>
+
+**3. Build from sorted.** Given a sorted array, how do you build a BST of minimum height?
+
+<details>
+<summary>Answer</summary>
+
+Make the middle element the root, then build the left half and the right half recursively as its subtrees. O(*n*) time, height ⌈log₂(*n* + 1)⌉. Stop 10 of this line uses exactly this.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+The weak spot is the height. The next stop adds a small amount of bookkeeping (a height in each node) and a local repair (rotations) so that the tree can never get more than about 1.44 log₂ *n* tall, whatever order the keys arrive in.

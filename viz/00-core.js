@@ -72,7 +72,7 @@
     if (!root) return V.svg(200, 40, V.text(100, 25, '(empty tree)', 'v-s'));
     var xs = 0, nodes = [], maxd = 0;
     (function walk(n, d) { if (!n) return; walk(n.l, d + 1); n._x = xs++; n._d = d; maxd = Math.max(maxd, d); nodes.push(n); walk(n.r, d + 1); })(root, 0);
-    var gx = 48, gy = 62, W = Math.max(240, xs * gx + 20), H = (maxd + 1) * gy + 10, s = '';
+    var gx = 48, gy = 62, W = Math.max(240, xs * gx + 20) + (o.note ? 40 : 0), H = (maxd + 1) * gy + 10, s = '';
     var P = function (n) { return [20 + n._x * gx + gx / 2 - 10, 30 + n._d * gy]; };
     nodes.forEach(function (n) { [n.l, n.r].forEach(function (c) { if (c) { var a = P(n), b = P(c); s += V.line(a[0], a[1], b[0], b[1], o.ecls ? o.ecls(n, c) : ''); } }); });
     nodes.forEach(function (n) { var p = P(n); s += V.circle(p[0], p[1], 19, o.cls ? o.cls(n) : ''); s += V.text(p[0], p[1] + 5, n.v); if (o.note) { var t = o.note(n); if (t !== null && t !== undefined && t !== '') s += V.text(p[0] + 22, p[1] - 14, t, 'v-s', 'start'); } });

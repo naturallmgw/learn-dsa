@@ -1,0 +1,1065 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "AVL trees"
+module: e5
+meta: about 65 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "An AVL tree is a binary search tree that refuses to get lopsided. Every node stores its height, and whenever an insert or delete leaves a node with one subtree two levels taller than the other, a rotation (a three-pointer rewrite that keeps the keys in order) puts it right. The payoff is a guarantee: the height never exceeds about 1.44 log₂ n, so search, insert and delete are O(log n) no matter what order the keys arrive in."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>A rotation keeps the order and moves the weight
+
+<Fig name="e5-rotations" wide caption="<b>Top:</b> a right rotation at y. x moves up, y moves down to the right, and the middle subtree B changes parent. Inorder (A x B y C) is the same before and after, so it is still a valid BST, but the left side is one level shorter. A left rotation is the mirror image. <b>Bottom:</b> the four ways an insert can unbalance a node, and how each is fixed: one rotation for a straight line (left-left, right-right), two for a bend (left-right, right-left). All four end as the same balanced shape." />
+
+Three ideas carry this stop:
+
+1. **Balance factor = height(left) − height(right), kept at −1, 0 or +1 at every node.** Each node stores its height, so the factor costs O(1) to read. After an insert or delete, only nodes on the path back to the root can change, so only they are checked.
+2. **Rotations fix a factor of ±2 locally.** A straight-line imbalance needs one rotation; a bend needs two (first straighten it, then rotate). Each rotation is O(1) and preserves the BST order.
+3. **The height bound is logarithmic.** The sparsest AVL tree of height *h* has *N*(*h*) = *N*(*h* − 1) + *N*(*h* − 2) + 1 nodes, which grows like the Fibonacci numbers, about 1.618ʰ. So *h* ≤ about 1.44 log₂ *n*.
+
+## <span class="sec-tag">The idea</span>Detect, then rotate
+
+### Rotations
+
+```text
+right_rotate(y):            left_rotate(x):
+    x = y.left                  y = x.right
+    y.left = x.right            x.right = y.left
+    x.right = y                 y.left = x
+    update heights of y, then x (y is now below x)
+    return x                    return y
+```
+
+Three pointers change; nothing else in the tree moves.
+
+### Insert
+
+Insert as in a plain BST, then walk back up the path (the recursion unwinding does this for you). At each node, recompute its height and balance factor. If the factor is +2, the left side is too tall:
+
+- **Left-left** (the new key went into the left child's left subtree): rotate right at the node.
+- **Left-right** (it went into the left child's right subtree): rotate left at the left child, then right at the node.
+
+A factor of −2 mirrors this with right-right and right-left. After an insert, a single fix (one or two rotations) restores the whole tree, because the fixed subtree gets back its old height.
+
+### Delete
+
+Delete as in a plain BST, then walk back up rebalancing. One difference: a fix after a delete can shorten the subtree, so the parent may now be unbalanced too. Deletion can rotate at every level, O(log *n*) rotations in the worst case. When the taller child's two subtrees have equal height (which can't happen after an insert), use the single rotation.
+
+### Why the height stays small
+
+Let *N*(*h*) be the fewest nodes an AVL tree of height *h* can have. Its root has one subtree of height *h* − 1 and, at worst, one of height *h* − 2, each as sparse as possible: *N*(*h*) = *N*(*h* − 1) + *N*(*h* − 2) + 1, with *N*(1) = 1 and *N*(2) = 2. That's Fibonacci plus a little, so *N*(*h*) ≥ φʰ⁻² with φ ≈ 1.618, and *h* ≤ log_φ *n* + 2 ≈ 1.44 log₂ *n* + 2. Program 2 prints the numbers.
+
+<Callout kind="core" title="AVL compared with the alternatives">
+AVL trees are more strictly balanced than red-black trees (next stop), so lookups are slightly faster, but they rotate more often on insert and delete. Databases and language libraries mostly use red-black trees or B-trees; AVL trees suit read-heavy in-memory indexes. All give O(log *n*) for everything.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Rebalancing as keys arrive
+
+<Viz kind="avl" args="10 20 30 40 50 25 5 4 3" caption="Each key is inserted as in a BST (green), then the path back up is checked. A node whose balance factor reaches ±2 turns orange, and the rotation is named. The small numbers are balance factors. Compare with the plain BST from the last stop: sorted input stays bushy here." />
+
+## <span class="sec-tag">The code</span>An AVL tree
+
+<Code title="1. AVL insert with all four cases counted">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+typedef struct Node { int key, height; struct Node *left, *right; } Node;
+
+int counts[4];                                      // LL, LR, RR, RL
+const char *names[4] = {"left-left", "left-right", "right-right", "right-left"};
+
+int h(const Node *t) { return t ? t->height : 0; }
+void update(Node *t) { int l = h(t->left), r = h(t->right); t->height = 1 + (l > r ? l : r); }
+int factor(const Node *t) { return h(t->left) - h(t->right); }
+
+Node *rotate_right(Node *y) { Node *x = y->left; y->left = x->right; x->right = y; update(y); update(x); return x; }
+Node *rotate_left(Node *x)  { Node *y = x->right; x->right = y->left; y->left = x; update(x); update(y); return y; }
+
+Node *rebalance(Node *t) {
+    update(t);
+    int b = factor(t);
+    if (b > 1) {
+        if (factor(t->left) >= 0) counts[0]++;
+        else { counts[1]++; t->left = rotate_left(t->left); }
+        return rotate_right(t);
+    }
+    if (b < -1) {
+        if (factor(t->right) <= 0) counts[2]++;
+        else { counts[3]++; t->right = rotate_right(t->right); }
+        return rotate_left(t);
+    }
+    return t;
+}
+
+Node *insert(Node *t, int key) {
+    if (!t) { t = malloc(sizeof *t); t->key = key; t->height = 1; t->left = t->right = NULL; return t; }
+    if (key < t->key) t->left = insert(t->left, key);
+    else if (key > t->key) t->right = insert(t->right, key);
+    else return t;
+    return rebalance(t);                            // on the way back up
+}
+
+void sideways(const Node *t, int depth) {
+    if (!t) return;
+    sideways(t->right, depth + 1);
+    printf("%*s%d\n", 4 * depth, "", t->key);
+    sideways(t->left, depth + 1);
+}
+void destroy(Node *t) { if (t) { destroy(t->left); destroy(t->right); free(t); } }
+
+int main(void) {
+    int keys[] = {3, 2, 1, 4, 5, 6, 7, 16, 15, 14, 13, 12, 11, 10, 8, 9};
+    Node *t = NULL;
+    for (int i = 0; i < 16; i++) t = insert(t, keys[i]);
+    sideways(t, 0);
+    printf("16 keys, height %d\n", h(t));
+    for (int c = 0; c < 4; c++) printf("%-12s fixes: %d\n", names[c], counts[c]);
+    destroy(t);
+    t = NULL;
+    for (int i = 1; i <= 1000; i++) t = insert(t, i);
+    printf("1000 sorted keys: height %d (a plain BST would have 1000)\n", h(t));
+    destroy(t);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <memory>
+using namespace std;
+
+struct Node {
+    int key, height = 1;
+    unique_ptr<Node> left, right;
+    explicit Node(int k) : key(k) {}
+};
+using Ptr = unique_ptr<Node>;
+
+int counts[4];
+const char* names[4] = {"left-left", "left-right", "right-right", "right-left"};
+
+int h(const Ptr& t) { return t ? t->height : 0; }
+void update(Ptr& t) { t->height = 1 + max(h(t->left), h(t->right)); }
+int factor(const Ptr& t) { return h(t->left) - h(t->right); }
+
+void rotate_right(Ptr& y) {                          // y is replaced in place by its left child
+    Ptr x = move(y->left);
+    y->left = move(x->right);
+    update(y);
+    x->right = move(y);
+    update(x);
+    y = move(x);
+}
+void rotate_left(Ptr& x) {
+    Ptr y = move(x->right);
+    x->right = move(y->left);
+    update(x);
+    y->left = move(x);
+    update(y);
+    x = move(y);
+}
+
+void rebalance(Ptr& t) {
+    update(t);
+    int b = factor(t);
+    if (b > 1) {
+        if (factor(t->left) >= 0) counts[0]++;
+        else { counts[1]++; rotate_left(t->left); }
+        rotate_right(t);
+    } else if (b < -1) {
+        if (factor(t->right) <= 0) counts[2]++;
+        else { counts[3]++; rotate_right(t->right); }
+        rotate_left(t);
+    }
+}
+
+void insert(Ptr& t, int key) {
+    if (!t) { t = make_unique<Node>(key); return; }
+    if (key < t->key) insert(t->left, key);
+    else if (key > t->key) insert(t->right, key);
+    else return;
+    rebalance(t);
+}
+
+void sideways(const Node* t, int depth) {
+    if (!t) return;
+    sideways(t->right.get(), depth + 1);
+    printf("%*s%d\n", 4 * depth, "", t->key);
+    sideways(t->left.get(), depth + 1);
+}
+
+int main() {
+    Ptr t;
+    for (int k : {3, 2, 1, 4, 5, 6, 7, 16, 15, 14, 13, 12, 11, 10, 8, 9}) insert(t, k);
+    sideways(t.get(), 0);
+    printf("16 keys, height %d\n", h(t));
+    for (int c = 0; c < 4; c++) printf("%-12s fixes: %d\n", names[c], counts[c]);
+    Ptr big;
+    for (int i = 1; i <= 1000; i++) insert(big, i);
+    printf("1000 sorted keys: height %d (a plain BST would have 1000)\n", h(big));
+}
+```
+
+```python
+class Node:
+    def __init__(self, key):
+        self.key, self.height, self.left, self.right = key, 1, None, None
+
+
+counts = {"left-left": 0, "left-right": 0, "right-right": 0, "right-left": 0}
+
+
+def h(t):
+    return t.height if t else 0
+
+
+def update(t):
+    t.height = 1 + max(h(t.left), h(t.right))
+
+
+def factor(t):
+    return h(t.left) - h(t.right)
+
+
+def rotate_right(y):
+    x = y.left
+    y.left, x.right = x.right, y
+    update(y)
+    update(x)
+    return x
+
+
+def rotate_left(x):
+    y = x.right
+    x.right, y.left = y.left, x
+    update(x)
+    update(y)
+    return y
+
+
+def rebalance(t):
+    update(t)
+    b = factor(t)
+    if b > 1:
+        if factor(t.left) >= 0:
+            counts["left-left"] += 1
+        else:
+            counts["left-right"] += 1
+            t.left = rotate_left(t.left)
+        return rotate_right(t)
+    if b < -1:
+        if factor(t.right) <= 0:
+            counts["right-right"] += 1
+        else:
+            counts["right-left"] += 1
+            t.right = rotate_right(t.right)
+        return rotate_left(t)
+    return t
+
+
+def insert(t, key):
+    if not t:
+        return Node(key)
+    if key < t.key:
+        t.left = insert(t.left, key)
+    elif key > t.key:
+        t.right = insert(t.right, key)
+    else:
+        return t
+    return rebalance(t)
+
+
+def sideways(t, depth=0):
+    if t:
+        sideways(t.right, depth + 1)
+        print(" " * (4 * depth) + str(t.key))
+        sideways(t.left, depth + 1)
+
+
+t = None
+for k in [3, 2, 1, 4, 5, 6, 7, 16, 15, 14, 13, 12, 11, 10, 8, 9]:
+    t = insert(t, k)
+sideways(t)
+print(f"16 keys, height {h(t)}")
+for name, c in counts.items():
+    print(f"{name:<12} fixes: {c}")
+big = None
+for i in range(1, 1001):
+    big = insert(big, i)
+print(f"1000 sorted keys: height {h(big)} (a plain BST would have 1000)")
+```
+
+```text
+            16
+        15
+            14
+    13
+            12
+        11
+                10
+            9
+                8
+7
+        6
+            5
+    4
+            3
+        2
+            1
+16 keys, height 5
+left-left    fixes: 4
+left-right   fixes: 1
+right-right  fixes: 4
+right-left   fixes: 2
+1000 sorted keys: height 10 (a plain BST would have 1000)
+```
+
+</Code>
+
+The C++ rotations work on `unique_ptr` references: the parent's own pointer is rewired in place, so ownership moves with the nodes and nothing leaks. Note the order of `update` calls: the node that ends up lower must be updated first.
+
+<Code title="2. Delete with rebalancing, an invariant check, and the height bound">
+
+```c
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+typedef struct Node { int key, height; struct Node *left, *right; } Node;
+
+int h(const Node *t) { return t ? t->height : 0; }
+void update(Node *t) { int l = h(t->left), r = h(t->right); t->height = 1 + (l > r ? l : r); }
+int factor(const Node *t) { return h(t->left) - h(t->right); }
+Node *rotate_right(Node *y) { Node *x = y->left; y->left = x->right; x->right = y; update(y); update(x); return x; }
+Node *rotate_left(Node *x)  { Node *y = x->right; x->right = y->left; y->left = x; update(x); update(y); return y; }
+Node *rebalance(Node *t) {
+    update(t);
+    if (factor(t) > 1) { if (factor(t->left) < 0) t->left = rotate_left(t->left); return rotate_right(t); }
+    if (factor(t) < -1) { if (factor(t->right) > 0) t->right = rotate_right(t->right); return rotate_left(t); }
+    return t;
+}
+Node *insert(Node *t, int key) {
+    if (!t) { t = malloc(sizeof *t); t->key = key; t->height = 1; t->left = t->right = NULL; return t; }
+    if (key < t->key) t->left = insert(t->left, key);
+    else if (key > t->key) t->right = insert(t->right, key);
+    else return t;
+    return rebalance(t);
+}
+Node *erase(Node *t, int key) {
+    if (!t) return NULL;
+    if (key < t->key) t->left = erase(t->left, key);
+    else if (key > t->key) t->right = erase(t->right, key);
+    else if (!t->left || !t->right) { Node *c = t->left ? t->left : t->right; free(t); return c; }
+    else {
+        Node *s = t->right;
+        while (s->left) s = s->left;
+        t->key = s->key;
+        t->right = erase(t->right, s->key);
+    }
+    return rebalance(t);                            // every node on the path, not just one
+}
+
+// returns the true height, or -1 if heights, balance or order are wrong anywhere
+int check(const Node *t, long lo, long hi) {
+    if (!t) return 0;
+    if (t->key <= lo || t->key >= hi) return -1;
+    int l = check(t->left, lo, t->key), r = check(t->right, t->key, hi);
+    if (l < 0 || r < 0 || abs(l - r) > 1) return -1;
+    int real = 1 + (l > r ? l : r);
+    return real == t->height ? real : -1;
+}
+int count(const Node *t) { return t ? 1 + count(t->left) + count(t->right) : 0; }
+
+int main(void) {
+    Node *t = NULL;
+    for (int i = 1; i <= 1000; i++) t = insert(t, i);
+    printf("after inserting 1..1000: %d keys, height %d, valid %s\n", count(t), h(t), check(t, 0, 2000) > 0 ? "yes" : "no");
+    for (int i = 1; i <= 1000; i += 2) t = erase(t, i);
+    printf("after deleting the odd keys: %d keys, height %d, valid %s\n", count(t), h(t), check(t, 0, 2000) > 0 ? "yes" : "no");
+    for (int i = 2; i <= 900; i += 2) t = erase(t, i);
+    printf("after deleting 2..900: %d keys, height %d, valid %s\n", count(t), h(t), check(t, 0, 2000) > 0 ? "yes" : "no");
+
+    printf("height  fewest nodes  1.44*log2(n)+2\n");
+    long a = 1, b = 2;                              // N(1), N(2)
+    for (int height = 1; height <= 12; height++) {
+        long n = height == 1 ? 1 : b;
+        printf("%6d  %12ld  %14.1f\n", height, n, 1.44 * log2((double)n) + 2);
+        if (height >= 2) { long next = a + b + 1; a = b; b = next; }
+    }
+    return 0;
+}
+```
+
+```cpp
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <memory>
+using namespace std;
+
+struct Node {
+    int key, height = 1;
+    unique_ptr<Node> left, right;
+    explicit Node(int k) : key(k) {}
+};
+using Ptr = unique_ptr<Node>;
+
+int h(const Ptr& t) { return t ? t->height : 0; }
+void update(Ptr& t) { t->height = 1 + max(h(t->left), h(t->right)); }
+int factor(const Ptr& t) { return h(t->left) - h(t->right); }
+void rotate_right(Ptr& y) { Ptr x = move(y->left); y->left = move(x->right); update(y); x->right = move(y); update(x); y = move(x); }
+void rotate_left(Ptr& x) { Ptr y = move(x->right); x->right = move(y->left); update(x); y->left = move(x); update(y); x = move(y); }
+void rebalance(Ptr& t) {
+    update(t);
+    if (factor(t) > 1) { if (factor(t->left) < 0) rotate_left(t->left); rotate_right(t); }
+    else if (factor(t) < -1) { if (factor(t->right) > 0) rotate_right(t->right); rotate_left(t); }
+}
+void insert(Ptr& t, int key) {
+    if (!t) { t = make_unique<Node>(key); return; }
+    if (key < t->key) insert(t->left, key);
+    else if (key > t->key) insert(t->right, key);
+    else return;
+    rebalance(t);
+}
+void erase(Ptr& t, int key) {
+    if (!t) return;
+    if (key < t->key) erase(t->left, key);
+    else if (key > t->key) erase(t->right, key);
+    else if (!t->left) { t = move(t->right); return; }
+    else if (!t->right) { t = move(t->left); return; }
+    else {
+        Node* s = t->right.get();
+        while (s->left) s = s->left.get();
+        t->key = s->key;
+        erase(t->right, s->key);
+    }
+    rebalance(t);
+}
+int check(const Node* t, long lo, long hi) {
+    if (!t) return 0;
+    if (t->key <= lo || t->key >= hi) return -1;
+    int l = check(t->left.get(), lo, t->key), r = check(t->right.get(), t->key, hi);
+    if (l < 0 || r < 0 || abs(l - r) > 1) return -1;
+    int real = 1 + max(l, r);
+    return real == t->height ? real : -1;
+}
+int count(const Node* t) { return t ? 1 + count(t->left.get()) + count(t->right.get()) : 0; }
+void report(const char* what, const Ptr& t) {
+    printf("%s: %d keys, height %d, valid %s\n", what, count(t.get()), h(t), check(t.get(), 0, 2000) > 0 ? "yes" : "no");
+}
+
+int main() {
+    Ptr t;
+    for (int i = 1; i <= 1000; i++) insert(t, i);
+    report("after inserting 1..1000", t);
+    for (int i = 1; i <= 1000; i += 2) erase(t, i);
+    report("after deleting the odd keys", t);
+    for (int i = 2; i <= 900; i += 2) erase(t, i);
+    report("after deleting 2..900", t);
+    printf("height  fewest nodes  1.44*log2(n)+2\n");
+    long a = 1, b = 2;
+    for (int height = 1; height <= 12; height++) {
+        long n = height == 1 ? 1 : b;
+        printf("%6d  %12ld  %14.1f\n", height, n, 1.44 * log2((double)n) + 2);
+        if (height >= 2) { long next = a + b + 1; a = b; b = next; }
+    }
+}
+```
+
+```python
+import math
+
+
+class Node:
+    def __init__(self, key):
+        self.key, self.height, self.left, self.right = key, 1, None, None
+
+
+def h(t):
+    return t.height if t else 0
+
+
+def update(t):
+    t.height = 1 + max(h(t.left), h(t.right))
+
+
+def factor(t):
+    return h(t.left) - h(t.right)
+
+
+def rotate_right(y):
+    x = y.left
+    y.left, x.right = x.right, y
+    update(y); update(x)
+    return x
+
+
+def rotate_left(x):
+    y = x.right
+    x.right, y.left = y.left, x
+    update(x); update(y)
+    return y
+
+
+def rebalance(t):
+    update(t)
+    if factor(t) > 1:
+        if factor(t.left) < 0:
+            t.left = rotate_left(t.left)
+        return rotate_right(t)
+    if factor(t) < -1:
+        if factor(t.right) > 0:
+            t.right = rotate_right(t.right)
+        return rotate_left(t)
+    return t
+
+
+def insert(t, key):
+    if not t:
+        return Node(key)
+    if key < t.key:
+        t.left = insert(t.left, key)
+    elif key > t.key:
+        t.right = insert(t.right, key)
+    else:
+        return t
+    return rebalance(t)
+
+
+def erase(t, key):
+    if not t:
+        return None
+    if key < t.key:
+        t.left = erase(t.left, key)
+    elif key > t.key:
+        t.right = erase(t.right, key)
+    elif not t.left or not t.right:
+        return t.left or t.right
+    else:
+        s = t.right
+        while s.left:
+            s = s.left
+        t.key = s.key
+        t.right = erase(t.right, s.key)
+    return rebalance(t)
+
+
+def check(t, lo, hi):                     # true height, or -1 if anything is wrong
+    if not t:
+        return 0
+    if not lo < t.key < hi:
+        return -1
+    l, r = check(t.left, lo, t.key), check(t.right, t.key, hi)
+    if l < 0 or r < 0 or abs(l - r) > 1:
+        return -1
+    real = 1 + max(l, r)
+    return real if real == t.height else -1
+
+
+def count(t):
+    return 1 + count(t.left) + count(t.right) if t else 0
+
+
+def report(what, t):
+    ok = "yes" if check(t, 0, 2000) > 0 else "no"
+    print(f"{what}: {count(t)} keys, height {h(t)}, valid {ok}")
+
+
+t = None
+for i in range(1, 1001):
+    t = insert(t, i)
+report("after inserting 1..1000", t)
+for i in range(1, 1001, 2):
+    t = erase(t, i)
+report("after deleting the odd keys", t)
+for i in range(2, 901, 2):
+    t = erase(t, i)
+report("after deleting 2..900", t)
+print("height  fewest nodes  1.44*log2(n)+2")
+a, b = 1, 2
+for height in range(1, 13):
+    n = 1 if height == 1 else b
+    print(f"{height:6d}  {n:12d}  {1.44 * math.log2(n) + 2:14.1f}")
+    if height >= 2:
+        a, b = b, a + b + 1
+```
+
+```text
+after inserting 1..1000: 1000 keys, height 10, valid yes
+after deleting the odd keys: 500 keys, height 9, valid yes
+after deleting 2..900: 50 keys, height 6, valid yes
+height  fewest nodes  1.44*log2(n)+2
+     1             1             2.0
+     2             2             3.4
+     3             4             4.9
+     4             7             6.0
+     5            12             7.2
+     6            20             8.2
+     7            33             9.3
+     8            54            10.3
+     9            88            11.3
+    10           143            12.3
+    11           232            13.3
+    12           376            14.3
+```
+
+</Code>
+
+The table is the proof in numbers: to be 12 levels tall, an AVL tree needs at least 376 nodes, and the bound column stays above the height in every row.
+
+## <span class="sec-tag">Costs at a glance</span>Guaranteed logarithmic
+
+| Operation | Time | Rotations |
+|---|---|---|
+| search | O(log *n*) | none |
+| insert | O(log *n*) | at most 2 |
+| delete | O(log *n*) | up to O(log *n*) |
+| height | ≤ 1.44 log₂ *n* + 2 | |
+| extra memory | one small height (or a 2-bit balance factor) per node | |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="Rotate left">
+
+Write `rotate_left(x)`: `x` has a right child `y`; make `y` the new subtree root with `x` as its left child, keeping the BST order. Return the new root. Nodes have only `val`, `left` and `right` here.
+
+```python
+def rotate_left(x):
+    y = x.right
+    y.left = x
+    x.right = None
+    return y
+```
+
+```python
+exec("class Node:\n    def __init__(s, v, l=None, r=None): s.val, s.left, s.right = v, l, r\ndef build(vals):\n    if not vals or vals[0] is None: return None\n    root = Node(vals[0]); q = [root]; i = 1\n    for n in q:\n        if i < len(vals) and vals[i] is not None: n.left = Node(vals[i]); q.append(n.left)\n        i += 1\n        if i < len(vals) and vals[i] is not None: n.right = Node(vals[i]); q.append(n.right)\n        i += 1\n    return root")
+pre = lambda t: [t.val] + pre(t.left) + pre(t.right) if t else []
+pre(rotate_left(build([1, None, 2, None, 3]))) ==> [2, 1, 3]
+pre(rotate_left(build([2, 1, 4, None, None, 3, 5]))) ==> [4, 2, 1, 3, 5]
+pre(rotate_left(build([10, 5, 20, None, None, 15, 30, 12, 17]))) ==> [20, 10, 5, 15, 12, 17, 30]
+```
+
+<details>
+<summary>Solution</summary>
+
+`y`'s old left subtree holds keys between `x` and `y`, so it becomes `x`'s new right subtree. The starter drops it.
+
+<Code title="Rotate left: solution">
+
+```c
+#include <stdio.h>
+
+typedef struct Node { int val; struct Node *left, *right; } Node;
+
+Node *rotate_left(Node *x) {
+    Node *y = x->right;
+    x->right = y->left;                             // keys between x and y
+    y->left = x;
+    return y;
+}
+void pre(const Node *t) { if (t) { printf("%d ", t->val); pre(t->left); pre(t->right); } }
+
+int main(void) {
+    Node n1 = {1, NULL, NULL}, n3 = {3, NULL, NULL}, n5 = {5, NULL, NULL}, n4 = {4, &n3, &n5}, n2 = {2, &n1, &n4};
+    pre(rotate_left(&n2));
+    printf("\n");
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+
+struct Node { int val; Node *left = nullptr, *right = nullptr; };
+
+Node* rotate_left(Node* x) {
+    Node* y = x->right;
+    x->right = y->left;
+    y->left = x;
+    return y;
+}
+void pre(const Node* t) { if (t) { printf("%d ", t->val); pre(t->left); pre(t->right); } }
+
+int main() {
+    Node n1{1}, n3{3}, n5{5}, n4{4, &n3, &n5}, n2{2, &n1, &n4};
+    pre(rotate_left(&n2));
+    printf("\n");
+}
+```
+
+```python
+class Node:
+    def __init__(self, val, left=None, right=None):
+        self.val, self.left, self.right = val, left, right
+
+
+def rotate_left(x):
+    y = x.right
+    x.right, y.left = y.left, x
+    return y
+
+
+def pre(t):
+    return [t.val] + pre(t.left) + pre(t.right) if t else []
+
+
+print(*pre(rotate_left(Node(2, Node(1), Node(4, Node(3), Node(5))))), "")
+```
+
+```text
+4 2 1 3 5 
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="Is it an AVL tree?">
+
+Write `is_avl(root)` returning whether the tree is a valid BST (strictly increasing inorder) **and** every node's two subtree heights differ by at most 1.
+
+```python
+def is_avl(root):
+    def h(t):
+        return 1 + max(h(t.left), h(t.right)) if t else 0
+    if not root:
+        return True
+    if abs(h(root.left) - h(root.right)) > 1:
+        return False
+    ok_left = not root.left or root.left.val < root.val
+    ok_right = not root.right or root.right.val > root.val
+    return ok_left and ok_right
+```
+
+```python
+exec("class Node:\n    def __init__(s, v, l=None, r=None): s.val, s.left, s.right = v, l, r\ndef build(vals):\n    if not vals or vals[0] is None: return None\n    root = Node(vals[0]); q = [root]; i = 1\n    for n in q:\n        if i < len(vals) and vals[i] is not None: n.left = Node(vals[i]); q.append(n.left)\n        i += 1\n        if i < len(vals) and vals[i] is not None: n.right = Node(vals[i]); q.append(n.right)\n        i += 1\n    return root")
+is_avl(build([2, 1, 3])) ==> True
+is_avl(build([])) ==> True
+is_avl(build([5, 3, 8, 2, 4, 7, 9, 1])) ==> True
+is_avl(build([5, 3, 8, 2, None, None, 9, 1])) ==> False
+is_avl(build([5, 3, 8, 1, 6, 7, 9])) ==> False
+is_avl(build([4, 2, 6, 1, None, 5, 7, None, None, None, None, None, None, None, 8])) ==> True
+```
+
+<details>
+<summary>Solution</summary>
+
+One postorder pass returning the height or −1, carrying the BST bounds down. The starter checks balance only at the root and order only between the root and its children, so it accepts the unbalanced node 3 and the misplaced 6.
+
+<Code title="Is it an AVL tree: solution">
+
+```c
+#include <limits.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+typedef struct Node { int val; struct Node *left, *right; } Node;
+
+int check(const Node *t, long lo, long hi) {        // height, or -1
+    if (!t) return 0;
+    if (t->val <= lo || t->val >= hi) return -1;
+    int l = check(t->left, lo, t->val), r = check(t->right, t->val, hi);
+    if (l < 0 || r < 0 || abs(l - r) > 1) return -1;
+    return 1 + (l > r ? l : r);
+}
+
+int main(void) {
+    Node n1 = {1, NULL, NULL}, n2 = {2, &n1, NULL}, n3 = {3, &n2, NULL}, n9 = {9, NULL, NULL}, n8 = {8, NULL, &n9}, n5 = {5, &n3, &n8};
+    printf("%d\n", check(&n5, LONG_MIN, LONG_MAX) >= 0);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <limits>
+
+struct Node { int val; Node *left = nullptr, *right = nullptr; };
+
+int check(const Node* t, long lo, long hi) {
+    if (!t) return 0;
+    if (t->val <= lo || t->val >= hi) return -1;
+    int l = check(t->left, lo, t->val), r = check(t->right, t->val, hi);
+    if (l < 0 || r < 0 || std::abs(l - r) > 1) return -1;
+    return 1 + std::max(l, r);
+}
+
+int main() {
+    Node n1{1}, n2{2, &n1}, n3{3, &n2}, n9{9}, n8{8, nullptr, &n9}, n5{5, &n3, &n8};
+    printf("%d\n", check(&n5, std::numeric_limits<long>::min(), std::numeric_limits<long>::max()) >= 0);
+}
+```
+
+```python
+class Node:
+    def __init__(self, val, left=None, right=None):
+        self.val, self.left, self.right = val, left, right
+
+
+def is_avl(root):
+    def check(t, lo, hi):
+        if not t:
+            return 0
+        if not lo < t.val < hi:
+            return -1
+        l, r = check(t.left, lo, t.val), check(t.right, t.val, hi)
+        if l < 0 or r < 0 or abs(l - r) > 1:
+            return -1
+        return 1 + max(l, r)
+    return check(root, float("-inf"), float("inf")) >= 0
+
+
+root = Node(5, Node(3, Node(2, Node(1))), Node(8, None, Node(9)))
+print(int(is_avl(root)))
+```
+
+```text
+0
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="An AVL insert">
+
+Write `insert(root, key)` returning the new root of an AVL tree after inserting `key` (ignore duplicates). Use your own node class, but give it `val`, `left` and `right` fields: the tests read those. Inserting 1 to 2000 in order must give height 11.
+
+```python
+class AVLNode:
+    def __init__(self, val):
+        self.val, self.left, self.right = val, None, None
+
+def insert(root, key):
+    if root is None:
+        return AVLNode(key)
+    t = root
+    while True:
+        if key == t.val:
+            return root
+        if key < t.val:
+            if t.left is None:
+                t.left = AVLNode(key)
+                return root
+            t = t.left
+        else:
+            if t.right is None:
+                t.right = AVLNode(key)
+                return root
+            t = t.right
+```
+
+```python
+from functools import reduce
+H = lambda t: 1 + max(H(t.left), H(t.right)) if t else 0
+ino = lambda t: ino(t.left) + [t.val] + ino(t.right) if t else []
+bal = lambda t: t is None or (abs(H(t.left) - H(t.right)) <= 1 and bal(t.left) and bal(t.right))
+small = reduce(insert, [10, 20, 30, 40, 50, 25], None)
+small.val ==> 30
+ino(small) ==> [10, 20, 25, 30, 40, 50]
+bal(small) ==> True
+up = reduce(insert, range(1, 2001), None)
+H(up) ==> 11
+ino(up) == list(range(1, 2001)) ==> True
+down = reduce(insert, range(2000, 0, -1), None)
+H(down) ==> 11
+bent = reduce(insert, [50, 20, 40, 10, 30, 35, 32], None)
+bal(bent) ==> True
+ino(bent) ==> [10, 20, 30, 32, 35, 40, 50]
+```
+
+<details>
+<summary>Solution</summary>
+
+Store a height in each node, insert recursively, and rebalance every node on the way back up with the four cases. The starter is a plain BST insert: sorted keys make a 2000-long chain.
+
+<Code title="An AVL insert: solution">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+typedef struct Node { int val, height; struct Node *left, *right; } Node;
+
+int h(const Node *t) { return t ? t->height : 0; }
+void update(Node *t) { int l = h(t->left), r = h(t->right); t->height = 1 + (l > r ? l : r); }
+Node *rot_r(Node *y) { Node *x = y->left; y->left = x->right; x->right = y; update(y); update(x); return x; }
+Node *rot_l(Node *x) { Node *y = x->right; x->right = y->left; y->left = x; update(x); update(y); return y; }
+
+Node *insert(Node *t, int key) {
+    if (!t) { t = calloc(1, sizeof *t); t->val = key; t->height = 1; return t; }
+    if (key < t->val) t->left = insert(t->left, key);
+    else if (key > t->val) t->right = insert(t->right, key);
+    else return t;
+    update(t);
+    int b = h(t->left) - h(t->right);
+    if (b > 1) { if (h(t->left->left) < h(t->left->right)) t->left = rot_l(t->left); return rot_r(t); }
+    if (b < -1) { if (h(t->right->right) < h(t->right->left)) t->right = rot_r(t->right); return rot_l(t); }
+    return t;
+}
+
+int main(void) {
+    Node *t = NULL;
+    for (int i = 1; i <= 2000; i++) t = insert(t, i);
+    printf("%d\n", h(t));
+    return 0;                                       // the OS reclaims the nodes
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <memory>
+
+struct Node {
+    int val, height = 1;
+    std::unique_ptr<Node> left, right;
+    explicit Node(int v) : val(v) {}
+};
+using Ptr = std::unique_ptr<Node>;
+
+int h(const Ptr& t) { return t ? t->height : 0; }
+void update(Ptr& t) { t->height = 1 + std::max(h(t->left), h(t->right)); }
+void rot_r(Ptr& y) { Ptr x = std::move(y->left); y->left = std::move(x->right); update(y); x->right = std::move(y); update(x); y = std::move(x); }
+void rot_l(Ptr& x) { Ptr y = std::move(x->right); x->right = std::move(y->left); update(x); y->left = std::move(x); update(y); x = std::move(y); }
+
+void insert(Ptr& t, int key) {
+    if (!t) { t = std::make_unique<Node>(key); return; }
+    if (key < t->val) insert(t->left, key);
+    else if (key > t->val) insert(t->right, key);
+    else return;
+    update(t);
+    int b = h(t->left) - h(t->right);
+    if (b > 1) { if (h(t->left->left) < h(t->left->right)) rot_l(t->left); rot_r(t); }
+    else if (b < -1) { if (h(t->right->right) < h(t->right->left)) rot_r(t->right); rot_l(t); }
+}
+
+int main() {
+    Ptr t;
+    for (int i = 1; i <= 2000; i++) insert(t, i);
+    printf("%d\n", h(t));
+}
+```
+
+```python
+class AVLNode:
+    def __init__(self, val):
+        self.val, self.left, self.right, self.height = val, None, None, 1
+
+
+def h(t):
+    return t.height if t else 0
+
+
+def update(t):
+    t.height = 1 + max(h(t.left), h(t.right))
+
+
+def rot_r(y):
+    x = y.left
+    y.left, x.right = x.right, y
+    update(y); update(x)
+    return x
+
+
+def rot_l(x):
+    y = x.right
+    x.right, y.left = y.left, x
+    update(x); update(y)
+    return y
+
+
+def insert(t, key):
+    if t is None:
+        return AVLNode(key)
+    if key < t.val:
+        t.left = insert(t.left, key)
+    elif key > t.val:
+        t.right = insert(t.right, key)
+    else:
+        return t
+    update(t)
+    b = h(t.left) - h(t.right)
+    if b > 1:
+        if h(t.left.left) < h(t.left.right):
+            t.left = rot_l(t.left)
+        return rot_r(t)
+    if b < -1:
+        if h(t.right.right) < h(t.right.left):
+            t.right = rot_r(t.right)
+        return rot_l(t)
+    return t
+
+
+root = None
+for i in range(1, 2001):
+    root = insert(root, i)
+print(h(root))
+```
+
+```text
+11
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'A node has balance factor +2 and its left child has factor −1. Which fix applies?', o:['one right rotation','one left rotation','left rotation at the left child, then right rotation at the node','no fix needed'], a:2, w:'That is the left-right (bent) case: straighten, then rotate.'},
+{q:'How many pointers does a single rotation change (ignoring the parent link to the subtree)?', o:['1','2','3','it depends on n'], a:1, w:'x.right/y.left and the middle subtree link: two child pointers inside, plus the parent now points at the new root.'},
+{q:'What is the most rotations a single AVL insert can need?', o:['1','2','O(log n)','O(n)'], a:1, w:'One single or one double rotation restores the old subtree height, so nothing above changes.'},
+{q:'Why does deletion sometimes need rotations at several levels?', o:['deletion is buggy','a fix after a delete can shorten the subtree, unbalancing its parent','deleted nodes leave gaps','it does not'], a:1, w:'Insertion fixes restore the old height; deletion fixes may not.'},
+{q:'The fewest nodes in an AVL tree of height h grows like', o:['h','h^2','about 1.618^h','2^h'], a:2, w:'N(h) = N(h−1) + N(h−2) + 1, a Fibonacci-like recurrence.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. By hand.** Insert 30, 20, 10, 25, 28 into an empty AVL tree. Which rotations happen, and what does the final tree look like?
+
+<details>
+<summary>Answer</summary>
+
+After 10: left-left at 30, rotate right → 20 (10, 30). 25 goes left of 30. After 28 (right of 25): node 30 has factor +2 and its left child 25 has −1, a left-right case: rotate left at 25, then right at 30 → 28 (25, 30). Final: 20 with children 10 and 28; 28 has children 25 and 30.
+
+</details>
+
+**2. Two bits are enough.** Instead of a height, a node can store only its balance factor (−1, 0 or +1). What makes that harder?
+
+<details>
+<summary>Answer</summary>
+
+You can no longer recompute a factor from the children's heights; you must update it from how the subtree's height changed (did it grow, shrink or stay?). Each rotation case then needs its own rules for the new factors. It saves memory but the code is fiddlier, which is why most teaching versions store heights.
+
+</details>
+
+**3. Augmenting.** Program 2 checks heights. Add a `size` field so the tree can answer "the *k*-th smallest" in O(log *n*). What changes in the rotations?
+
+<details>
+<summary>Answer</summary>
+
+Each rotation must recompute the size of the two nodes it moves, lower one first, exactly like heights: `size = 1 + size(left) + size(right)`. Then the order-statistics walk from the previous stop's exercise runs in O(log *n*) because the height is guaranteed.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+AVL trees are not the only answer. The next stop looks at red-black trees, the looser balancing scheme behind `std::map` and Java's `TreeMap`, and B-trees, which keep hundreds of keys per node so that a database on disk needs only three or four reads to find a row among millions.

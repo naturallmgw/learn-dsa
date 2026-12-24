@@ -1,0 +1,973 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Building and serialising trees"
+module: e10
+meta: about 55 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "Trees have to be saved, sent and rebuilt: a parser's output written to a file, a game's scene sent across a network, a test case typed as a list. This stop rebuilds a tree from two of its traversals, writes any tree to a string and reads it back exactly (a codec), and builds a perfectly balanced search tree from sorted data in O(n). All three rest on one trick: recursion that consumes its input from left to right."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>Two traversals pin down one tree
+
+<Fig name="e10-rebuild" wide caption="Preorder 3 9 1 2 20 15 7 says the root is 3. Finding 3 in the inorder 1 9 2 | 3 | 15 20 7 splits it into the left subtree's keys and the right subtree's keys, and their counts tell you how to split the rest of the preorder. Repeat on each side. <b>Bottom:</b> the same tree serialised in preorder with # for every empty child, which is enough to rebuild it alone." />
+
+Three ideas carry this stop:
+
+1. **Preorder gives roots, inorder gives sides.** The first preorder value is the root; its position in the inorder sequence splits everything else into left and right. With a hash map from value to inorder index, each split is O(1) and the whole rebuild is O(*n*). Postorder works the same way from the back. Values must be distinct.
+2. **Mark the empty children and one traversal is enough.** A preorder that writes `#` for every missing child can be read back by a recursion that takes one token per call. Level order with `#` works too (it's what most coding sites use).
+3. **Middle element as root gives the most balanced tree.** From a sorted array, make the middle value the root and recurse on each half: every node is built once, O(*n*), height ⌈log₂(*n* + 1)⌉.
+
+## <span class="sec-tag">The idea</span>Consuming input from the left
+
+### Rebuild from preorder and inorder
+
+```text
+idx = map from value to its inorder position;  next = 0   (position in preorder)
+build(lo, hi):                       # builds the subtree whose inorder slice is lo..hi
+    if lo > hi: return empty
+    root = preorder[next]; next += 1
+    m = idx[root]
+    root.left  = build(lo, m - 1)    # the left subtree's values come next in preorder
+    root.right = build(m + 1, hi)
+```
+
+No slicing and no searching: the shared `next` pointer walks the preorder once, and the inorder bounds say when a subtree is empty. With postorder, read from the end and build the **right** subtree first.
+
+Preorder and postorder together are *not* enough in general: a root with a single child gives the same two sequences whether the child is on the left or the right.
+
+### A codec
+
+```text
+serialise(t):  if t is empty: emit "#"
+               else: emit t.val, serialise(t.left), serialise(t.right)
+read():        token = next token
+               if token is "#": return empty
+               node = token; node.left = read(); node.right = read(); return node
+```
+
+*n* values plus *n* + 1 `#` marks: every tree has exactly *n* + 1 empty child slots. Separators (commas here) keep multi-digit and negative numbers apart.
+
+### Balanced from sorted
+
+```text
+build(lo, hi): if lo > hi: return empty
+               m = (lo + hi) / 2
+               return Node(a[m], build(lo, m − 1), build(m + 1, hi))
+```
+
+Feeding this the inorder of an unbalanced BST rebalances it completely, in O(*n*): a simple alternative to rotations when you can afford to rebuild occasionally (scapegoat trees do exactly this).
+
+<Callout kind="core" title="Formats in the wild">
+JSON, XML and HTML are serialised trees, nested brackets rather than # marks. Lisp's S-expressions, a compiler's abstract syntax tree dump and a file system's `tar` archive are others. Whatever the format, the reader is the same recursion: read a node, then read its children until the format says the node is finished.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Rebuilding from two traversals
+
+<Viz kind="rebuild" args="pre 3 9 1 2 20 15 7 in 1 9 2 3 15 20 7" caption="Each step takes the next preorder value as a root (orange) and finds it in the inorder row, which splits that slice into a left part and a right part. Try pre 1 2 3 4 in 4 3 2 1, a chain going left." />
+
+## <span class="sec-tag">The code</span>Rebuild, codec, balance
+
+<Code title="1. Rebuild from preorder or postorder with inorder, and build balanced from sorted">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+typedef struct Node { int val; struct Node *left, *right; } Node;
+Node *N(int v) { Node *n = malloc(sizeof *n); n->val = v; n->left = n->right = NULL; return n; }
+
+int where[1000];                                   // value -> inorder index (values are small here)
+const int *order; int next;
+
+Node *from_pre(int lo, int hi) {
+    if (lo > hi) return NULL;
+    Node *t = N(order[next++]);
+    int m = where[t->val];
+    t->left = from_pre(lo, m - 1);
+    t->right = from_pre(m + 1, hi);
+    return t;
+}
+Node *from_post(int lo, int hi) {                   // read postorder from the back: root, then right, then left
+    if (lo > hi) return NULL;
+    Node *t = N(order[next--]);
+    int m = where[t->val];
+    t->right = from_post(m + 1, hi);
+    t->left = from_post(lo, m - 1);
+    return t;
+}
+Node *balanced(const int *a, int lo, int hi) {
+    if (lo > hi) return NULL;
+    int m = lo + (hi - lo) / 2;
+    Node *t = N(a[m]);
+    t->left = balanced(a, lo, m - 1);
+    t->right = balanced(a, m + 1, hi);
+    return t;
+}
+
+void level(Node *root) {                            // level order with # for empty children, trailing # trimmed
+    Node *q[256]; int head = 0, tail = 0, last = 0, n = 0;
+    char out[256][8];
+    q[tail++] = root;
+    while (head < tail) {
+        Node *t = q[head++];
+        if (t) { sprintf(out[n++], "%d", t->val); last = n; q[tail++] = t->left; q[tail++] = t->right; }
+        else sprintf(out[n++], "#");
+    }
+    for (int i = 0; i < last; i++) printf(i ? " %s" : "%s", out[i]);
+    printf("\n");
+}
+int height(const Node *t) { if (!t) return 0; int l = height(t->left), r = height(t->right); return 1 + (l > r ? l : r); }
+void destroy(Node *t) { if (t) { destroy(t->left); destroy(t->right); free(t); } }
+
+int main(void) {
+    int pre[] = {3, 9, 1, 2, 20, 15, 7}, in[] = {1, 9, 2, 3, 15, 20, 7}, post[] = {1, 2, 9, 15, 7, 20, 3}, n = 7;
+    for (int i = 0; i < n; i++) where[in[i]] = i;
+    order = pre; next = 0;
+    Node *a = from_pre(0, n - 1);
+    printf("from preorder + inorder:  "); level(a);
+    order = post; next = n - 1;
+    Node *b = from_post(0, n - 1);
+    printf("from postorder + inorder: "); level(b);
+    int sorted[10];
+    for (int i = 0; i < 10; i++) sorted[i] = i + 1;
+    Node *c = balanced(sorted, 0, 9);
+    printf("balanced from 1..10:      "); level(c);
+    int *big = malloc(sizeof(int) * 1000000);
+    for (int i = 0; i < 1000000; i++) big[i] = i;
+    Node *d = balanced(big, 0, 999999);
+    printf("balanced from 1,000,000 sorted keys: height %d\n", height(d));
+    destroy(a); destroy(b); destroy(c); destroy(d); free(big);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <memory>
+#include <queue>
+#include <string>
+#include <unordered_map>
+#include <vector>
+using namespace std;
+
+struct Node {
+    int val;
+    unique_ptr<Node> left, right;
+    explicit Node(int v) : val(v) {}
+};
+using Ptr = unique_ptr<Node>;
+
+Ptr from_pre(const vector<int>& pre, const vector<int>& in) {
+    unordered_map<int, int> where;
+    for (size_t i = 0; i < in.size(); i++) where[in[i]] = i;
+    size_t next = 0;
+    auto go = [&](auto& self, int lo, int hi) -> Ptr {
+        if (lo > hi) return nullptr;
+        auto t = make_unique<Node>(pre[next++]);
+        int m = where[t->val];
+        t->left = self(self, lo, m - 1);
+        t->right = self(self, m + 1, hi);
+        return t;
+    };
+    return go(go, 0, (int)in.size() - 1);
+}
+Ptr from_post(const vector<int>& post, const vector<int>& in) {
+    unordered_map<int, int> where;
+    for (size_t i = 0; i < in.size(); i++) where[in[i]] = i;
+    int next = (int)post.size() - 1;
+    auto go = [&](auto& self, int lo, int hi) -> Ptr {
+        if (lo > hi) return nullptr;
+        auto t = make_unique<Node>(post[next--]);
+        int m = where[t->val];
+        t->right = self(self, m + 1, hi);
+        t->left = self(self, lo, m - 1);
+        return t;
+    };
+    return go(go, 0, (int)in.size() - 1);
+}
+Ptr balanced(const vector<int>& a, int lo, int hi) {
+    if (lo > hi) return nullptr;
+    int m = lo + (hi - lo) / 2;
+    auto t = make_unique<Node>(a[m]);
+    t->left = balanced(a, lo, m - 1);
+    t->right = balanced(a, m + 1, hi);
+    return t;
+}
+string level(const Node* root) {
+    vector<string> out;
+    queue<const Node*> q;
+    q.push(root);
+    while (!q.empty()) {
+        const Node* t = q.front(); q.pop();
+        if (t) { out.push_back(to_string(t->val)); q.push(t->left.get()); q.push(t->right.get()); }
+        else out.push_back("#");
+    }
+    while (!out.empty() && out.back() == "#") out.pop_back();
+    string s;
+    for (size_t i = 0; i < out.size(); i++) s += (i ? " " : "") + out[i];
+    return s;
+}
+int height(const Node* t) { return t ? 1 + max(height(t->left.get()), height(t->right.get())) : 0; }
+
+int main() {
+    vector<int> pre{3, 9, 1, 2, 20, 15, 7}, in{1, 9, 2, 3, 15, 20, 7}, post{1, 2, 9, 15, 7, 20, 3};
+    printf("from preorder + inorder:  %s\n", level(from_pre(pre, in).get()).c_str());
+    printf("from postorder + inorder: %s\n", level(from_post(post, in).get()).c_str());
+    vector<int> sorted{1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
+    printf("balanced from 1..10:      %s\n", level(balanced(sorted, 0, 9).get()).c_str());
+    vector<int> big(1000000);
+    for (int i = 0; i < 1000000; i++) big[i] = i;
+    printf("balanced from 1,000,000 sorted keys: height %d\n", height(balanced(big, 0, 999999).get()));
+}
+```
+
+```python
+from collections import deque
+
+
+class Node:
+    def __init__(self, val, left=None, right=None):
+        self.val, self.left, self.right = val, left, right
+
+
+def from_pre(pre, ino):
+    where = {v: i for i, v in enumerate(ino)}
+    it = iter(pre)                            # consumed left to right across all calls
+    def go(lo, hi):
+        if lo > hi:
+            return None
+        t = Node(next(it))
+        m = where[t.val]
+        t.left = go(lo, m - 1)
+        t.right = go(m + 1, hi)
+        return t
+    return go(0, len(ino) - 1)
+
+
+def from_post(post, ino):
+    where = {v: i for i, v in enumerate(ino)}
+    it = reversed(post)                       # root, then right subtree, then left
+    def go(lo, hi):
+        if lo > hi:
+            return None
+        t = Node(next(it))
+        m = where[t.val]
+        t.right = go(m + 1, hi)
+        t.left = go(lo, m - 1)
+        return t
+    return go(0, len(ino) - 1)
+
+
+def balanced(a, lo, hi):
+    if lo > hi:
+        return None
+    m = lo + (hi - lo) // 2
+    return Node(a[m], balanced(a, lo, m - 1), balanced(a, m + 1, hi))
+
+
+def level(root):
+    out, q = [], deque([root])
+    while q:
+        t = q.popleft()
+        if t:
+            out.append(str(t.val))
+            q.extend([t.left, t.right])
+        else:
+            out.append("#")
+    while out and out[-1] == "#":
+        out.pop()
+    return " ".join(out)
+
+
+def height(t):
+    return 1 + max(height(t.left), height(t.right)) if t else 0
+
+
+pre, ino, post = [3, 9, 1, 2, 20, 15, 7], [1, 9, 2, 3, 15, 20, 7], [1, 2, 9, 15, 7, 20, 3]
+print("from preorder + inorder: ", level(from_pre(pre, ino)))
+print("from postorder + inorder:", level(from_post(post, ino)))
+print("balanced from 1..10:     ", level(balanced(list(range(1, 11)), 0, 9)))
+print("balanced from 1,000,000 sorted keys: height", height(balanced(list(range(1000000)), 0, 999999)))
+```
+
+```text
+from preorder + inorder:  3 9 20 1 2 15 7
+from postorder + inorder: 3 9 20 1 2 15 7
+balanced from 1..10:      5 2 8 1 3 6 9 # # # 4 # 7 # 10
+balanced from 1,000,000 sorted keys: height 20
+```
+
+</Code>
+
+Both rebuilds give the same tree, written here in the level-order-with-# format used by the challenges. A million sorted keys make a tree only 20 levels tall: ⌈log₂ 1,000,001⌉ = 20.
+
+<Code title="2. A preorder codec: tree to string and back">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct Node { int val; struct Node *left, *right; } Node;
+Node *N(int v, Node *l, Node *r) { Node *n = malloc(sizeof *n); n->val = v; n->left = l; n->right = r; return n; }
+
+void serialise(const Node *t, char *out) {          // appends to out
+    char buf[16];
+    if (!t) { strcat(out, "#,"); return; }
+    sprintf(buf, "%d,", t->val);
+    strcat(out, buf);
+    serialise(t->left, out);
+    serialise(t->right, out);
+}
+
+const char *pos;                                     // the reader's position in the string
+Node *deserialise(void) {
+    if (*pos == '#') { pos += 2; return NULL; }      // skip "#,"
+    char *end;
+    int v = (int)strtol(pos, &end, 10);
+    pos = end + 1;                                   // skip the comma
+    Node *t = N(v, NULL, NULL);
+    t->left = deserialise();
+    t->right = deserialise();
+    return t;
+}
+
+int same(const Node *a, const Node *b) {
+    if (!a || !b) return a == b;
+    return a->val == b->val && same(a->left, b->left) && same(a->right, b->right);
+}
+int count(const Node *t) { return t ? 1 + count(t->left) + count(t->right) : 0; }
+void destroy(Node *t) { if (t) { destroy(t->left); destroy(t->right); free(t); } }
+
+void round_trip(const char *name, Node *t) {
+    char s[512] = "";
+    serialise(t, s);
+    pos = s;                                         // the reader expects a comma after every token
+    Node *back = deserialise();
+    s[strlen(s) - 1] = 0;                            // drop the final comma for printing
+    printf("%-9s %s\n          %d nodes, %zu characters, identical after reading back: %s\n", name, s, count(t), strlen(s), same(t, back) ? "yes" : "no");
+    destroy(back);
+}
+
+int main(void) {
+    Node *a = N(3, N(9, N(1, NULL, NULL), N(2, NULL, NULL)), N(20, N(15, NULL, NULL), N(7, NULL, NULL)));
+    Node *b = N(-5, NULL, N(120, N(-3, NULL, NULL), NULL));
+    Node *c = N(1, N(2, N(3, N(4, NULL, NULL), NULL), NULL), NULL);
+    round_trip("balanced", a);
+    round_trip("negative", b);
+    round_trip("chain", c);
+    round_trip("empty", NULL);
+    destroy(a); destroy(b); destroy(c);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <memory>
+#include <sstream>
+#include <string>
+using namespace std;
+
+struct Node {
+    int val;
+    unique_ptr<Node> left, right;
+    Node(int v, unique_ptr<Node> l = nullptr, unique_ptr<Node> r = nullptr) : val(v), left(move(l)), right(move(r)) {}
+};
+using Ptr = unique_ptr<Node>;
+Ptr N(int v, Ptr l = nullptr, Ptr r = nullptr) { return make_unique<Node>(v, move(l), move(r)); }
+
+void serialise(const Node* t, string& out) {
+    if (!t) { out += "#,"; return; }
+    out += to_string(t->val) + ",";
+    serialise(t->left.get(), out);
+    serialise(t->right.get(), out);
+}
+Ptr deserialise(istringstream& in) {
+    string tok;
+    getline(in, tok, ',');
+    if (tok == "#") return nullptr;
+    auto t = make_unique<Node>(stoi(tok));
+    t->left = deserialise(in);
+    t->right = deserialise(in);
+    return t;
+}
+bool same(const Node* a, const Node* b) {
+    if (!a || !b) return a == b;
+    return a->val == b->val && same(a->left.get(), b->left.get()) && same(a->right.get(), b->right.get());
+}
+int count(const Node* t) { return t ? 1 + count(t->left.get()) + count(t->right.get()) : 0; }
+
+void round_trip(const char* name, const Ptr& t) {
+    string s;
+    serialise(t.get(), s);
+    s.pop_back();
+    istringstream in(s);
+    Ptr back = deserialise(in);
+    printf("%-9s %s\n          %d nodes, %zu characters, identical after reading back: %s\n", name, s.c_str(), count(t.get()), s.size(), same(t.get(), back.get()) ? "yes" : "no");
+}
+
+int main() {
+    round_trip("balanced", N(3, N(9, N(1), N(2)), N(20, N(15), N(7))));
+    round_trip("negative", N(-5, nullptr, N(120, N(-3))));
+    round_trip("chain", N(1, N(2, N(3, N(4)))));
+    round_trip("empty", nullptr);
+}
+```
+
+```python
+class Node:
+    def __init__(self, val, left=None, right=None):
+        self.val, self.left, self.right = val, left, right
+
+
+def serialise(t):
+    out = []
+    def go(t):
+        if not t:
+            out.append("#")
+            return
+        out.append(str(t.val))
+        go(t.left)
+        go(t.right)
+    go(t)
+    return ",".join(out)
+
+
+def deserialise(s):
+    tokens = iter(s.split(","))
+    def read():
+        tok = next(tokens)
+        if tok == "#":
+            return None
+        t = Node(int(tok))
+        t.left = read()
+        t.right = read()
+        return t
+    return read()
+
+
+def same(a, b):
+    if not a or not b:
+        return a is b
+    return a.val == b.val and same(a.left, b.left) and same(a.right, b.right)
+
+
+def count(t):
+    return 1 + count(t.left) + count(t.right) if t else 0
+
+
+def round_trip(name, t):
+    s = serialise(t)
+    back = deserialise(s)
+    print(f"{name:<9} {s}")
+    print(f"          {count(t)} nodes, {len(s)} characters, identical after reading back: {'yes' if same(t, back) else 'no'}")
+
+
+round_trip("balanced", Node(3, Node(9, Node(1), Node(2)), Node(20, Node(15), Node(7))))
+round_trip("negative", Node(-5, None, Node(120, Node(-3))))
+round_trip("chain", Node(1, Node(2, Node(3, Node(4)))))
+round_trip("empty", None)
+```
+
+```text
+balanced  3,9,1,#,#,2,#,#,20,15,#,#,7,#,#
+          7 nodes, 31 characters, identical after reading back: yes
+negative  -5,#,120,-3,#,#,#
+          3 nodes, 17 characters, identical after reading back: yes
+chain     1,2,3,4,#,#,#,#,#
+          4 nodes, 17 characters, identical after reading back: yes
+empty     #
+          0 nodes, 1 characters, identical after reading back: yes
+```
+
+</Code>
+
+Every string has exactly one more `#` than numbers, whatever the shape: that's the *n* + 1 empty child slots from the first stop of this line, and it's how the reader knows when the tree is finished.
+
+## <span class="sec-tag">Costs at a glance</span>All linear
+
+| Task | Time | Extra memory |
+|---|---|---|
+| rebuild from preorder + inorder (with a hash map) | O(*n*) | O(*n*) map + O(*h*) recursion |
+| same, searching inorder each time | O(*n*²) worst case | O(*h*) |
+| serialise / deserialise with # marks | O(*n*) | output is about *n* values + *n* + 1 marks |
+| balanced BST from sorted array | O(*n*) | O(log *n*) recursion |
+| rebalance any BST (inorder, then rebuild) | O(*n*) | O(*n*) |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="Rebuild from preorder and inorder">
+
+Write `build_tree(preorder, inorder)` returning the root of the unique binary tree with those traversals (values are distinct). The tests compare the tree's shape.
+
+```python
+class TreeNode:
+    def __init__(self, val):
+        self.val, self.left, self.right = val, None, None
+
+def build_tree(preorder, inorder):
+    if not preorder:
+        return None
+    root = TreeNode(preorder[0])
+    i = inorder.index(preorder[0])
+    root.left = build_tree(preorder[1:i], inorder[:i])
+    root.right = build_tree(preorder[i:], inorder[i + 1:])
+    return root
+```
+
+```python
+exec("class Node:\n    def __init__(s, v, l=None, r=None): s.val, s.left, s.right = v, l, r\ndef build(vals):\n    if not vals or vals[0] is None: return None\n    root = Node(vals[0]); q = [root]; i = 1\n    for n in q:\n        if i < len(vals) and vals[i] is not None: n.left = Node(vals[i]); q.append(n.left)\n        i += 1\n        if i < len(vals) and vals[i] is not None: n.right = Node(vals[i]); q.append(n.right)\n        i += 1\n    return root")
+shape = lambda t: (t.val, shape(t.left), shape(t.right)) if t else None
+shape(build_tree([3, 9, 1, 2, 20, 15, 7], [1, 9, 2, 3, 15, 20, 7])) == shape(build([3, 9, 20, 1, 2, 15, 7])) ==> True
+shape(build_tree([], [])) ==> None
+shape(build_tree([1, 2, 3], [3, 2, 1])) == shape(build([1, 2, None, 3])) ==> True
+shape(build_tree([1, 2, 3], [1, 2, 3])) == shape(build([1, None, 2, None, 3])) ==> True
+shape(build_tree([5, 3, 1, 4, 8, 7, 9], [1, 3, 4, 5, 7, 8, 9])) == shape(build([5, 3, 8, 1, 4, 7, 9])) ==> True
+```
+
+<details>
+<summary>Solution</summary>
+
+The left subtree has `i` values (everything before the root in inorder), so it takes preorder positions 1 to *i*, and the right subtree takes the rest. The starter is off by one on both slices. The version below avoids slicing altogether with an index map and a shared position.
+
+<Code title="Rebuild from preorder and inorder: solution">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+typedef struct Node { int val; struct Node *left, *right; } Node;
+
+const int *pre; int next, where[100];
+Node *go(int lo, int hi) {
+    if (lo > hi) return NULL;
+    Node *t = malloc(sizeof *t);
+    t->val = pre[next++];
+    int m = where[t->val];
+    t->left = go(lo, m - 1);
+    t->right = go(m + 1, hi);
+    return t;
+}
+void post(const Node *t) { if (t) { post(t->left); post(t->right); printf("%d ", t->val); } }
+
+int main(void) {
+    int p[] = {5, 3, 1, 4, 8, 7, 9}, in[] = {1, 3, 4, 5, 7, 8, 9};
+    for (int i = 0; i < 7; i++) where[in[i]] = i;
+    pre = p; next = 0;
+    post(go(0, 6));                                  // print the postorder as a check
+    printf("\n");
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <memory>
+#include <unordered_map>
+#include <vector>
+using namespace std;
+
+struct Node { int val; unique_ptr<Node> left, right; };
+
+unique_ptr<Node> build_tree(const vector<int>& pre, const vector<int>& in) {
+    unordered_map<int, int> where;
+    for (size_t i = 0; i < in.size(); i++) where[in[i]] = i;
+    size_t next = 0;
+    auto go = [&](auto& self, int lo, int hi) -> unique_ptr<Node> {
+        if (lo > hi) return nullptr;
+        auto t = make_unique<Node>(Node{pre[next++], nullptr, nullptr});
+        int m = where[t->val];
+        t->left = self(self, lo, m - 1);
+        t->right = self(self, m + 1, hi);
+        return t;
+    };
+    return go(go, 0, (int)in.size() - 1);
+}
+void post(const Node* t) { if (t) { post(t->left.get()); post(t->right.get()); printf("%d ", t->val); } }
+
+int main() {
+    post(build_tree({5, 3, 1, 4, 8, 7, 9}, {1, 3, 4, 5, 7, 8, 9}).get());
+    printf("\n");
+}
+```
+
+```python
+class TreeNode:
+    def __init__(self, val):
+        self.val, self.left, self.right = val, None, None
+
+
+def build_tree(preorder, inorder):
+    where = {v: i for i, v in enumerate(inorder)}
+    it = iter(preorder)
+    def go(lo, hi):
+        if lo > hi:
+            return None
+        t = TreeNode(next(it))
+        m = where[t.val]
+        t.left = go(lo, m - 1)
+        t.right = go(m + 1, hi)
+        return t
+    return go(0, len(inorder) - 1)
+
+
+def post(t):
+    return post(t.left) + post(t.right) + [t.val] if t else []
+
+
+print(*post(build_tree([5, 3, 1, 4, 8, 7, 9], [1, 3, 4, 5, 7, 8, 9])), "")
+```
+
+```text
+1 4 3 7 9 8 5 
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="A tree codec">
+
+Write `serialize(root)` returning a string, and `deserialize(s)` rebuilding exactly the same tree (same values, same shape) from it. Values are any integers, including negative and repeated ones. Use your own node class with `val`, `left` and `right`.
+
+```python
+class CNode:
+    def __init__(self, val):
+        self.val, self.left, self.right = val, None, None
+
+def serialize(root):
+    out = []
+    def go(t):
+        if t:
+            go(t.left)
+            out.append(str(t.val))
+            go(t.right)
+    go(root)
+    return ",".join(out)
+
+def deserialize(s):
+    root = None
+    for tok in filter(None, s.split(",")):
+        v, node = int(tok), CNode(int(tok))
+        if root is None:
+            root = node
+            continue
+        t = root
+        while True:
+            side = "left" if v < t.val else "right"
+            if getattr(t, side) is None:
+                setattr(t, side, node)
+                break
+            t = getattr(t, side)
+    return root
+```
+
+```python
+exec("class Node:\n    def __init__(s, v, l=None, r=None): s.val, s.left, s.right = v, l, r\ndef build(vals):\n    if not vals or vals[0] is None: return None\n    root = Node(vals[0]); q = [root]; i = 1\n    for n in q:\n        if i < len(vals) and vals[i] is not None: n.left = Node(vals[i]); q.append(n.left)\n        i += 1\n        if i < len(vals) and vals[i] is not None: n.right = Node(vals[i]); q.append(n.right)\n        i += 1\n    return root")
+shape = lambda t: (t.val, shape(t.left), shape(t.right)) if t else None
+again = lambda vals: shape(deserialize(serialize(build(vals))))
+again([3, 9, 20, None, None, 15, 7]) == shape(build([3, 9, 20, None, None, 15, 7])) ==> True
+again([]) ==> None
+again([-5, None, 120, -3]) == shape(build([-5, None, 120, -3])) ==> True
+again([1, 1, 1, None, 1]) == shape(build([1, 1, 1, None, 1])) ==> True
+again([1, 2, None, 3, None, 4]) == shape(build([1, 2, None, 3, None, 4])) ==> True
+isinstance(serialize(build([1, 2])), str) ==> True
+```
+
+<details>
+<summary>Solution</summary>
+
+Preorder with a `#` for every empty child, read back by a recursion that consumes one token per call. The starter writes only the inorder values and rebuilds a search tree from them, which loses the shape whenever the tree isn't that particular search tree.
+
+<Code title="A tree codec: solution">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct Node { int val; struct Node *left, *right; } Node;
+
+void ser(const Node *t, char *out) {
+    char buf[16];
+    if (!t) { strcat(out, "#,"); return; }
+    sprintf(buf, "%d,", t->val); strcat(out, buf);
+    ser(t->left, out); ser(t->right, out);
+}
+const char *p;
+Node *des(void) {
+    if (*p == '#') { p += 2; return NULL; }
+    char *end;
+    Node *t = malloc(sizeof *t);
+    t->val = (int)strtol(p, &end, 10);
+    p = end + 1;
+    t->left = des(); t->right = des();
+    return t;
+}
+
+int main(void) {
+    Node c = {-3, NULL, NULL}, b = {120, &c, NULL}, a = {-5, NULL, &b};
+    char s[128] = "", s2[128] = "";
+    ser(&a, s);
+    p = s;
+    ser(des(), s2);                                  // serialise the copy: it must match
+    printf("%s %s\n", s, strcmp(s, s2) == 0 ? "same" : "different");
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <memory>
+#include <sstream>
+#include <string>
+using namespace std;
+
+struct Node { int val; unique_ptr<Node> left, right; };
+
+void ser(const Node* t, string& out) {
+    if (!t) { out += "#,"; return; }
+    out += to_string(t->val) + ",";
+    ser(t->left.get(), out); ser(t->right.get(), out);
+}
+unique_ptr<Node> des(istringstream& in) {
+    string tok;
+    getline(in, tok, ',');
+    if (tok == "#") return nullptr;
+    auto t = make_unique<Node>(Node{stoi(tok), nullptr, nullptr});
+    t->left = des(in); t->right = des(in);
+    return t;
+}
+
+int main() {
+    auto root = make_unique<Node>(Node{-5, nullptr, make_unique<Node>(Node{120, make_unique<Node>(Node{-3, nullptr, nullptr}), nullptr})});
+    string s, s2;
+    ser(root.get(), s);
+    istringstream in(s);
+    ser(des(in).get(), s2);
+    printf("%s %s\n", s.c_str(), s == s2 ? "same" : "different");
+}
+```
+
+```python
+class CNode:
+    def __init__(self, val):
+        self.val, self.left, self.right = val, None, None
+
+
+def serialize(root):
+    out = []
+    def go(t):
+        if not t:
+            out.append("#")
+            return
+        out.append(str(t.val))
+        go(t.left)
+        go(t.right)
+    go(root)
+    return ",".join(out) + ","
+
+
+def deserialize(s):
+    tokens = iter(s.split(","))
+    def read():
+        tok = next(tokens)
+        if tok == "#":
+            return None
+        t = CNode(int(tok))
+        t.left, t.right = read(), read()
+        return t
+    return read()
+
+
+root = CNode(-5)
+root.right = CNode(120)
+root.right.left = CNode(-3)
+s = serialize(root)
+print(s, "same" if serialize(deserialize(s)) == s else "different")
+```
+
+```text
+-5,#,120,-3,#,#,#, same
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Balanced BST from sorted values">
+
+Write `sorted_to_bst(nums)` returning the root of a search tree of minimum height containing the sorted, distinct values. It must handle 100,000 values.
+
+```python
+class BNode:
+    def __init__(self, val):
+        self.val, self.left, self.right = val, None, None
+
+def sorted_to_bst(nums):
+    root = None
+    for v in nums:
+        node = BNode(v)
+        if root is None:
+            root = node
+            continue
+        t = root
+        while t.right:
+            t = t.right
+        t.right = node
+    return root
+```
+
+```python
+H = lambda t: 1 + max(H(t.left), H(t.right)) if t else 0
+ino = lambda t: ino(t.left) + [t.val] + ino(t.right) if t else []
+H(sorted_to_bst([1, 2, 3, 4, 5, 6, 7])) ==> 3
+ino(sorted_to_bst([1, 2, 3, 4, 5, 6, 7])) ==> [1, 2, 3, 4, 5, 6, 7]
+sorted_to_bst([]) ==> None
+H(sorted_to_bst(list(range(10)))) ==> 4
+big = sorted_to_bst(list(range(100000)))
+H(big) ==> 17
+ino(big) == list(range(100000)) ==> True
+```
+
+<details>
+<summary>Solution</summary>
+
+The middle value becomes the root; recurse on each half. Each value becomes one node: O(*n*), and the height is the smallest possible, ⌈log₂(*n* + 1)⌉. The starter hangs every value to the right of the last: a chain of 100,000, built in O(*n*²).
+
+<Code title="Balanced BST from sorted values: solution">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+typedef struct Node { int val; struct Node *left, *right; } Node;
+
+Node *build(const int *a, int lo, int hi) {
+    if (lo > hi) return NULL;
+    int m = lo + (hi - lo) / 2;
+    Node *t = malloc(sizeof *t);
+    t->val = a[m];
+    t->left = build(a, lo, m - 1);
+    t->right = build(a, m + 1, hi);
+    return t;
+}
+int height(const Node *t) { if (!t) return 0; int l = height(t->left), r = height(t->right); return 1 + (l > r ? l : r); }
+
+int main(void) {
+    int n = 100000, *a = malloc(sizeof(int) * n);
+    for (int i = 0; i < n; i++) a[i] = i;
+    printf("%d\n", height(build(a, 0, n - 1)));
+    return 0;                                         // the OS reclaims the nodes
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <memory>
+#include <numeric>
+#include <vector>
+
+struct Node { int val; std::unique_ptr<Node> left, right; };
+
+std::unique_ptr<Node> build(const std::vector<int>& a, int lo, int hi) {
+    if (lo > hi) return nullptr;
+    int m = lo + (hi - lo) / 2;
+    return std::make_unique<Node>(Node{a[m], build(a, lo, m - 1), build(a, m + 1, hi)});
+}
+int height(const Node* t) { return t ? 1 + std::max(height(t->left.get()), height(t->right.get())) : 0; }
+
+int main() {
+    std::vector<int> a(100000);
+    std::iota(a.begin(), a.end(), 0);
+    printf("%d\n", height(build(a, 0, (int)a.size() - 1).get()));
+}
+```
+
+```python
+class BNode:
+    def __init__(self, val):
+        self.val, self.left, self.right = val, None, None
+
+
+def sorted_to_bst(nums):
+    def build(lo, hi):
+        if lo > hi:
+            return None
+        m = (lo + hi) // 2
+        t = BNode(nums[m])
+        t.left, t.right = build(lo, m - 1), build(m + 1, hi)
+        return t
+    return build(0, len(nums) - 1)
+
+
+def height(t):
+    return 1 + max(height(t.left), height(t.right)) if t else 0
+
+
+print(height(sorted_to_bst(list(range(100000)))))
+```
+
+```text
+17
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'Rebuilding from preorder and inorder: what does the first preorder value tell you?', o:['the leftmost node','the root','the deepest leaf','nothing on its own'], a:1, w:'Preorder visits the root before anything else.'},
+{q:'Why can preorder plus postorder fail to identify a tree?', o:['they are the same sequence','a node with one child gives the same sequences whether the child is left or right','they do not include all nodes','values repeat'], a:1, w:'Inorder is what separates left from right.'},
+{q:'A preorder serialisation with # marks for a tree of n nodes contains how many # marks?', o:['n − 1','n','n + 1','2n'], a:2, w:'A binary tree with n nodes has n + 1 empty child slots.'},
+{q:'Building a BST from n sorted values by picking middles costs', o:['O(log n)','O(n)','O(n log n)','O(n^2)'], a:1, w:'Each value becomes exactly one node, with O(1) work per node.'},
+{q:'Why use a hash map from value to inorder index when rebuilding?', o:['to allow duplicate values','to find each root position in O(1) instead of searching','to save memory','to sort the values'], a:1, w:'Searching the inorder list each time makes the rebuild O(n^2) on a chain.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Rebuild a BST from preorder alone.** For a binary search tree, the preorder is enough. Why, and how fast can you rebuild it?
+
+<details>
+<summary>Answer</summary>
+
+The inorder of a BST is just the sorted preorder, so sort and use the two-traversal method: O(*n* log *n*). Better: read preorder with bounds. `build(lo, hi)` takes the next value only if it lies in (*lo*, *hi*); it becomes the root, then `build(lo, root)` and `build(root, hi)`. O(*n*), because each value is read once.
+
+</details>
+
+**2. Level-order codec.** Write the outline of a level-order (breadth-first) serialiser and reader with # marks. Which is shorter for a complete tree, and which for a long chain?
+
+<details>
+<summary>Answer</summary>
+
+Write: a queue; pop a node, write its value or #, and push its two children if it exists. Read: the first token is the root; then a queue of created nodes, each taking the next two tokens as its children. Both formats write *n* + 1 marks (trailing ones can be trimmed in level order). For a complete tree level order can drop all trailing #s and is shortest; for a chain, both carry *n* + 1 marks, so they come out about the same length.
+
+</details>
+
+**3. Compact encoding.** For a tree whose shape you care about but whose values you store separately, how many bits per node does a shape need?
+
+<details>
+<summary>Answer</summary>
+
+Two bits per node is enough: one bit for "has a left child" and one for "has a right child", written in preorder. In fact about 2 bits per node is the minimum possible, because the number of binary tree shapes with *n* nodes (the Catalan number) grows like 4ⁿ.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+That completes the Trees line. The Graphs line drops the one-parent rule: any node can link to any other, edges can have weights and directions, and cycles are allowed. Many of its algorithms are tree walks in disguise: breadth-first search grows a tree of shortest paths, and depth-first search grows a tree of discoveries.

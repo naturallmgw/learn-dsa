@@ -1,0 +1,735 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Trees and binary trees"
+module: e1
+meta: about 50 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "Folders inside folders, an organisation chart, the moves in a game, the structure of an HTML page: all trees. This stop sets out the words (root, leaf, parent, depth, height), focuses on binary trees where each node has at most two children, and shows the two ways to store them: nodes linked by pointers, and a plain array where the children of slot i sit at 2i + 1 and 2i + 2."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>A root, branches and leaves
+
+<Fig name="e1-tree" wide caption="<b>Left:</b> a binary tree with its vocabulary: the root at the top, leaves with no children, the depth of a node (edges from the root) and the height of the tree. <b>Right:</b> the same shape stored in an array, level by level: the children of index i are at 2i + 1 and 2i + 2, and its parent at (i − 1) ÷ 2. Missing nodes leave gaps." />
+
+Three ideas carry this stop:
+
+1. **A tree is nodes joined by edges, with no cycles and one root.** Every node except the root has exactly one parent. A **binary tree** limits each node to at most two children, called left and right.
+2. **Depth goes down, height goes up.** A node's depth is its distance from the root. The height of a tree is the number of levels, one more than the largest depth. Many costs on trees are O(height), so keeping height small is the whole point of the balanced trees later on this line.
+3. **Two storage layouts.** Pointer nodes handle any shape. An array with index arithmetic needs no pointers at all, but wastes slots unless the tree is **complete** (every level full except possibly the last, which fills from the left). Heaps use exactly that.
+
+## <span class="sec-tag">The idea</span>Words, shapes and storage
+
+### Vocabulary
+
+| Word | Meaning |
+|---|---|
+| root | the one node with no parent |
+| leaf | a node with no children |
+| internal node | a node with at least one child |
+| subtree | a node together with all its descendants |
+| depth of a node | number of edges from the root (the root has depth 0) |
+| height of the tree | the number of levels: nodes on the longest root-to-leaf path (0 for an empty tree). Some books count edges instead, one less; this course says which it means |
+| level *d* | all nodes at depth *d* |
+
+### Special shapes
+
+- **Full**: every node has 0 or 2 children.
+- **Perfect**: full, and all leaves on the same level. A perfect tree of height *h* (counting levels) has 2ʰ − 1 nodes.
+- **Complete**: every level full except maybe the last, which is filled left to right. Exactly the shapes that fit an array with no gaps.
+- **Degenerate**: every node has one child. It's a linked list, with height *n*.
+
+A binary tree with *n* nodes has height between ⌈log₂(*n* + 1)⌉ (as compact as possible) and *n* (a chain), counting levels.
+
+### Pointer nodes
+
+```c
+struct Node { int val; struct Node *left, *right; };
+```
+
+In C++ the same struct (perhaps with `unique_ptr` children), in Python a small class with `val`, `left` and `right`. Every challenge on this line uses that Python shape, and the tests build trees from a **level-order list** such as `[1, 2, 3, None, 4]`: the root, then its children left to right, then theirs, with `None` for a missing node.
+
+### Array layout
+
+Store the root at index 0. For a node at index *i*: left child at 2*i* + 1, right child at 2*i* + 2, parent at ⌊(*i* − 1) / 2⌋. No pointers, perfect cache behaviour, and you can jump straight to a node's parent. The catch: a lopsided tree needs huge gaps (a chain of 30 nodes going right needs an array of 2³⁰ slots).
+
+<Callout kind="core" title="Why trees matter">
+Arrays are fast to index but slow to insert into; linked lists are the opposite. Balanced search trees get O(log *n*) for search, insert and delete, and keep items in order. Heaps give O(log *n*) priority queues. Tries search words by their letters. Almost every structure from here to the end of the course is a tree or uses one.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Building a tree level by level
+
+<Viz kind="build-tree" args="1 2 3 # 4 5 6 # # 7" caption="Values are read in level order; # marks a missing node. Each existing node takes the next two values as its left and right children, using a queue. Try 1 2 # 3 # 4 (a chain) or 1 2 3 4 5 6 7 (perfect)." />
+
+## <span class="sec-tag">The code</span>Pointer trees and array trees
+
+<Code title="1. Build a binary tree from a level-order list, print it sideways, measure it">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+#define NONE -1
+
+typedef struct Node { int val; struct Node *left, *right; } Node;
+
+Node *new_node(int v) { Node *n = malloc(sizeof *n); n->val = v; n->left = n->right = NULL; return n; }
+
+Node *build(const int *v, int n) {                 // level order, NONE for a missing node
+    if (n == 0 || v[0] == NONE) return NULL;
+    Node **q = malloc(sizeof(Node *) * n);
+    int head = 0, tail = 0, i = 1;
+    Node *root = new_node(v[0]);
+    q[tail++] = root;
+    while (head < tail && i < n) {
+        Node *cur = q[head++];
+        if (i < n && v[i] != NONE) q[tail++] = cur->left = new_node(v[i]);
+        i++;
+        if (i < n && v[i] != NONE) q[tail++] = cur->right = new_node(v[i]);
+        i++;
+    }
+    free(q);
+    return root;
+}
+
+void sideways(const Node *t, int depth) {          // right subtree on top, so it reads like the tree turned 90 degrees
+    if (!t) return;
+    sideways(t->right, depth + 1);
+    printf("%*s%d\n", 4 * depth, "", t->val);
+    sideways(t->left, depth + 1);
+}
+
+int size(const Node *t) { return t ? 1 + size(t->left) + size(t->right) : 0; }
+int height(const Node *t) {                        // nodes on the longest root-to-leaf path
+    if (!t) return 0;
+    int l = height(t->left), r = height(t->right);
+    return 1 + (l > r ? l : r);
+}
+int leaves(const Node *t) { return !t ? 0 : (!t->left && !t->right) ? 1 : leaves(t->left) + leaves(t->right); }
+void destroy(Node *t) { if (t) { destroy(t->left); destroy(t->right); free(t); } }
+
+int main(void) {
+    int v[] = {1, 2, 3, NONE, 4, 5, 6, NONE, NONE, 7};
+    Node *t = build(v, 10);
+    sideways(t, 0);
+    printf("size %d, height %d, leaves %d\n", size(t), height(t), leaves(t));
+    int chain[] = {1, 2, NONE, 3, NONE, 4};
+    Node *c = build(chain, 6);
+    printf("chain: size %d, height %d, leaves %d\n", size(c), height(c), leaves(c));
+    destroy(t); destroy(c);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <memory>
+#include <optional>
+#include <queue>
+#include <vector>
+using namespace std;
+
+struct Node {
+    int val;
+    unique_ptr<Node> left, right;                 // children are owned: freed automatically
+    explicit Node(int v) : val(v) {}
+};
+
+unique_ptr<Node> build(const vector<optional<int>>& v) {
+    if (v.empty() || !v[0]) return nullptr;
+    auto root = make_unique<Node>(*v[0]);
+    queue<Node*> q;
+    q.push(root.get());
+    size_t i = 1;
+    while (!q.empty() && i < v.size()) {
+        Node* cur = q.front(); q.pop();
+        if (i < v.size() && v[i]) { cur->left = make_unique<Node>(*v[i]); q.push(cur->left.get()); }
+        i++;
+        if (i < v.size() && v[i]) { cur->right = make_unique<Node>(*v[i]); q.push(cur->right.get()); }
+        i++;
+    }
+    return root;
+}
+
+void sideways(const Node* t, int depth) {
+    if (!t) return;
+    sideways(t->right.get(), depth + 1);
+    printf("%*s%d\n", 4 * depth, "", t->val);
+    sideways(t->left.get(), depth + 1);
+}
+int size(const Node* t) { return t ? 1 + size(t->left.get()) + size(t->right.get()) : 0; }
+int height(const Node* t) { return t ? 1 + max(height(t->left.get()), height(t->right.get())) : 0; }
+int leaves(const Node* t) { return !t ? 0 : (!t->left && !t->right) ? 1 : leaves(t->left.get()) + leaves(t->right.get()); }
+
+int main() {
+    auto t = build({1, 2, 3, nullopt, 4, 5, 6, nullopt, nullopt, 7});
+    sideways(t.get(), 0);
+    printf("size %d, height %d, leaves %d\n", size(t.get()), height(t.get()), leaves(t.get()));
+    auto c = build({1, 2, nullopt, 3, nullopt, 4});
+    printf("chain: size %d, height %d, leaves %d\n", size(c.get()), height(c.get()), leaves(c.get()));
+}
+```
+
+```python
+from collections import deque
+
+
+class Node:
+    def __init__(self, val, left=None, right=None):
+        self.val, self.left, self.right = val, left, right
+
+
+def build(vals):                       # level order, None for a missing node
+    if not vals or vals[0] is None:
+        return None
+    root = Node(vals[0])
+    q, i = deque([root]), 1
+    while q and i < len(vals):
+        cur = q.popleft()
+        if i < len(vals) and vals[i] is not None:
+            cur.left = Node(vals[i])
+            q.append(cur.left)
+        i += 1
+        if i < len(vals) and vals[i] is not None:
+            cur.right = Node(vals[i])
+            q.append(cur.right)
+        i += 1
+    return root
+
+
+def sideways(t, depth=0):              # right subtree on top: the tree turned 90 degrees
+    if t:
+        sideways(t.right, depth + 1)
+        print(" " * (4 * depth) + str(t.val))
+        sideways(t.left, depth + 1)
+
+
+def size(t): return 1 + size(t.left) + size(t.right) if t else 0
+def height(t): return 1 + max(height(t.left), height(t.right)) if t else 0
+def leaves(t): return 0 if not t else 1 if not t.left and not t.right else leaves(t.left) + leaves(t.right)
+
+
+t = build([1, 2, 3, None, 4, 5, 6, None, None, 7])
+sideways(t)
+print(f"size {size(t)}, height {height(t)}, leaves {leaves(t)}")
+c = build([1, 2, None, 3, None, 4])
+print(f"chain: size {size(c)}, height {height(c)}, leaves {leaves(c)}")
+```
+
+```text
+        6
+    3
+        5
+            7
+1
+        4
+    2
+size 7, height 4, leaves 3
+chain: size 4, height 4, leaves 1
+```
+
+</Code>
+
+The second program stores trees in arrays with the 2*i* + 1, 2*i* + 2 rule, walks parents and children by arithmetic, and checks whether a shape is full, complete or perfect.
+
+<Code title="2. Trees in an array: index arithmetic and shape checks">
+
+```c
+#include <stdio.h>
+
+#define NONE -1
+
+// t holds a tree in array layout: children of i at 2i+1 and 2i+2, NONE for an empty slot
+int exists(const int *t, int n, int i) { return i < n && t[i] != NONE; }
+
+void describe(const char *name, const int *t, int n) {
+    int count = 0, full = 1, complete = 1, gap = 0, depth_of_last = 0;
+    for (int i = 0; i < n; i++) {
+        if (!exists(t, n, i)) { gap = 1; continue; }
+        if (gap) complete = 0;                         // a node after an empty slot: not complete
+        count++;
+        int l = exists(t, n, 2 * i + 1), r = exists(t, n, 2 * i + 2);
+        if (l != r) full = 0;
+        int d = 0;
+        for (int k = i; k > 0; k = (k - 1) / 2) d++;
+        if (d > depth_of_last) depth_of_last = d;
+    }
+    int levels = depth_of_last + 1, perfect = count == (1 << levels) - 1;
+    printf("%-9s nodes %d, levels %d, full %s, complete %s, perfect %s\n", name, count, levels,
+           full ? "yes" : "no", complete ? "yes" : "no", perfect ? "yes" : "no");
+}
+
+int main(void) {
+    int heap[] = {50, 30, 40, 10, 20, 35};
+    printf("node 4 (value %d): parent index %d (value %d), children %d and %d\n",
+           heap[4], (4 - 1) / 2, heap[(4 - 1) / 2], 2 * 4 + 1, 2 * 4 + 2);
+    printf("node 1 (value %d): children %d and %d\n", heap[1], heap[2 * 1 + 1], heap[2 * 1 + 2]);
+    int perfect[] = {1, 2, 3, 4, 5, 6, 7};
+    int gappy[] = {1, 2, 3, NONE, 5, 6, 7};
+    int fullnc[] = {1, 2, 3, NONE, NONE, 6, 7};
+    describe("heap", heap, 6);
+    describe("perfect", perfect, 7);
+    describe("gappy", gappy, 7);
+    describe("full", fullnc, 7);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <optional>
+#include <string>
+#include <vector>
+using namespace std;
+
+using ArrayTree = vector<optional<int>>;
+
+void describe(const string& name, const ArrayTree& t) {
+    int n = t.size(), count = 0, deepest = 0;
+    bool full = true, complete = true, gap = false;
+    auto exists = [&](int i) { return i < n && t[i].has_value(); };
+    for (int i = 0; i < n; i++) {
+        if (!exists(i)) { gap = true; continue; }
+        if (gap) complete = false;
+        count++;
+        if (exists(2 * i + 1) != exists(2 * i + 2)) full = false;
+        int d = 0;
+        for (int k = i; k > 0; k = (k - 1) / 2) d++;
+        deepest = max(deepest, d);
+    }
+    int levels = deepest + 1;
+    bool perfect = count == (1 << levels) - 1;
+    printf("%-9s nodes %d, levels %d, full %s, complete %s, perfect %s\n", name.c_str(), count, levels,
+           full ? "yes" : "no", complete ? "yes" : "no", perfect ? "yes" : "no");
+}
+
+int main() {
+    vector<int> heap = {50, 30, 40, 10, 20, 35};
+    printf("node 4 (value %d): parent index %d (value %d), children %d and %d\n", heap[4], (4 - 1) / 2, heap[(4 - 1) / 2], 2 * 4 + 1, 2 * 4 + 2);
+    printf("node 1 (value %d): children %d and %d\n", heap[1], heap[3], heap[4]);
+    describe("heap", {50, 30, 40, 10, 20, 35});
+    describe("perfect", {1, 2, 3, 4, 5, 6, 7});
+    describe("gappy", {1, 2, 3, nullopt, 5, 6, 7});
+    describe("full", {1, 2, 3, nullopt, nullopt, 6, 7});
+}
+```
+
+```python
+def describe(name, t):
+    n = len(t)
+
+    def exists(i):
+        return i < n and t[i] is not None
+
+    count, deepest, full, complete, gap = 0, 0, True, True, False
+    for i in range(n):
+        if not exists(i):
+            gap = True
+            continue
+        if gap:
+            complete = False                      # a node after an empty slot
+        count += 1
+        if exists(2 * i + 1) != exists(2 * i + 2):
+            full = False
+        deepest = max(deepest, (i + 1).bit_length() - 1)   # depth of index i
+    levels = deepest + 1
+    perfect = count == 2 ** levels - 1
+    yn = lambda b: "yes" if b else "no"
+    print(f"{name:<9} nodes {count}, levels {levels}, full {yn(full)}, complete {yn(complete)}, perfect {yn(perfect)}")
+
+
+heap = [50, 30, 40, 10, 20, 35]
+print(f"node 4 (value {heap[4]}): parent index {(4 - 1) // 2} (value {heap[(4 - 1) // 2]}), children {2 * 4 + 1} and {2 * 4 + 2}")
+print(f"node 1 (value {heap[1]}): children {heap[2 * 1 + 1]} and {heap[2 * 1 + 2]}")
+describe("heap", heap)
+describe("perfect", [1, 2, 3, 4, 5, 6, 7])
+describe("gappy", [1, 2, 3, None, 5, 6, 7])
+describe("full", [1, 2, 3, None, None, 6, 7])
+```
+
+```text
+node 4 (value 20): parent index 1 (value 30), children 9 and 10
+node 1 (value 30): children 10 and 20
+heap      nodes 6, levels 3, full no, complete yes, perfect no
+perfect   nodes 7, levels 3, full yes, complete yes, perfect yes
+gappy     nodes 6, levels 3, full no, complete no, perfect no
+full      nodes 5, levels 3, full yes, complete no, perfect no
+```
+
+</Code>
+
+The depth of index *i* is ⌊log₂(*i* + 1)⌋: Python's `(i + 1).bit_length() − 1` computes it directly, while the C and C++ versions climb to the root counting steps.
+
+## <span class="sec-tag">Costs at a glance</span>Two layouts
+
+| | Pointer nodes | Array layout |
+|---|---|---|
+| memory per node | value + 2 pointers (+ allocation overhead) | value only |
+| wasted space | none | empty slots for missing nodes; huge for lopsided trees |
+| find parent | needs a parent pointer | (*i* − 1) / 2 |
+| add a child | O(1) allocation | O(1) if the slot exists |
+| best for | any shape: search trees, tries | complete trees: heaps, segment trees |
+| height of *n* nodes | from about log₂ *n* to *n* | same, but a tall tree needs about 2ʰ slots |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+In every challenge on this line, a tree node has `val`, `left` and `right`. The tests create trees with a `build(level_order_list)` helper (and their own `Node` class), so your function only needs to read those three fields.
+
+<Challenge n="1" title="Height of a tree">
+
+Write `height(root)` returning the number of nodes on the longest path from the root down to a leaf (0 for an empty tree, 1 for a single node).
+
+```python
+def height(root):
+    h = 0
+    while root:
+        h += 1
+        root = root.left
+    return h
+```
+
+```python
+exec("class Node:\n    def __init__(s, v, l=None, r=None): s.val, s.left, s.right = v, l, r\ndef build(vals):\n    if not vals or vals[0] is None: return None\n    root = Node(vals[0]); q = [root]; i = 1\n    for n in q:\n        if i < len(vals) and vals[i] is not None: n.left = Node(vals[i]); q.append(n.left)\n        i += 1\n        if i < len(vals) and vals[i] is not None: n.right = Node(vals[i]); q.append(n.right)\n        i += 1\n    return root")
+height(build([])) ==> 0
+height(build([1])) ==> 1
+height(build([1, 2, 3, None, 4, 5, 6, None, None, 7])) ==> 4
+height(build([1, None, 2, None, 3])) ==> 3
+height(build([3, 9, 20, None, None, 15, 7])) ==> 3
+```
+
+<details>
+<summary>Solution</summary>
+
+The height is one more than the taller of the two subtrees. The starter only follows left children, so it misses trees that are deeper on the right.
+
+<Code title="Height of a tree: solution">
+
+```c
+#include <stdio.h>
+
+typedef struct Node { int val; struct Node *left, *right; } Node;
+
+int height(const Node *t) {
+    if (!t) return 0;
+    int l = height(t->left), r = height(t->right);
+    return 1 + (l > r ? l : r);
+}
+
+int main(void) {
+    Node c = {3, NULL, NULL}, b = {2, NULL, &c}, a = {1, NULL, &b};   // a chain going right
+    printf("%d\n", height(&a));
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+
+struct Node { int val; Node *left, *right; };
+
+int height(const Node* t) { return t ? 1 + std::max(height(t->left), height(t->right)) : 0; }
+
+int main() {
+    Node c{3, nullptr, nullptr}, b{2, nullptr, &c}, a{1, nullptr, &b};
+    printf("%d\n", height(&a));
+}
+```
+
+```python
+class Node:
+    def __init__(self, val, left=None, right=None):
+        self.val, self.left, self.right = val, left, right
+
+
+def height(root):
+    return 1 + max(height(root.left), height(root.right)) if root else 0
+
+
+print(height(Node(1, None, Node(2, None, Node(3)))))
+```
+
+```text
+3
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="Is it complete?">
+
+Write `is_complete(root)` returning whether the tree is complete: every level full except maybe the last, whose nodes are as far left as possible. Hint: walk the tree level by level with a queue, including empty children; once you've seen an empty spot, no real node may follow.
+
+```python
+def is_complete(root):
+    def count(t):
+        return 1 + count(t.left) + count(t.right) if t else 0
+    def h(t):
+        return 1 + max(h(t.left), h(t.right)) if t else 0
+    n = count(root)
+    return n >= 2 ** (h(root) - 1)
+```
+
+```python
+exec("class Node:\n    def __init__(s, v, l=None, r=None): s.val, s.left, s.right = v, l, r\ndef build(vals):\n    if not vals or vals[0] is None: return None\n    root = Node(vals[0]); q = [root]; i = 1\n    for n in q:\n        if i < len(vals) and vals[i] is not None: n.left = Node(vals[i]); q.append(n.left)\n        i += 1\n        if i < len(vals) and vals[i] is not None: n.right = Node(vals[i]); q.append(n.right)\n        i += 1\n    return root")
+is_complete(build([1, 2, 3, 4, 5, 6])) ==> True
+is_complete(build([1, 2, 3, 4, 5, None, 7])) ==> False
+is_complete(build([])) ==> True
+is_complete(build([1, 2])) ==> True
+is_complete(build([1, None, 2])) ==> False
+is_complete(build([1, 2, 3, None, 4])) ==> False
+```
+
+<details>
+<summary>Solution</summary>
+
+Breadth-first walk that also queues `None` children. A complete tree's level order is all nodes, then all empties. The starter's node-count test accepts shapes with a gap in the middle of the last level.
+
+<Code title="Is it complete: solution">
+
+```c
+#include <stdio.h>
+
+typedef struct Node { int val; struct Node *left, *right; } Node;
+
+int is_complete(Node *root) {
+    Node *q[64];
+    int head = 0, tail = 0, seen_gap = 0;
+    q[tail++] = root;
+    while (head < tail) {
+        Node *t = q[head++];
+        if (!t) { seen_gap = 1; continue; }
+        if (seen_gap) return 0;                     // a node after a gap
+        q[tail++] = t->left;
+        q[tail++] = t->right;
+    }
+    return 1;
+}
+
+int main(void) {
+    Node d = {4, NULL, NULL}, e = {5, NULL, NULL}, g = {7, NULL, NULL};
+    Node b = {2, &d, &e}, c = {3, NULL, &g}, a = {1, &b, &c};
+    printf("%d\n", is_complete(&a));
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <queue>
+
+struct Node { int val; Node *left, *right; };
+
+bool is_complete(Node* root) {
+    std::queue<Node*> q;
+    q.push(root);
+    bool seen_gap = false;
+    while (!q.empty()) {
+        Node* t = q.front(); q.pop();
+        if (!t) { seen_gap = true; continue; }
+        if (seen_gap) return false;
+        q.push(t->left);
+        q.push(t->right);
+    }
+    return true;
+}
+
+int main() {
+    Node d{4, nullptr, nullptr}, e{5, nullptr, nullptr}, g{7, nullptr, nullptr};
+    Node b{2, &d, &e}, c{3, nullptr, &g}, a{1, &b, &c};
+    printf("%d\n", is_complete(&a));
+}
+```
+
+```python
+from collections import deque
+
+
+class Node:
+    def __init__(self, val, left=None, right=None):
+        self.val, self.left, self.right = val, left, right
+
+
+def is_complete(root):
+    q, seen_gap = deque([root]), False
+    while q:
+        t = q.popleft()
+        if t is None:
+            seen_gap = True
+            continue
+        if seen_gap:
+            return False
+        q.append(t.left)
+        q.append(t.right)
+    return True
+
+
+root = Node(1, Node(2, Node(4), Node(5)), Node(3, None, Node(7)))
+print(int(is_complete(root)))
+```
+
+```text
+0
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Leaves from left to right">
+
+Write `leaf_values(root)` returning the values of all leaves, from leftmost to rightmost.
+
+```python
+def leaf_values(root):
+    out = []
+    stack = [root] if root else []
+    while stack:
+        t = stack.pop()
+        if not t.left and not t.right:
+            out.append(t.val)
+        if t.left:
+            stack.append(t.left)
+        if t.right:
+            stack.append(t.right)
+    return out
+```
+
+```python
+exec("class Node:\n    def __init__(s, v, l=None, r=None): s.val, s.left, s.right = v, l, r\ndef build(vals):\n    if not vals or vals[0] is None: return None\n    root = Node(vals[0]); q = [root]; i = 1\n    for n in q:\n        if i < len(vals) and vals[i] is not None: n.left = Node(vals[i]); q.append(n.left)\n        i += 1\n        if i < len(vals) and vals[i] is not None: n.right = Node(vals[i]); q.append(n.right)\n        i += 1\n    return root")
+leaf_values(build([1, 2, 3, None, 4, 5, 6, None, None, 7])) ==> [4, 7, 6]
+leaf_values(build([])) ==> []
+leaf_values(build([9])) ==> [9]
+leaf_values(build([3, 5, 1, 6, 2, 9, 8, None, None, 7, 4])) ==> [6, 7, 4, 9, 8]
+```
+
+<details>
+<summary>Solution</summary>
+
+Visit the left subtree before the right one. Recursion does that naturally. With an explicit stack, push the right child *before* the left so the left comes off first; the starter pushes them the other way round and lists leaves right to left.
+
+<Code title="Leaves from left to right: solution">
+
+```c
+#include <stdio.h>
+
+typedef struct Node { int val; struct Node *left, *right; } Node;
+
+void leaves(const Node *t) {
+    if (!t) return;
+    if (!t->left && !t->right) { printf("%d ", t->val); return; }
+    leaves(t->left);
+    leaves(t->right);
+}
+
+int main(void) {
+    Node g = {7, NULL, NULL}, d = {4, NULL, NULL}, f = {6, NULL, NULL}, e = {5, &g, NULL};
+    Node b = {2, NULL, &d}, c = {3, &e, &f}, a = {1, &b, &c};
+    leaves(&a);
+    printf("\n");
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <vector>
+
+struct Node { int val; Node *left, *right; };
+
+void leaves(const Node* t, std::vector<int>& out) {
+    if (!t) return;
+    if (!t->left && !t->right) { out.push_back(t->val); return; }
+    leaves(t->left, out);
+    leaves(t->right, out);
+}
+
+int main() {
+    Node g{7, nullptr, nullptr}, d{4, nullptr, nullptr}, f{6, nullptr, nullptr}, e{5, &g, nullptr};
+    Node b{2, nullptr, &d}, c{3, &e, &f}, a{1, &b, &c};
+    std::vector<int> out;
+    leaves(&a, out);
+    for (int x : out) printf("%d ", x);
+    printf("\n");
+}
+```
+
+```python
+class Node:
+    def __init__(self, val, left=None, right=None):
+        self.val, self.left, self.right = val, left, right
+
+
+def leaf_values(root):
+    if not root:
+        return []
+    if not root.left and not root.right:
+        return [root.val]
+    return leaf_values(root.left) + leaf_values(root.right)
+
+
+root = Node(1, Node(2, None, Node(4)), Node(3, Node(5, Node(7)), Node(6)))
+print(*leaf_values(root), "")
+```
+
+```text
+4 7 6 
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'In array layout, where are the children of the node at index 5?', o:['6 and 7','10 and 11','11 and 12','2 and 3'], a:2, w:'2 × 5 + 1 = 11 and 2 × 5 + 2 = 12.'},
+{q:'A perfect binary tree with 4 levels has how many nodes?', o:['8','15','16','31'], a:1, w:'1 + 2 + 4 + 8 = 2^4 − 1 = 15.'},
+{q:'What is the largest possible height (in levels) of a binary tree with n nodes?', o:['log2 n','n','n/2','2^n'], a:1, w:'A chain where each node has one child.'},
+{q:'Which shape can always be stored in an array with no empty slots?', o:['full','complete','any binary tree','degenerate'], a:1, w:'Complete trees fill levels left to right, exactly matching index order.'},
+{q:'In the level-order list [1, 2, 3, None, 4], what is the parent of 4?', o:['1','2','3','None'], a:1, w:'2 takes the next two values as children: None (left) and 4 (right).'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Count the gaps.** How many array slots does a chain of 5 nodes, each the right child of the previous one, need in array layout?
+
+<details>
+<summary>Answer</summary>
+
+Indices 0, 2, 6, 14, 30 (each step goes to 2*i* + 2), so 31 slots for 5 nodes. In general a right chain of *n* nodes needs 2ⁿ − 1 slots: array layout is only for (nearly) complete trees.
+
+</details>
+
+**2. Edges and nodes.** Why does every tree with *n* nodes have exactly *n* − 1 edges? And how many empty child slots (`None` pointers) does a binary tree with *n* nodes have?
+
+<details>
+<summary>Answer</summary>
+
+Every node except the root has exactly one edge to its parent: *n* − 1 edges. A binary tree has 2*n* child slots in total, *n* − 1 of which are used by those edges, so *n* + 1 are empty.
+
+</details>
+
+**3. General trees.** A folder can hold any number of subfolders. Name two ways to store such a tree, and how a binary tree can represent it.
+
+<details>
+<summary>Answer</summary>
+
+Each node keeps a list (dynamic array) of children; or each node keeps a pointer to its first child and to its next sibling. The second way *is* a binary tree: "left" means first child, "right" means next sibling. It's how some compilers and file systems store arbitrary trees with fixed-size nodes.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+A tree is only useful if you can visit its nodes. The next stop covers the four standard orders (preorder, inorder, postorder and level order), recursively and with explicit stacks and queues.
