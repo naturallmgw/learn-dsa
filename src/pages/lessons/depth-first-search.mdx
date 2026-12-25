@@ -287,6 +287,7 @@ int main(void) {
 ```
 
 ```cpp
+#include <algorithm>
 #include <cstdio>
 #include <functional>
 #include <string>
@@ -305,7 +306,7 @@ vector<int> find_cycle(int n, const vector<pair<int, int>>& edges) {
             else if (colour[v] == 1) {
                 for (int x = u; x != v; x = parent[x]) cycle.push_back(x);
                 cycle.push_back(v);
-                cycle.assign(cycle.rbegin(), cycle.rend());
+                reverse(cycle.begin(), cycle.end());
                 cycle.push_back(v);
                 return true;
             }
