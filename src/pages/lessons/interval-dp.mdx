@@ -1,0 +1,784 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Interval DP"
+module: h6
+meta: about 60 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "Some problems are about a row of things where the order of combining them matters: multiplying a chain of matrices, bursting a row of balloons, cutting a string into pieces. The trick is to make the state a range, from position i to position j, and to try every place where the range could split. Short ranges are solved first, longer ones are built from them, and the whole row comes last. This stop builds matrix chain order, burst balloons, palindrome partitioning and optimal binary search trees."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>Split the range at the best point
+
+<Fig name="h6-chain" wide caption="Multiplying a p×q matrix by a q×r matrix takes p·q·r multiplications, so the order matters. Each cell holds the cheapest cost for a range of the chain, found by trying every split into a left part and a right part. Ranges are filled by length, so both parts are always ready. The top-right cell is the answer: 15 125, against 40 500 for multiplying left to right." />
+
+Three ideas carry this stop:
+
+1. **The state is a range.** dp[*i*][*j*] is the answer for the items from *i* to *j*. Single items (or empty ranges) are the base cases.
+2. **Try every split.** The last step combines a left range and a right range, so dp[*i*][*j*] = best over *k* of dp[*i*][*k*] and dp[*k* + 1][*j*] combined. That's O(*n*) work per cell.
+3. **Fill by length.** A range only depends on shorter ranges, so loop over lengths 2, 3, …, *n*, and over start positions inside that. With *n*² cells and *n* splits each, the total is O(*n*³).
+
+## <span class="sec-tag">The idea</span>Four problems, one shape
+
+```text
+matrix chain:   cost[i][j] = min over i ≤ k < j of cost[i][k] + cost[k+1][j] + d[i]·d[k+1]·d[j+1]
+burst balloons: coins[i][j] = max over i < k < j of coins[i][k] + coins[k][j] + a[i]·a[k]·a[j]
+                (k is the LAST balloon burst between i and j, which are not burst)
+min cuts:       cuts[j] = min over i ≤ j with s[i..j] a palindrome of cuts[i−1] + 1
+optimal BST:    cost[i][j] = min over roots r of cost[i][r−1] + cost[r+1][j] + (searches for keys i..j)
+```
+
+### Matrix chain
+
+Matrix *i* is *d*[*i*] × *d*[*i* + 1]. Whatever the order, the last multiplication joins the product of matrices *i* … *k* (a *d*[*i*] × *d*[*k* + 1] matrix) with the product of *k* + 1 … *j* (*d*[*k* + 1] × *d*[*j* + 1]). Record the best *k* for each range, and the brackets can be written back out recursively.
+
+### Burst balloons
+
+Bursting balloon *k* earns the product of its value and its two current neighbours, and then the neighbours become adjacent. Thinking about which balloon goes *first* gets messy, because the neighbours keep changing. Think about which goes *last* inside a range instead: when it bursts, its neighbours are the range's fixed ends. Pad the row with a 1 on each side to make the ends work.
+
+### Palindrome partitioning
+
+Cut a string into pieces that are all palindromes, using as few cuts as possible. First mark which ranges are palindromes (a range is one if its ends match and its inside is one), then a one-dimensional DP over end positions: the last piece is some palindrome s[*i*..*j*].
+
+### Optimal binary search tree
+
+If you know how often each key will be searched, put the busy keys near the root. Choosing a root *r* for keys *i* … *j* splits them into a left and a right subtree, and every key in the range sinks one level, adding its search count once more.
+
+<Callout kind="core" title="Why not greedy?">
+Multiplying the cheapest pair first, or bursting the smallest balloon first, sounds sensible and goes wrong easily. For the 4-balloon row 9 76 64 21, smallest-first earns 6 968 coins; the best order earns 116 718.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Matrix chain, range by range
+
+<Viz kind="matrix-chain" args="30 35 15 5 10 20 25" caption="Each frame fills one range, trying every split and keeping the cheapest; the blue cells are the two parts it chose. Ranges of length 2 come first, the whole chain last. Try 40 20 30 10 30, or a chain of your own." />
+
+## <span class="sec-tag">The code</span>Chains and balloons
+
+<Code title="1. Matrix chain order">
+
+```c
+#include <stdio.h>
+
+long long cost[128][128];
+int split[128][128];
+
+void brackets(int i, int j) {
+    if (i == j) { printf("A%d", i + 1); return; }
+    printf("(");
+    brackets(i, split[i][j]);
+    printf(" ");
+    brackets(split[i][j] + 1, j);
+    printf(")");
+}
+
+long long chain(const int *d, int n) {                   // n matrices, matrix i is d[i] x d[i+1]
+    for (int i = 0; i < n; i++) cost[i][i] = 0;
+    for (int len = 2; len <= n; len++)
+        for (int i = 0; i + len - 1 < n; i++) {
+            int j = i + len - 1;
+            cost[i][j] = -1;
+            for (int k = i; k < j; k++) {                // last multiplication: (i..k) times (k+1..j)
+                long long c = cost[i][k] + cost[k + 1][j] + (long long)d[i] * d[k + 1] * d[j + 1];
+                if (cost[i][j] < 0 || c < cost[i][j]) { cost[i][j] = c; split[i][j] = k; }
+            }
+        }
+    return cost[0][n - 1];
+}
+
+long long left_to_right(const int *d, int n) {
+    long long c = 0;
+    for (int k = 2; k <= n; k++) c += (long long)d[0] * d[k - 1] * d[k];
+    return c;
+}
+
+int main(void) {
+    int d[] = {30, 35, 15, 5, 10, 20, 25};
+    printf("best order: ");
+    long long best = chain(d, 6);
+    brackets(0, 5);
+    printf(" = %lld multiplications\n", best);
+    printf("left to right: %lld multiplications\n", left_to_right(d, 6));
+    int e[] = {50, 20, 1, 10, 100};
+    long long b2 = chain(e, 4);
+    printf("50x20, 20x1, 1x10, 10x100: best %lld, left to right %lld\n", b2, left_to_right(e, 4));
+    int big[101];
+    for (int i = 0; i <= 100; i++) big[i] = i * 37 % 50 + 1;
+    long long b3 = chain(big, 100);
+    printf("100 matrices: best %lld, left to right %lld\n", b3, left_to_right(big, 100));
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <string>
+#include <vector>
+using namespace std;
+
+struct Chain {
+    vector<vector<long long>> cost;
+    vector<vector<int>> split;
+    long long solve(const vector<int>& d) {
+        int n = d.size() - 1;
+        cost.assign(n, vector<long long>(n, 0));
+        split.assign(n, vector<int>(n, 0));
+        for (int len = 2; len <= n; len++)
+            for (int i = 0; i + len - 1 < n; i++) {
+                int j = i + len - 1;
+                cost[i][j] = -1;
+                for (int k = i; k < j; k++) {
+                    long long c = cost[i][k] + cost[k + 1][j] + (long long)d[i] * d[k + 1] * d[j + 1];
+                    if (cost[i][j] < 0 || c < cost[i][j]) { cost[i][j] = c; split[i][j] = k; }
+                }
+            }
+        return cost[0][n - 1];
+    }
+    string brackets(int i, int j) {
+        if (i == j) return "A" + to_string(i + 1);
+        return "(" + brackets(i, split[i][j]) + " " + brackets(split[i][j] + 1, j) + ")";
+    }
+};
+
+long long left_to_right(const vector<int>& d) {
+    long long c = 0;
+    for (size_t k = 2; k < d.size(); k++) c += (long long)d[0] * d[k - 1] * d[k];
+    return c;
+}
+
+int main() {
+    Chain ch;
+    vector<int> d{30, 35, 15, 5, 10, 20, 25};
+    long long best = ch.solve(d);
+    printf("best order: %s = %lld multiplications\n", ch.brackets(0, 5).c_str(), best);
+    printf("left to right: %lld multiplications\n", left_to_right(d));
+    vector<int> e{50, 20, 1, 10, 100};
+    printf("50x20, 20x1, 1x10, 10x100: best %lld, left to right %lld\n", ch.solve(e), left_to_right(e));
+    vector<int> big(101);
+    for (int i = 0; i <= 100; i++) big[i] = i * 37 % 50 + 1;
+    printf("100 matrices: best %lld, left to right %lld\n", ch.solve(big), left_to_right(big));
+}
+```
+
+```python
+def chain(d):
+    n = len(d) - 1                        # matrix i is d[i] x d[i+1]
+    cost = [[0] * n for _ in range(n)]
+    split = [[0] * n for _ in range(n)]
+    for length in range(2, n + 1):
+        for i in range(n - length + 1):
+            j = i + length - 1
+            cost[i][j] = None
+            for k in range(i, j):         # last multiplication: (i..k) times (k+1..j)
+                c = cost[i][k] + cost[k + 1][j] + d[i] * d[k + 1] * d[j + 1]
+                if cost[i][j] is None or c < cost[i][j]:
+                    cost[i][j], split[i][j] = c, k
+
+    def brackets(i, j):
+        if i == j:
+            return f"A{i + 1}"
+        return f"({brackets(i, split[i][j])} {brackets(split[i][j] + 1, j)})"
+
+    return cost[0][n - 1], brackets(0, n - 1)
+
+
+def left_to_right(d):
+    return sum(d[0] * d[k - 1] * d[k] for k in range(2, len(d)))
+
+
+d = [30, 35, 15, 5, 10, 20, 25]
+best, order = chain(d)
+print(f"best order: {order} = {best} multiplications")
+print(f"left to right: {left_to_right(d)} multiplications")
+e = [50, 20, 1, 10, 100]
+print(f"50x20, 20x1, 1x10, 10x100: best {chain(e)[0]}, left to right {left_to_right(e)}")
+big = [i * 37 % 50 + 1 for i in range(101)]
+print(f"100 matrices: best {chain(big)[0]}, left to right {left_to_right(big)}")
+```
+
+```text
+best order: ((A1 (A2 A3)) ((A4 A5) A6)) = 15125 multiplications
+left to right: 40500 multiplications
+50x20, 20x1, 1x10, 10x100: best 7000, left to right 51500
+100 matrices: best 61701, left to right 61762
+```
+
+</Code>
+
+With 50×20, 20×1, 1×10 and 10×100, multiplying the middle pair first keeps every intermediate result small, which is how 51 500 drops to 7 000.
+
+<Code title="2. Burst balloons, palindrome cuts and an optimal search tree">
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+int a[16], coins[16][16], last[16][16];
+
+void order(int i, int j) {                               // print bursts in time order
+    if (j - i < 2) return;
+    order(i, last[i][j]);
+    order(last[i][j], j);
+    printf(" %d", a[last[i][j]]);
+}
+
+int main(void) {
+    int b[] = {3, 1, 5, 8}, n = 4;
+    a[0] = a[n + 1] = 1;                                 // padding on both ends
+    for (int i = 0; i < n; i++) a[i + 1] = b[i];
+    for (int len = 2; len <= n + 1; len++)
+        for (int i = 0; i + len <= n + 1; i++) {
+            int j = i + len;
+            for (int k = i + 1; k < j; k++) {            // k bursts last between i and j
+                int c = coins[i][k] + coins[k][j] + a[i] * a[k] * a[j];
+                if (c > coins[i][j]) { coins[i][j] = c; last[i][j] = k; }
+            }
+        }
+    printf("balloons 3 1 5 8: %d coins, bursting", coins[0][n + 1]);
+    order(0, n + 1);
+    printf("\n");
+
+    const char *words[] = {"ababbbabbababa", "noonabbad"};
+    for (int w = 0; w < 2; w++) {
+        const char *s = words[w];
+        int len = strlen(s), cuts[32] = {0}, start[32] = {0};
+        char pal[32][32];
+        for (int i = len - 1; i >= 0; i--)
+            for (int j = i; j < len; j++) pal[i][j] = s[i] == s[j] && (j - i < 2 || pal[i + 1][j - 1]);
+        for (int j = 0; j < len; j++) {
+            if (pal[0][j]) { cuts[j] = 0; start[j] = 0; continue; }
+            cuts[j] = 1 << 20;
+            for (int i = 1; i <= j; i++)
+                if (pal[i][j] && cuts[i - 1] + 1 < cuts[j]) { cuts[j] = cuts[i - 1] + 1; start[j] = i; }
+        }
+        int bounds[32], k = 0;
+        for (int j = len - 1; j >= 0; j = start[j] - 1) bounds[k++] = j;
+        printf("%s: %d cuts:", s, cuts[len - 1]);
+        for (int from = 0; k--;) { printf(" %.*s", bounds[k] - from + 1, s + from); from = bounds[k] + 1; }
+        printf("\n");
+    }
+
+    const char keys[] = "ABCDEFG";
+    int f[] = {4, 2, 6, 3, 1, 5, 2}, m = 7, pre[8] = {0}, cost[8][8] = {{0}}, root[8][8];
+    for (int i = 0; i < m; i++) pre[i + 1] = pre[i] + f[i];
+    for (int len = 1; len <= m; len++)
+        for (int i = 0; i + len <= m; i++) {
+            int j = i + len;                             // keys i..j-1
+            cost[i][j] = 1 << 20;
+            for (int r = i; r < j; r++) {
+                int c = cost[i][r] + cost[r + 1][j] + pre[j] - pre[i];
+                if (c < cost[i][j]) { cost[i][j] = c; root[i][j] = r; }
+            }
+        }
+    printf("search counts 4 2 6 3 1 5 2 for keys A-G: total cost %d, root %c, its children %c and %c\n",
+           cost[0][m], keys[root[0][m]], keys[root[0][root[0][m]]], keys[root[root[0][m] + 1][m]]);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <functional>
+#include <string>
+#include <vector>
+using namespace std;
+
+int main() {
+    vector<int> b{3, 1, 5, 8};
+    int n = b.size();
+    vector<int> a{1};
+    a.insert(a.end(), b.begin(), b.end());
+    a.push_back(1);
+    vector<vector<int>> coins(n + 2, vector<int>(n + 2)), last(n + 2, vector<int>(n + 2));
+    for (int len = 2; len <= n + 1; len++)
+        for (int i = 0; i + len <= n + 1; i++) {
+            int j = i + len;
+            for (int k = i + 1; k < j; k++) {
+                int c = coins[i][k] + coins[k][j] + a[i] * a[k] * a[j];
+                if (c > coins[i][j]) { coins[i][j] = c; last[i][j] = k; }
+            }
+        }
+    printf("balloons 3 1 5 8: %d coins, bursting", coins[0][n + 1]);
+    function<void(int, int)> order = [&](int i, int j) {
+        if (j - i < 2) return;
+        order(i, last[i][j]);
+        order(last[i][j], j);
+        printf(" %d", a[last[i][j]]);
+    };
+    order(0, n + 1);
+    printf("\n");
+
+    for (string s : {"ababbbabbababa", "noonabbad"}) {
+        int len = s.size();
+        vector<vector<bool>> pal(len, vector<bool>(len));
+        for (int i = len - 1; i >= 0; i--)
+            for (int j = i; j < len; j++) pal[i][j] = s[i] == s[j] && (j - i < 2 || pal[i + 1][j - 1]);
+        vector<int> cuts(len), start(len);
+        for (int j = 0; j < len; j++) {
+            if (pal[0][j]) { cuts[j] = 0; start[j] = 0; continue; }
+            cuts[j] = 1 << 20;
+            for (int i = 1; i <= j; i++)
+                if (pal[i][j] && cuts[i - 1] + 1 < cuts[j]) { cuts[j] = cuts[i - 1] + 1; start[j] = i; }
+        }
+        vector<string> parts;
+        for (int j = len - 1; j >= 0; j = start[j] - 1) parts.insert(parts.begin(), s.substr(start[j], j - start[j] + 1));
+        printf("%s: %d cuts:", s.c_str(), cuts[len - 1]);
+        for (auto& p : parts) printf(" %s", p.c_str());
+        printf("\n");
+    }
+
+    string keys = "ABCDEFG";
+    vector<int> f{4, 2, 6, 3, 1, 5, 2};
+    int m = f.size();
+    vector<int> pre(m + 1);
+    for (int i = 0; i < m; i++) pre[i + 1] = pre[i] + f[i];
+    vector<vector<int>> cost(m + 2, vector<int>(m + 2)), root(m + 2, vector<int>(m + 2));
+    for (int len = 1; len <= m; len++)
+        for (int i = 0; i + len <= m; i++) {
+            int j = i + len;
+            cost[i][j] = 1 << 20;
+            for (int r = i; r < j; r++) {
+                int c = cost[i][r] + cost[r + 1][j] + pre[j] - pre[i];
+                if (c < cost[i][j]) { cost[i][j] = c; root[i][j] = r; }
+            }
+        }
+    int r = root[0][m];
+    printf("search counts 4 2 6 3 1 5 2 for keys A-G: total cost %d, root %c, its children %c and %c\n",
+           cost[0][m], keys[r], keys[root[0][r]], keys[root[r + 1][m]]);
+}
+```
+
+```python
+b = [3, 1, 5, 8]
+n = len(b)
+a = [1] + b + [1]                         # padding on both ends
+coins = [[0] * (n + 2) for _ in range(n + 2)]
+last = [[0] * (n + 2) for _ in range(n + 2)]
+for length in range(2, n + 2):
+    for i in range(n + 2 - length):
+        j = i + length
+        for k in range(i + 1, j):         # k bursts last between i and j
+            c = coins[i][k] + coins[k][j] + a[i] * a[k] * a[j]
+            if c > coins[i][j]:
+                coins[i][j], last[i][j] = c, k
+
+
+def order(i, j):                          # bursts in time order
+    if j - i < 2:
+        return []
+    k = last[i][j]
+    return order(i, k) + order(k, j) + [a[k]]
+
+
+print(f"balloons 3 1 5 8: {coins[0][n + 1]} coins, bursting", *order(0, n + 1))
+
+for s in ["ababbbabbababa", "noonabbad"]:
+    L = len(s)
+    pal = [[False] * L for _ in range(L)]
+    for i in range(L - 1, -1, -1):
+        for j in range(i, L):
+            pal[i][j] = s[i] == s[j] and (j - i < 2 or pal[i + 1][j - 1])
+    cuts, start = [0] * L, [0] * L
+    for j in range(L):
+        if pal[0][j]:
+            continue
+        cuts[j] = 1 << 20
+        for i in range(1, j + 1):
+            if pal[i][j] and cuts[i - 1] + 1 < cuts[j]:
+                cuts[j], start[j] = cuts[i - 1] + 1, i
+    parts, j = [], L - 1
+    while j >= 0:
+        parts.append(s[start[j]:j + 1])
+        j = start[j] - 1
+    print(f"{s}: {cuts[L - 1]} cuts:", *reversed(parts))
+
+keys, f = "ABCDEFG", [4, 2, 6, 3, 1, 5, 2]
+m = len(f)
+pre = [0]
+for x in f:
+    pre.append(pre[-1] + x)
+cost = [[0] * (m + 2) for _ in range(m + 2)]
+root = [[0] * (m + 2) for _ in range(m + 2)]
+for length in range(1, m + 1):
+    for i in range(m - length + 1):
+        j = i + length                    # keys i..j-1
+        cost[i][j] = 1 << 20
+        for r in range(i, j):
+            c = cost[i][r] + cost[r + 1][j] + pre[j] - pre[i]
+            if c < cost[i][j]:
+                cost[i][j], root[i][j] = c, r
+r = root[0][m]
+print(f"search counts 4 2 6 3 1 5 2 for keys A-G: total cost {cost[0][m]}, root {keys[r]}, "
+      f"its children {keys[root[0][r]]} and {keys[root[r + 1][m]]}")
+```
+
+```text
+balloons 3 1 5 8: 167 coins, bursting 1 5 3 8
+ababbbabbababa: 3 cuts: a bab bbabb ababa
+noonabbad: 2 cuts: noon abba d
+search counts 4 2 6 3 1 5 2 for keys A-G: total cost 49, root C, its children A and F
+```
+
+</Code>
+
+Bursting the 1 first brings 3 and 5 together, and keeping the 8 until last means both 5 and 3 are burst right next to it.
+
+## <span class="sec-tag">Costs at a glance</span>n² ranges, n splits each
+
+| Problem | States | Work per state | Total |
+|---|---|---|---|
+| Matrix chain | *n*² ranges | *n* splits | O(*n*³) |
+| Burst balloons | *n*² ranges | *n* last balloons | O(*n*³) |
+| Palindrome partitioning | *n*² palindrome checks, then *n* ends | O(1), then O(*n*) | O(*n*²) |
+| Optimal BST | *n*² ranges | *n* roots | O(*n*³), or O(*n*²) with Knuth's trick |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="Cheapest chain">
+
+`dims` lists matrix sizes: matrix *i* is `dims[i]` × `dims[i + 1]`. Write `chain_cost(dims)` returning the fewest scalar multiplications needed to multiply the whole chain. A single matrix costs 0.
+
+```python
+def chain_cost(dims):
+    total = 0
+    for k in range(2, len(dims)):
+        total += dims[0] * dims[k - 1] * dims[k]
+    return total
+```
+
+```python
+chain_cost([30, 35, 15, 5, 10, 20, 25]) ==> 15125
+chain_cost([10, 20, 30]) ==> 6000
+chain_cost([5, 10]) ==> 0
+chain_cost([40, 20, 30, 10, 30]) ==> 26000
+chain_cost([10, 20, 30, 40, 30]) ==> 30000
+chain_cost([50, 20, 1, 10, 100]) ==> 7000
+chain_cost([i * 37 % 50 + 1 for i in range(101)]) ==> 61701
+```
+
+<details>
+<summary>Solution</summary>
+
+cost[*i*][*j*] = min over *k* of cost[*i*][*k*] + cost[*k* + 1][*j*] + dims[*i*] · dims[*k* + 1] · dims[*j* + 1], filled by range length. The starter always multiplies left to right.
+
+<Code title="Cheapest chain: solution">
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    int d[] = {40, 20, 30, 10, 30}, n = 4;
+    long long c[8][8] = {{0}};
+    for (int len = 2; len <= n; len++)
+        for (int i = 0; i + len - 1 < n; i++) {
+            int j = i + len - 1;
+            c[i][j] = -1;
+            for (int k = i; k < j; k++) {
+                long long v = c[i][k] + c[k + 1][j] + (long long)d[i] * d[k + 1] * d[j + 1];
+                if (c[i][j] < 0 || v < c[i][j]) c[i][j] = v;
+            }
+        }
+    printf("%lld\n", c[0][n - 1]);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <climits>
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+long long chain_cost(const vector<int>& d) {
+    int n = d.size() - 1;
+    vector<vector<long long>> c(n, vector<long long>(n, 0));
+    for (int len = 2; len <= n; len++)
+        for (int i = 0; i + len - 1 < n; i++) {
+            int j = i + len - 1;
+            c[i][j] = LLONG_MAX;
+            for (int k = i; k < j; k++) c[i][j] = min(c[i][j], c[i][k] + c[k + 1][j] + (long long)d[i] * d[k + 1] * d[j + 1]);
+        }
+    return c[0][n - 1];
+}
+
+int main() { printf("%lld\n", chain_cost({40, 20, 30, 10, 30})); }
+```
+
+```python
+def chain_cost(dims):
+    n = len(dims) - 1
+    c = [[0] * n for _ in range(n)]
+    for length in range(2, n + 1):
+        for i in range(n - length + 1):
+            j = i + length - 1
+            c[i][j] = min(c[i][k] + c[k + 1][j] + dims[i] * dims[k + 1] * dims[j + 1] for k in range(i, j))
+    return c[0][n - 1]
+
+
+print(chain_cost([40, 20, 30, 10, 30]))
+```
+
+```text
+26000
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="Burst for the most coins">
+
+Bursting balloon *k* earns `left × nums[k] × right`, where `left` and `right` are its current neighbours (1 if there is none), and then it disappears. Write `max_coins(nums)` returning the most coins you can earn by bursting every balloon.
+
+```python
+def max_coins(nums):
+    a = list(nums)
+    total = 0
+    while a:
+        k = min(range(len(a)), key=lambda i: a[i])
+        left = a[k - 1] if k > 0 else 1
+        right = a[k + 1] if k + 1 < len(a) else 1
+        total += left * a[k] * right
+        a.pop(k)
+    return total
+```
+
+```python
+max_coins([3, 1, 5, 8]) ==> 167
+max_coins([1, 5]) ==> 10
+max_coins([7]) ==> 7
+max_coins([]) ==> 0
+max_coins([9, 76, 64, 21]) ==> 116718
+max_coins([2, 4, 8, 4, 2]) ==> 182
+max_coins([(i * 13) % 9 + 1 for i in range(120)]) ==> 40026
+```
+
+<details>
+<summary>Solution</summary>
+
+Pad with 1 on both ends and let coins[*i*][*j*] be the best for the balloons strictly between *i* and *j*. Choose which balloon *k* bursts last there: it earns a[*i*] · a[*k*] · a[*j*], plus the best for each side. The starter bursts the smallest balloon first, which wastes the chance to multiply big neighbours together.
+
+<Code title="Burst for the most coins: solution">
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    int b[] = {9, 76, 64, 21}, n = 4, a[8], c[8][8] = {{0}};
+    a[0] = a[n + 1] = 1;
+    for (int i = 0; i < n; i++) a[i + 1] = b[i];
+    for (int len = 2; len <= n + 1; len++)
+        for (int i = 0; i + len <= n + 1; i++) {
+            int j = i + len;
+            for (int k = i + 1; k < j; k++) {
+                int v = c[i][k] + c[k][j] + a[i] * a[k] * a[j];
+                if (v > c[i][j]) c[i][j] = v;
+            }
+        }
+    printf("%d\n", c[0][n + 1]);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+int max_coins(const vector<int>& nums) {
+    vector<int> a{1};
+    a.insert(a.end(), nums.begin(), nums.end());
+    a.push_back(1);
+    int m = a.size();
+    vector<vector<int>> c(m, vector<int>(m));
+    for (int len = 2; len < m; len++)
+        for (int i = 0; i + len < m; i++) {
+            int j = i + len;
+            for (int k = i + 1; k < j; k++) c[i][j] = max(c[i][j], c[i][k] + c[k][j] + a[i] * a[k] * a[j]);
+        }
+    return c[0][m - 1];
+}
+
+int main() { printf("%d\n", max_coins({9, 76, 64, 21})); }
+```
+
+```python
+def max_coins(nums):
+    a = [1] + list(nums) + [1]
+    m = len(a)
+    c = [[0] * m for _ in range(m)]
+    for length in range(2, m):
+        for i in range(m - length):
+            j = i + length
+            c[i][j] = max(c[i][k] + c[k][j] + a[i] * a[k] * a[j] for k in range(i + 1, j))
+    return c[0][m - 1]
+
+
+print(max_coins([9, 76, 64, 21]))
+```
+
+```text
+116718
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Fewest palindrome cuts">
+
+Write `min_cuts(s)` returning the fewest cuts needed to split the non-empty string `s` into pieces that are all palindromes.
+
+```python
+def min_cuts(s):
+    cuts, i = -1, 0
+    while i < len(s):
+        j = len(s)
+        while s[i:j] != s[i:j][::-1]:
+            j -= 1
+        cuts += 1
+        i = j
+    return cuts
+```
+
+```python
+min_cuts("aab") ==> 1
+min_cuts("a") ==> 0
+min_cuts("racecar") ==> 0
+min_cuts("aaba") ==> 1
+min_cuts("aabba") ==> 1
+min_cuts("noonabbad") ==> 2
+min_cuts("ababbbabbababa") ==> 3
+min_cuts("".join("ab"[(i * 2654435761 >> 13) & 1] for i in range(1200))) ==> 4
+```
+
+<details>
+<summary>Solution</summary>
+
+Mark every palindromic range in O(*n*²), then cuts[*j*] = min over palindromes s[*i*..*j*] of cuts[*i* − 1] + 1 (0 if s[0..*j*] is itself a palindrome). The starter greedily takes the longest palindrome from the left, which can leave awkward leftovers: for aaba it takes aa and then needs b and a.
+
+<Code title="Fewest palindrome cuts: solution">
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+static char pal[1300][1300];
+
+int main(void) {
+    const char *s = "ababbbabbababa";
+    int n = strlen(s), cuts[1300];
+    for (int i = n - 1; i >= 0; i--)
+        for (int j = i; j < n; j++) pal[i][j] = s[i] == s[j] && (j - i < 2 || pal[i + 1][j - 1]);
+    for (int j = 0; j < n; j++) {
+        cuts[j] = pal[0][j] ? 0 : j;
+        for (int i = 1; i <= j && cuts[j]; i++)
+            if (pal[i][j] && cuts[i - 1] + 1 < cuts[j]) cuts[j] = cuts[i - 1] + 1;
+    }
+    printf("%d\n", cuts[n - 1]);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <string>
+#include <vector>
+using namespace std;
+
+int min_cuts(const string& s) {
+    int n = s.size();
+    vector<vector<bool>> pal(n, vector<bool>(n));
+    for (int i = n - 1; i >= 0; i--)
+        for (int j = i; j < n; j++) pal[i][j] = s[i] == s[j] && (j - i < 2 || pal[i + 1][j - 1]);
+    vector<int> cuts(n);
+    for (int j = 0; j < n; j++) {
+        cuts[j] = pal[0][j] ? 0 : j;
+        for (int i = 1; i <= j; i++) if (pal[i][j]) cuts[j] = min(cuts[j], cuts[i - 1] + 1);
+    }
+    return cuts[n - 1];
+}
+
+int main() { printf("%d\n", min_cuts("ababbbabbababa")); }
+```
+
+```python
+def min_cuts(s):
+    n = len(s)
+    pal = [[False] * n for _ in range(n)]
+    for i in range(n - 1, -1, -1):
+        for j in range(i, n):
+            pal[i][j] = s[i] == s[j] and (j - i < 2 or pal[i + 1][j - 1])
+    cuts = [0] * n
+    for j in range(n):
+        if pal[0][j]:
+            continue
+        cuts[j] = min(cuts[i - 1] + 1 for i in range(1, j + 1) if pal[i][j])
+    return cuts[-1]
+
+
+print(min_cuts("ababbbabbababa"))
+```
+
+```text
+3
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'Multiplying a 10×20 matrix by a 20×30 matrix takes how many scalar multiplications?', o:['600','6 000','60 000','200'], a:1, w:'p·q·r = 10 · 20 · 30.'},
+{q:'In interval DP, ranges are usually filled in order of', o:['start position','length, shortest first','value','random order'], a:1, w:'A range depends only on shorter ranges inside it.'},
+{q:'In burst balloons, the DP chooses for each range', o:['the first balloon to burst','the last balloon to burst','the biggest balloon','two balloons at once'], a:1, w:'The last one\'s neighbours are the range\'s fixed ends.'},
+{q:'The usual interval DP runs in', o:['O(n)','O(n log n)','O(n²)','O(n³)'], a:3, w:'n² ranges times n split points.'},
+{q:'What is the fewest number of palindrome cuts for "aab"?', o:['0','1','2','3'], a:1, w:'aa | b.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Counting bracketings.** How many different ways can you put brackets on a chain of *n* matrices?
+
+<details>
+<summary>Answer</summary>
+
+The Catalan number C(*n* − 1): 1, 1, 2, 5, 14, 42, … for *n* = 1, 2, 3, … It grows roughly like 4ⁿ, which is why trying every bracketing is hopeless and the O(*n*³) DP is needed.
+
+</details>
+
+**2. Merging stones.** Neighbouring piles of stones can be merged at a cost equal to their combined size. What is the cheapest way to merge a row of piles into one?
+
+<details>
+<summary>Answer</summary>
+
+Interval DP: cost[*i*][*j*] = min over *k* of cost[*i*][*k*] + cost[*k* + 1][*j*] + (sum of piles *i* … *j*), with prefix sums for the range sum. (If any two piles could be merged, not just neighbours, it would be Huffman's greedy instead.)
+
+</details>
+
+**3. Knuth's speed-up.** For the optimal BST, the best root for keys *i* … *j* lies between the best roots for *i* … *j* − 1 and *i* + 1 … *j*. Why does that make the DP O(*n*²)?
+
+<details>
+<summary>Answer</summary>
+
+For a fixed length, the ranges of roots tried for consecutive cells overlap only at their ends, so they add up to O(*n*) per length instead of O(*n*²). Over *n* lengths that's O(*n*²) in total. The "Making DP faster" stop comes back to this.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+The next stop puts a set of chosen items into the state, stored as the bits of an integer. That's what makes the travelling salesman problem solvable for 15 or 20 cities, and it opens the door to assignment problems and sums over subsets.

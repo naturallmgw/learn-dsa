@@ -1,0 +1,783 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "DP on strings"
+module: h5
+meta: about 60 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "Spell checkers, the diff tool that shows what changed in a file, DNA comparison and the regular expressions in your editor all rest on one idea: put one string along the top of a table, the other down the side, and fill each cell from its neighbours. This stop builds the longest common subsequence, the edit distance between two words, the longest palindrome hidden inside a string, and two kinds of pattern matching, and shows how to walk back through the table to get the actual answer, not just its size."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>One string across, one string down
+
+<Fig name="h5-strings" wide caption="<b>Left:</b> the longest common subsequence of ABCBDAB and BDCABA. A cell holds the answer for the two prefixes that end there; equal letters extend the diagonal by one. Walking back from the corner and collecting the orange cells spells B C B A. <b>Right:</b> the edit distance from kitten to sitting. Each cell is the fewest edits that turn one prefix into the other; the walk back shows the three edits." />
+
+Three ideas carry this stop:
+
+1. **The state is a pair of prefixes.** dp[*i*][*j*] answers the question for the first *i* letters of one string and the first *j* letters of the other. Row 0 and column 0 stand for empty prefixes, and they're easy.
+2. **Look at the last letters.** If they match, the answer usually comes straight from the diagonal, dp[*i* − 1][*j* − 1]. If not, try dropping the last letter of one string or the other (up or left), or, for edits, replacing it (diagonal).
+3. **The answer is a path.** The number in the corner says how long or how many; the actual subsequence or list of edits comes from walking back to whichever neighbour produced each cell.
+
+## <span class="sec-tag">The idea</span>Five rules on two strings
+
+```text
+LCS:          L[i][j] = L[i−1][j−1] + 1                if a[i] = b[j]
+                        max(L[i−1][j], L[i][j−1])      otherwise
+edit:         D[i][j] = D[i−1][j−1]                    if a[i] = b[j]
+                        1 + min(D[i−1][j−1], D[i−1][j], D[i][j−1])   (replace, delete, insert)
+palindrome:   P[i][j] = P[i+1][j−1] + 2                if s[i] = s[j], else max(P[i+1][j], P[i][j−1])
+wildcard:     ? matches one letter, * any run:   M[i][j] = M[i][j−1] or M[i−1][j]   for *
+regex:        . matches one letter, x* is zero or more x:
+              M[i][j] = M[i][j−2] or (M[i−1][j] and x matches s[i])                for x*
+```
+
+### Longest common subsequence
+
+A subsequence keeps letters in order but may skip some: ACE is a subsequence of ABCDE. If the last letters match, they can end a common subsequence, so add one to the diagonal. If not, at least one of them isn't used, so take the better of dropping either.
+
+### Edit distance
+
+How many single-letter inserts, deletes and replaces turn one word into another? Row 0 is "insert every letter", column 0 is "delete every letter". Each other cell tries the three edits that could have come last. The diff tool and spell checkers use exactly this table (or faster variants of it).
+
+### Longest palindromic subsequence
+
+Here both ends move inwards along one string, so the state is a range [*i*, *j*]. Fill it by length, shortest ranges first, or by *i* from the end. (It also equals the LCS of the string and its reverse.)
+
+### Pattern matching
+
+Wildcards (as in file names): `?` is any one letter, `*` is any run of letters including none. For `*`, either it matches nothing (move left in the pattern) or it swallows one more letter of the text (move up). In regular expressions, `*` belongs to the character before it: `x*` can match nothing (skip both pattern characters) or one more `x`.
+
+<Callout kind="core" title="Memory">
+These tables are (*n* + 1) × (*m* + 1). For the length or the distance alone, two rows are enough, as on the grid. If you need to walk back, keep the whole table, or look up Hirschberg's algorithm, which recovers the LCS in linear memory by divide and conquer.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Edit distance, one cell at a time
+
+<Viz kind="edit-distance" args="kitten | sitting" caption="Matching letters copy the diagonal. Different letters take 1 plus the smallest of the three blue neighbours: diagonal for a replace, above for a delete, left for an insert. Try horse | ros, or two words of your own." />
+
+## <span class="sec-tag">The code</span>Comparing and matching
+
+<Code title="1. Longest common subsequence and edit distance, with the walk back">
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+int L[64][64], D[64][64];
+
+void lcs(const char *a, const char *b) {
+    int n = strlen(a), m = strlen(b);
+    for (int i = 0; i <= n; i++)
+        for (int j = 0; j <= m; j++)
+            if (!i || !j) L[i][j] = 0;
+            else if (a[i - 1] == b[j - 1]) L[i][j] = L[i - 1][j - 1] + 1;
+            else L[i][j] = L[i - 1][j] > L[i][j - 1] ? L[i - 1][j] : L[i][j - 1];
+    char out[64];
+    int k = L[n][m];
+    out[k] = 0;
+    for (int i = n, j = m; i && j;) {                    // walk back from the corner
+        if (a[i - 1] == b[j - 1]) { out[--k] = a[i - 1]; i--; j--; }
+        else if (L[i - 1][j] >= L[i][j - 1]) i--;
+        else j--;
+    }
+    printf("LCS of %s and %s: %s (length %d)\n", a, b, out, L[n][m]);
+}
+
+void edit(const char *a, const char *b) {
+    int n = strlen(a), m = strlen(b);
+    for (int i = 0; i <= n; i++)
+        for (int j = 0; j <= m; j++) {
+            if (!i || !j) { D[i][j] = i + j; continue; }
+            if (a[i - 1] == b[j - 1]) { D[i][j] = D[i - 1][j - 1]; continue; }
+            int best = D[i - 1][j - 1];
+            if (D[i - 1][j] < best) best = D[i - 1][j];
+            if (D[i][j - 1] < best) best = D[i][j - 1];
+            D[i][j] = best + 1;
+        }
+    char ops[16][32];
+    int k = 0;
+    for (int i = n, j = m; i || j;) {
+        if (i && j && a[i - 1] == b[j - 1]) { i--; j--; }
+        else if (i && j && D[i][j] == D[i - 1][j - 1] + 1) { sprintf(ops[k++], "replace %c with %c", a[i - 1], b[j - 1]); i--; j--; }
+        else if (i && D[i][j] == D[i - 1][j] + 1) { sprintf(ops[k++], "delete %c", a[i - 1]); i--; }
+        else { sprintf(ops[k++], "insert %c", b[j - 1]); j--; }
+    }
+    printf("%s -> %s: %d edits:", a, b, D[n][m]);
+    while (k--) printf(" %s%s", ops[k], k ? "," : "");
+    printf("\n");
+}
+
+int main(void) {
+    lcs("ABCBDAB", "BDCABA");
+    lcs("AGGTAB", "GXTXAYB");
+    edit("kitten", "sitting");
+    edit("sunday", "saturday");
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <string>
+#include <vector>
+using namespace std;
+
+void lcs(const string& a, const string& b) {
+    int n = a.size(), m = b.size();
+    vector<vector<int>> L(n + 1, vector<int>(m + 1));
+    for (int i = 1; i <= n; i++)
+        for (int j = 1; j <= m; j++)
+            L[i][j] = a[i - 1] == b[j - 1] ? L[i - 1][j - 1] + 1 : max(L[i - 1][j], L[i][j - 1]);
+    string out;
+    for (int i = n, j = m; i && j;) {
+        if (a[i - 1] == b[j - 1]) { out += a[i - 1]; i--; j--; }
+        else if (L[i - 1][j] >= L[i][j - 1]) i--;
+        else j--;
+    }
+    reverse(out.begin(), out.end());
+    printf("LCS of %s and %s: %s (length %d)\n", a.c_str(), b.c_str(), out.c_str(), L[n][m]);
+}
+
+void edit(const string& a, const string& b) {
+    int n = a.size(), m = b.size();
+    vector<vector<int>> D(n + 1, vector<int>(m + 1));
+    for (int i = 0; i <= n; i++)
+        for (int j = 0; j <= m; j++)
+            if (!i || !j) D[i][j] = i + j;
+            else if (a[i - 1] == b[j - 1]) D[i][j] = D[i - 1][j - 1];
+            else D[i][j] = 1 + min({D[i - 1][j - 1], D[i - 1][j], D[i][j - 1]});
+    vector<string> ops;
+    for (int i = n, j = m; i || j;) {
+        if (i && j && a[i - 1] == b[j - 1]) { i--; j--; }
+        else if (i && j && D[i][j] == D[i - 1][j - 1] + 1) { ops.push_back(string("replace ") + a[i - 1] + " with " + b[j - 1]); i--; j--; }
+        else if (i && D[i][j] == D[i - 1][j] + 1) { ops.push_back(string("delete ") + a[i - 1]); i--; }
+        else { ops.push_back(string("insert ") + b[j - 1]); j--; }
+    }
+    reverse(ops.begin(), ops.end());
+    printf("%s -> %s: %d edits:", a.c_str(), b.c_str(), D[n][m]);
+    for (size_t k = 0; k < ops.size(); k++) printf(" %s%s", ops[k].c_str(), k + 1 < ops.size() ? "," : "");
+    printf("\n");
+}
+
+int main() {
+    lcs("ABCBDAB", "BDCABA");
+    lcs("AGGTAB", "GXTXAYB");
+    edit("kitten", "sitting");
+    edit("sunday", "saturday");
+}
+```
+
+```python
+def lcs(a, b):
+    n, m = len(a), len(b)
+    L = [[0] * (m + 1) for _ in range(n + 1)]
+    for i in range(1, n + 1):
+        for j in range(1, m + 1):
+            L[i][j] = L[i - 1][j - 1] + 1 if a[i - 1] == b[j - 1] else max(L[i - 1][j], L[i][j - 1])
+    out, i, j = [], n, m
+    while i and j:                        # walk back from the corner
+        if a[i - 1] == b[j - 1]:
+            out.append(a[i - 1])
+            i, j = i - 1, j - 1
+        elif L[i - 1][j] >= L[i][j - 1]:
+            i -= 1
+        else:
+            j -= 1
+    print(f"LCS of {a} and {b}: {''.join(reversed(out))} (length {L[n][m]})")
+
+
+def edit(a, b):
+    n, m = len(a), len(b)
+    D = [[i + j if not i or not j else 0 for j in range(m + 1)] for i in range(n + 1)]
+    for i in range(1, n + 1):
+        for j in range(1, m + 1):
+            if a[i - 1] == b[j - 1]:
+                D[i][j] = D[i - 1][j - 1]
+            else:
+                D[i][j] = 1 + min(D[i - 1][j - 1], D[i - 1][j], D[i][j - 1])
+    ops, i, j = [], n, m
+    while i or j:
+        if i and j and a[i - 1] == b[j - 1]:
+            i, j = i - 1, j - 1
+        elif i and j and D[i][j] == D[i - 1][j - 1] + 1:
+            ops.append(f"replace {a[i - 1]} with {b[j - 1]}")
+            i, j = i - 1, j - 1
+        elif i and D[i][j] == D[i - 1][j] + 1:
+            ops.append(f"delete {a[i - 1]}")
+            i -= 1
+        else:
+            ops.append(f"insert {b[j - 1]}")
+            j -= 1
+    print(f"{a} -> {b}: {D[n][m]} edits:", ", ".join(reversed(ops)))
+
+
+lcs("ABCBDAB", "BDCABA")
+lcs("AGGTAB", "GXTXAYB")
+edit("kitten", "sitting")
+edit("sunday", "saturday")
+```
+
+```text
+LCS of ABCBDAB and BDCABA: BCBA (length 4)
+LCS of AGGTAB and GXTXAYB: GTAB (length 4)
+kitten -> sitting: 3 edits: replace k with s, replace e with i, insert g
+sunday -> saturday: 3 edits: insert a, insert t, replace n with r
+```
+
+</Code>
+
+Sunday becomes Saturday by inserting a and t after the S and changing the n to an r: three edits, though the words differ in length by two.
+
+<Code title="2. A hidden palindrome, wildcards and regular expressions">
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+int P[32][32];
+char M[32][32];
+
+void palindrome(const char *s) {
+    int n = strlen(s);
+    for (int i = n - 1; i >= 0; i--) {                   // shorter ranges first: i from the end
+        P[i][i] = 1;
+        for (int j = i + 1; j < n; j++)
+            if (s[i] == s[j]) P[i][j] = (i + 1 <= j - 1 ? P[i + 1][j - 1] : 0) + 2;
+            else P[i][j] = P[i + 1][j] > P[i][j - 1] ? P[i + 1][j] : P[i][j - 1];
+    }
+    char left[32], mid = 0;
+    int k = 0;
+    for (int i = 0, j = n - 1; i <= j;) {
+        if (i == j) { mid = s[i]; break; }
+        if (s[i] == s[j]) { left[k++] = s[i]; i++; j--; }
+        else if (P[i + 1][j] >= P[i][j - 1]) i++;
+        else j--;
+    }
+    printf("longest palindrome inside %s: ", s);
+    for (int t = 0; t < k; t++) putchar(left[t]);
+    if (mid) putchar(mid);
+    for (int t = k - 1; t >= 0; t--) putchar(left[t]);
+    printf(" (length %d)\n", P[0][n - 1]);
+}
+
+int wildcard(const char *s, const char *p) {
+    int n = strlen(s), m = strlen(p);
+    memset(M, 0, sizeof M);
+    M[0][0] = 1;
+    for (int j = 1; j <= m; j++) M[0][j] = M[0][j - 1] && p[j - 1] == '*';
+    for (int i = 1; i <= n; i++)
+        for (int j = 1; j <= m; j++)
+            if (p[j - 1] == '*') M[i][j] = M[i][j - 1] || M[i - 1][j];   // * matches nothing, or one more letter
+            else M[i][j] = M[i - 1][j - 1] && (p[j - 1] == '?' || p[j - 1] == s[i - 1]);
+    return M[n][m];
+}
+
+int regex(const char *s, const char *p) {
+    int n = strlen(s), m = strlen(p);
+    memset(M, 0, sizeof M);
+    M[0][0] = 1;
+    for (int j = 2; j <= m; j++) M[0][j] = p[j - 1] == '*' && M[0][j - 2];
+    for (int i = 1; i <= n; i++)
+        for (int j = 1; j <= m; j++)
+            if (p[j - 1] == '*')                         // x* as nothing, or one more x
+                M[i][j] = M[i][j - 2] || (M[i - 1][j] && (p[j - 2] == '.' || p[j - 2] == s[i - 1]));
+            else M[i][j] = M[i - 1][j - 1] && (p[j - 1] == '.' || p[j - 1] == s[i - 1]);
+    return M[n][m];
+}
+
+int main(void) {
+    palindrome("character");
+    palindrome("agbdba");
+    const char *w[][2] = {{"report_2026.txt", "report_*.txt"}, {"notes.md", "*.txt"}, {"data7.csv", "data?.csv"}, {"data10.csv", "data?.csv"}};
+    for (int i = 0; i < 4; i++) printf("wildcard %-13s on %-16s %s\n", w[i][1], w[i][0], wildcard(w[i][0], w[i][1]) ? "match" : "no match");
+    const char *r[][2] = {{"aab", "c*a*b"}, {"mississippi", "mis*is*p*."}, {"mississippi", "mis*is*ip*."}, {"", "a*b*"}};
+    for (int i = 0; i < 4; i++) printf("regex %-12s on %-12s %s\n", r[i][1], r[i][0][0] ? r[i][0] : "(empty)", regex(r[i][0], r[i][1]) ? "match" : "no match");
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <string>
+#include <utility>
+#include <vector>
+using namespace std;
+
+void palindrome(const string& s) {
+    int n = s.size();
+    vector<vector<int>> P(n, vector<int>(n));
+    for (int i = n - 1; i >= 0; i--) {
+        P[i][i] = 1;
+        for (int j = i + 1; j < n; j++)
+            P[i][j] = s[i] == s[j] ? (i + 1 <= j - 1 ? P[i + 1][j - 1] : 0) + 2 : max(P[i + 1][j], P[i][j - 1]);
+    }
+    string left, mid;
+    for (int i = 0, j = n - 1; i <= j;) {
+        if (i == j) { mid = s[i]; break; }
+        if (s[i] == s[j]) { left += s[i]; i++; j--; }
+        else if (P[i + 1][j] >= P[i][j - 1]) i++;
+        else j--;
+    }
+    string right(left.rbegin(), left.rend());
+    printf("longest palindrome inside %s: %s (length %d)\n", s.c_str(), (left + mid + right).c_str(), P[0][n - 1]);
+}
+
+bool wildcard(const string& s, const string& p) {
+    int n = s.size(), m = p.size();
+    vector<vector<bool>> M(n + 1, vector<bool>(m + 1));
+    M[0][0] = true;
+    for (int j = 1; j <= m; j++) M[0][j] = M[0][j - 1] && p[j - 1] == '*';
+    for (int i = 1; i <= n; i++)
+        for (int j = 1; j <= m; j++)
+            M[i][j] = p[j - 1] == '*' ? M[i][j - 1] || M[i - 1][j] : M[i - 1][j - 1] && (p[j - 1] == '?' || p[j - 1] == s[i - 1]);
+    return M[n][m];
+}
+
+bool regex_match(const string& s, const string& p) {
+    int n = s.size(), m = p.size();
+    vector<vector<bool>> M(n + 1, vector<bool>(m + 1));
+    M[0][0] = true;
+    for (int j = 2; j <= m; j++) M[0][j] = p[j - 1] == '*' && M[0][j - 2];
+    for (int i = 1; i <= n; i++)
+        for (int j = 1; j <= m; j++)
+            if (p[j - 1] == '*') M[i][j] = M[i][j - 2] || (M[i - 1][j] && (p[j - 2] == '.' || p[j - 2] == s[i - 1]));
+            else M[i][j] = M[i - 1][j - 1] && (p[j - 1] == '.' || p[j - 1] == s[i - 1]);
+    return M[n][m];
+}
+
+int main() {
+    palindrome("character");
+    palindrome("agbdba");
+    vector<pair<string, string>> w{{"report_2026.txt", "report_*.txt"}, {"notes.md", "*.txt"}, {"data7.csv", "data?.csv"}, {"data10.csv", "data?.csv"}};
+    for (auto& [s, p] : w) printf("wildcard %-13s on %-16s %s\n", p.c_str(), s.c_str(), wildcard(s, p) ? "match" : "no match");
+    vector<pair<string, string>> r{{"aab", "c*a*b"}, {"mississippi", "mis*is*p*."}, {"mississippi", "mis*is*ip*."}, {"", "a*b*"}};
+    for (auto& [s, p] : r) printf("regex %-12s on %-12s %s\n", p.c_str(), s.empty() ? "(empty)" : s.c_str(), regex_match(s, p) ? "match" : "no match");
+}
+```
+
+```python
+def palindrome(s):
+    n = len(s)
+    P = [[0] * n for _ in range(n)]
+    for i in range(n - 1, -1, -1):        # shorter ranges first: i from the end
+        P[i][i] = 1
+        for j in range(i + 1, n):
+            if s[i] == s[j]:
+                P[i][j] = (P[i + 1][j - 1] if i + 1 <= j - 1 else 0) + 2
+            else:
+                P[i][j] = max(P[i + 1][j], P[i][j - 1])
+    left, mid, i, j = [], "", 0, n - 1
+    while i <= j:
+        if i == j:
+            mid = s[i]
+            break
+        if s[i] == s[j]:
+            left.append(s[i])
+            i, j = i + 1, j - 1
+        elif P[i + 1][j] >= P[i][j - 1]:
+            i += 1
+        else:
+            j -= 1
+    found = "".join(left) + mid + "".join(reversed(left))
+    print(f"longest palindrome inside {s}: {found} (length {P[0][n - 1]})")
+
+
+def wildcard(s, p):
+    n, m = len(s), len(p)
+    M = [[False] * (m + 1) for _ in range(n + 1)]
+    M[0][0] = True
+    for j in range(1, m + 1):
+        M[0][j] = M[0][j - 1] and p[j - 1] == "*"
+    for i in range(1, n + 1):
+        for j in range(1, m + 1):
+            if p[j - 1] == "*":           # * matches nothing, or one more letter
+                M[i][j] = M[i][j - 1] or M[i - 1][j]
+            else:
+                M[i][j] = M[i - 1][j - 1] and p[j - 1] in ("?", s[i - 1])
+    return M[n][m]
+
+
+def regex(s, p):
+    n, m = len(s), len(p)
+    M = [[False] * (m + 1) for _ in range(n + 1)]
+    M[0][0] = True
+    for j in range(2, m + 1):
+        M[0][j] = p[j - 1] == "*" and M[0][j - 2]
+    for i in range(1, n + 1):
+        for j in range(1, m + 1):
+            if p[j - 1] == "*":           # x* as nothing, or one more x
+                M[i][j] = M[i][j - 2] or (M[i - 1][j] and p[j - 2] in (".", s[i - 1]))
+            else:
+                M[i][j] = M[i - 1][j - 1] and p[j - 1] in (".", s[i - 1])
+    return M[n][m]
+
+
+palindrome("character")
+palindrome("agbdba")
+for s, p in [("report_2026.txt", "report_*.txt"), ("notes.md", "*.txt"), ("data7.csv", "data?.csv"), ("data10.csv", "data?.csv")]:
+    print(f"wildcard {p:<13} on {s:<16} {'match' if wildcard(s, p) else 'no match'}")
+for s, p in [("aab", "c*a*b"), ("mississippi", "mis*is*p*."), ("mississippi", "mis*is*ip*."), ("", "a*b*")]:
+    print(f"regex {p:<12} on {s or '(empty)':<12} {'match' if regex(s, p) else 'no match'}")
+```
+
+```text
+longest palindrome inside character: carac (length 5)
+longest palindrome inside agbdba: abdba (length 5)
+wildcard report_*.txt  on report_2026.txt  match
+wildcard *.txt         on notes.md         no match
+wildcard data?.csv     on data7.csv        match
+wildcard data?.csv     on data10.csv       no match
+regex c*a*b        on aab          match
+regex mis*is*p*.   on mississippi  no match
+regex mis*is*ip*.  on mississippi  match
+regex a*b*         on (empty)      match
+```
+
+</Code>
+
+In `c*a*b`, the `c*` matches no c at all, which is why aab still matches. The first Mississippi pattern fails because, after the second ss, it has nothing to match the i that comes before pp.
+
+## <span class="sec-tag">Costs at a glance</span>Length times length
+
+| Problem | Time | Memory | Memory for the size only |
+|---|---|---|---|
+| LCS | O(*n* × *m*) | O(*n* × *m*) | O(min(*n*, *m*)) |
+| Edit distance | O(*n* × *m*) | O(*n* × *m*) | O(min(*n*, *m*)) |
+| Longest palindromic subsequence | O(*n*²) | O(*n*²) | O(*n*) |
+| Wildcard or regex matching | O(*n* × *m*) | O(*n* × *m*) | O(*m*) |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="Longest common subsequence">
+
+Write `lcs_length(a, b)` returning the length of the longest string that is a subsequence of both `a` and `b` (letters in order, gaps allowed).
+
+```python
+from collections import Counter
+
+
+def lcs_length(a, b):
+    ca, cb = Counter(a), Counter(b)
+    return sum(min(ca[ch], cb[ch]) for ch in ca)
+```
+
+```python
+lcs_length("ABCBDAB", "BDCABA") ==> 4
+lcs_length("abc", "abc") ==> 3
+lcs_length("abc", "def") ==> 0
+lcs_length("", "abc") ==> 0
+lcs_length("AGGTAB", "GXTXAYB") ==> 4
+lcs_length("abcde", "ace") ==> 3
+lcs_length("".join(chr(97 + (i * 7) % 26) for i in range(2000)), "".join(chr(97 + (i * i) % 26) for i in range(2000))) ==> 616
+```
+
+<details>
+<summary>Solution</summary>
+
+Fill L[*i*][*j*] from the diagonal when the letters match, otherwise from the larger of up and left. The starter counts shared letters but ignores their order.
+
+<Code title="Longest common subsequence: solution">
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+int main(void) {
+    const char *a = "ABCBDAB", *b = "BDCABA";
+    int n = strlen(a), m = strlen(b), prev[64] = {0}, cur[64] = {0};
+    for (int i = 1; i <= n; i++) {
+        for (int j = 1; j <= m; j++)
+            cur[j] = a[i - 1] == b[j - 1] ? prev[j - 1] + 1 : (prev[j] > cur[j - 1] ? prev[j] : cur[j - 1]);
+        memcpy(prev, cur, sizeof cur);
+    }
+    printf("%d\n", prev[m]);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <string>
+#include <vector>
+using namespace std;
+
+int lcs_length(const string& a, const string& b) {
+    vector<int> prev(b.size() + 1), cur(b.size() + 1);
+    for (size_t i = 1; i <= a.size(); i++) {
+        for (size_t j = 1; j <= b.size(); j++)
+            cur[j] = a[i - 1] == b[j - 1] ? prev[j - 1] + 1 : max(prev[j], cur[j - 1]);
+        prev = cur;
+    }
+    return prev[b.size()];
+}
+
+int main() { printf("%d\n", lcs_length("ABCBDAB", "BDCABA")); }
+```
+
+```python
+def lcs_length(a, b):
+    prev = [0] * (len(b) + 1)
+    for x in a:
+        cur = [0]
+        for j, y in enumerate(b, 1):
+            cur.append(prev[j - 1] + 1 if x == y else max(prev[j], cur[j - 1]))
+        prev = cur
+    return prev[-1]
+
+
+print(lcs_length("ABCBDAB", "BDCABA"))
+```
+
+```text
+4
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="Fewest edits">
+
+Write `edit_distance(a, b)` returning the smallest number of single-letter inserts, deletes and replaces that turn `a` into `b`.
+
+```python
+def edit_distance(a, b):
+    different = sum(1 for x, y in zip(a, b) if x != y)
+    return different + abs(len(a) - len(b))
+```
+
+```python
+edit_distance("kitten", "sitting") ==> 3
+edit_distance("sunday", "saturday") ==> 3
+edit_distance("", "abc") ==> 3
+edit_distance("horse", "ros") ==> 3
+edit_distance("intention", "execution") ==> 5
+edit_distance("abc", "abc") ==> 0
+edit_distance("flaw", "lawn") ==> 2
+```
+
+<details>
+<summary>Solution</summary>
+
+Row 0 and column 0 count inserts and deletes; every other cell is the diagonal when the letters match, or 1 + the smallest of its three neighbours. The starter compares letters at the same positions, so one missing letter near the start makes everything after it look different.
+
+<Code title="Fewest edits: solution">
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+int main(void) {
+    const char *a = "sunday", *b = "saturday";
+    int n = strlen(a), m = strlen(b), D[16][16];
+    for (int i = 0; i <= n; i++)
+        for (int j = 0; j <= m; j++) {
+            if (!i || !j) { D[i][j] = i + j; continue; }
+            int best = D[i - 1][j - 1] + (a[i - 1] != b[j - 1]);
+            if (D[i - 1][j] + 1 < best) best = D[i - 1][j] + 1;
+            if (D[i][j - 1] + 1 < best) best = D[i][j - 1] + 1;
+            D[i][j] = best;
+        }
+    printf("%d\n", D[n][m]);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <string>
+#include <vector>
+using namespace std;
+
+int edit_distance(const string& a, const string& b) {
+    int n = a.size(), m = b.size();
+    vector<vector<int>> D(n + 1, vector<int>(m + 1));
+    for (int i = 0; i <= n; i++)
+        for (int j = 0; j <= m; j++)
+            D[i][j] = !i || !j ? i + j : min({D[i - 1][j - 1] + (a[i - 1] != b[j - 1]), D[i - 1][j] + 1, D[i][j - 1] + 1});
+    return D[n][m];
+}
+
+int main() { printf("%d\n", edit_distance("sunday", "saturday")); }
+```
+
+```python
+def edit_distance(a, b):
+    prev = list(range(len(b) + 1))
+    for i, x in enumerate(a, 1):
+        cur = [i]
+        for j, y in enumerate(b, 1):
+            cur.append(min(prev[j - 1] + (x != y), prev[j] + 1, cur[j - 1] + 1))
+        prev = cur
+    return prev[-1]
+
+
+print(edit_distance("sunday", "saturday"))
+```
+
+```text
+3
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="A tiny regex engine">
+
+Write `matches(s, p)` returning `True` if the pattern `p` matches the whole of `s`. In the pattern, `.` matches any one character, and `*` means zero or more of the character just before it. Every `*` follows a letter or a dot.
+
+```python
+import re
+
+
+def matches(s, p):
+    as_glob = re.escape(p).replace(r"\*", ".*").replace(r"\.", ".")
+    return re.fullmatch(as_glob, s) is not None
+```
+
+```python
+matches("aab", "c*a*b") ==> True
+matches("mississippi", "mis*is*p*.") ==> False
+matches("mississippi", "mis*is*ip*.") ==> True
+matches("ab", ".*") ==> True
+matches("aaa", "a*a") ==> True
+matches("ab", ".*c") ==> False
+matches("", "a*b*") ==> True
+matches("aa", "a") ==> False
+matches("abcd", "d*") ==> False
+```
+
+<details>
+<summary>Solution</summary>
+
+M[*i*][*j*] says whether the first *i* characters of the text match the first *j* of the pattern. For `x*`, either skip the pair (M[*i*][*j* − 2]) or, if *x* matches the current letter, use the pair once more (M[*i* − 1][*j*]). The starter treats `*` as "anything", like a file-name wildcard, instead of "more of the previous character".
+
+<Code title="A tiny regex engine: solution">
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+int matches(const char *s, const char *p) {
+    int n = strlen(s), m = strlen(p);
+    char M[32][32] = {{0}};
+    M[0][0] = 1;
+    for (int j = 2; j <= m; j++) M[0][j] = p[j - 1] == '*' && M[0][j - 2];
+    for (int i = 1; i <= n; i++)
+        for (int j = 1; j <= m; j++)
+            if (p[j - 1] == '*') M[i][j] = M[i][j - 2] || (M[i - 1][j] && (p[j - 2] == '.' || p[j - 2] == s[i - 1]));
+            else M[i][j] = M[i - 1][j - 1] && (p[j - 1] == '.' || p[j - 1] == s[i - 1]);
+    return M[n][m];
+}
+
+int main(void) {
+    printf("%s\n", matches("aab", "c*a*b") ? "True" : "False");
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <string>
+#include <vector>
+using namespace std;
+
+bool matches(const string& s, const string& p) {
+    int n = s.size(), m = p.size();
+    vector<vector<bool>> M(n + 1, vector<bool>(m + 1));
+    M[0][0] = true;
+    for (int j = 2; j <= m; j++) M[0][j] = p[j - 1] == '*' && M[0][j - 2];
+    for (int i = 1; i <= n; i++)
+        for (int j = 1; j <= m; j++)
+            if (p[j - 1] == '*') M[i][j] = M[i][j - 2] || (M[i - 1][j] && (p[j - 2] == '.' || p[j - 2] == s[i - 1]));
+            else M[i][j] = M[i - 1][j - 1] && (p[j - 1] == '.' || p[j - 1] == s[i - 1]);
+    return M[n][m];
+}
+
+int main() { printf("%s\n", matches("aab", "c*a*b") ? "True" : "False"); }
+```
+
+```python
+def matches(s, p):
+    n, m = len(s), len(p)
+    M = [[False] * (m + 1) for _ in range(n + 1)]
+    M[0][0] = True
+    for j in range(2, m + 1):
+        M[0][j] = p[j - 1] == "*" and M[0][j - 2]
+    for i in range(1, n + 1):
+        for j in range(1, m + 1):
+            if p[j - 1] == "*":
+                M[i][j] = M[i][j - 2] or (M[i - 1][j] and p[j - 2] in (".", s[i - 1]))
+            else:
+                M[i][j] = M[i - 1][j - 1] and p[j - 1] in (".", s[i - 1])
+    return M[n][m]
+
+
+print(matches("aab", "c*a*b"))
+```
+
+```text
+True
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'What is the LCS length of ABCDE and ACE?', o:['2','3','4','5'], a:1, w:'ACE itself is a subsequence of ABCDE.'},
+{q:'When the last letters differ, the edit distance cell takes 1 plus the minimum of', o:['up and left','diagonal, up and left','diagonal only','all eight neighbours'], a:1, w:'Replace, delete and insert.'},
+{q:'Row 0 of the edit distance table holds', o:['all zeros','0, 1, 2, 3 …','the letters of b','infinity'], a:1, w:'Turning the empty string into j letters takes j inserts.'},
+{q:'In a regex, the pattern a*b matches', o:['only "ab"','b, ab, aab, aaab …','any string ending in b','a followed by anything, then b'], a:1, w:'a* is zero or more a.'},
+{q:'The longest palindromic subsequence of a string equals', o:['its length','the LCS of the string and its reverse','the edit distance to its reverse','half its length'], a:1, w:'A palindrome reads the same in both.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Diff.** How does the LCS give a line-by-line diff of two files?
+
+<details>
+<summary>Answer</summary>
+
+Treat each line as one "letter". Lines in the LCS are unchanged; walking back through the table, a step up marks a line removed from the first file and a step left marks a line added in the second. That's the classic diff output.
+
+</details>
+
+**2. Shortest common supersequence.** What is the length of the shortest string that has both *a* and *b* as subsequences?
+
+<details>
+<summary>Answer</summary>
+
+len(*a*) + len(*b*) − LCS(*a*, *b*): write out both strings but share the common subsequence once. For ABCBDAB and BDCABA, that's 7 + 6 − 4 = 9.
+
+</details>
+
+**3. Weighted edits.** A keyboard-aware spell checker wants replacing a letter with a neighbouring key to cost 0.5. What changes?
+
+<details>
+<summary>Answer</summary>
+
+Only the replace term: D[*i* − 1][*j* − 1] + cost(*a*[*i*], *b*[*j*]), with the cost read from a table of key distances. The table is filled in the same order, now with fractional values.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+The next stop is interval DP, where the state is a range [*i*, *j*] and the answer comes from splitting it at the best point: the order to multiply matrices, bursting balloons for the most coins, and cutting a string into palindromes.

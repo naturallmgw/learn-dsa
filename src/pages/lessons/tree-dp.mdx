@@ -1,0 +1,644 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "DP on trees"
+module: h8
+meta: about 50 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "A tree is made of smaller trees, which makes it a natural home for DP: solve each child's subtree, then combine the children's answers at their parent. One pass from the leaves up is enough for many problems, like choosing nodes so that no two are joined by an edge, or finding the longest path. And with a second pass from the root down, you can get an answer for every node as if it were the root, in the same O(n) time. This stop builds both passes."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>Answers flow up from the leaves
+
+<Fig name="h8-tree" wide caption="Each node keeps two numbers: the best total for its subtree if the node is taken, and if it's skipped. A taken node forces its children to be skipped; a skipped node lets each child do whichever is better. The root's larger number, 22, is the best total, and walking down from the root recovers the orange nodes. Taking every other level, the obvious guess, gets only 19." />
+
+Three ideas carry this stop:
+
+1. **A node's answer comes from its children.** Solve the children first (a post-order pass), then combine. Each node is touched a constant number of times per child, so the pass is O(*n*).
+2. **Keep a small state per node.** One number is often not enough. For house robber it's (taken, skipped); for the diameter it's the longest path going down from the node; for some problems it's a whole small array.
+3. **Rerooting gets every node's answer.** After one pass down from a chosen root, a second pass moves the root from a parent to each child and fixes the answer with a formula, instead of starting again from every node (which would be O(*n*²)).
+
+## <span class="sec-tag">The idea</span>Three tree rules
+
+```text
+house robber:   take[v] = value[v] + Σ skip[c]          skip[v] = Σ max(take[c], skip[c])
+diameter:       down[v] = max over children (down[c] + w(v, c))
+                longest path through v = the two largest (down[c] + w(v, c)) added together
+sum of distances, rerooted:
+                size[v], sub[v] = Σ (sub[c] + size[c])   (one pass up from the root)
+                all[root] = sub[root];   all[c] = all[v] − size[c] + (n − size[c])   (one pass down)
+```
+
+### Visiting children first without recursion
+
+Recursion is the natural way to write tree DP, but a path of 100 000 nodes would overflow Python's call stack (and maybe C's). If nodes are numbered so that every parent has a smaller number than its children, which a BFS numbering gives you, then going through the nodes from the last to the first visits every child before its parent. Going from the first to the last visits every parent before its children. The programs here store trees that way: `parent[v] < v`.
+
+### Diameter by DP
+
+The longest path in a tree bends at some highest node *v*. It goes down into two different children's subtrees, as deep as possible in each. So keep `down[v]`, the longest path going down from *v*, and while combining a child, check whether `down[v]` so far plus this child's branch beats the best path. (Two breadth-first searches also find the diameter, but only for non-negative weights; the DP handles any weights and computes `down` for later use.)
+
+### Rerooting: sum of distances
+
+For every node, how far is it, in total, to all the others? One pass up finds `size[v]` (nodes in the subtree) and `sub[v]` (total distance from *v* to its subtree's nodes), so the root's answer is `sub[root]`. Now move the root from *v* to a child *c*: the `size[c]` nodes in *c*'s subtree get 1 closer, and the other `n − size[c]` get 1 further away. That's the whole second pass.
+
+<Callout kind="core" title="A tree as a graph">
+Many problems give a tree as an edge list. Run one BFS or DFS from any node to record each node's parent and an order with parents before children. After that, the DP loops are exactly the ones here.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Robbing a tree, leaf to root
+
+<Viz kind="tree-robber" args="3 4 5 1 3 1 6" caption="Nodes are processed from the last to the first, so children always come before their parent. Each gets its take / skip pair. At the end, walking down from the root picks the nodes. Values are given level by level; try 10 1 1 1 1 1 1 or a tree of your own." />
+
+## <span class="sec-tag">The code</span>One pass up, then one pass down
+
+<Code title="1. House robber on a tree and the tree's diameter">
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    int parent[] = {-1, 0, 0, 1, 1, 2, 2, 3, 5, 5}, n = 10;
+    int value[] = {3, 4, 5, 1, 3, 1, 6, 2, 7, 1};
+    int take[10], skip[10];
+    for (int v = 0; v < n; v++) { take[v] = value[v]; skip[v] = 0; }
+    for (int v = n - 1; v >= 1; v--) {                   // children before parents
+        int p = parent[v];
+        take[p] += skip[v];
+        skip[p] += take[v] > skip[v] ? take[v] : skip[v];
+    }
+    int taken[10];
+    printf("best total %d, taking nodes", take[0] > skip[0] ? take[0] : skip[0]);
+    for (int v = 0; v < n; v++) {                        // parents before children
+        taken[v] = (v == 0 || !taken[parent[v]]) && take[v] >= skip[v];
+        if (taken[v]) printf(" %d", v);
+    }
+    printf("\n");
+    int depth[10] = {0}, even = 0, odd = 0;
+    for (int v = 1; v < n; v++) depth[v] = depth[parent[v]] + 1;
+    for (int v = 0; v < n; v++) { if (depth[v] % 2) odd += value[v]; else even += value[v]; }
+    printf("whole levels instead: even %d, odd %d\n", even, odd);
+
+    int w[] = {0, 4, 2, 7, 1, 3, 5, 2, 6, 8};            // w[v] = length of the edge from v to its parent
+    int down[10] = {0}, best = 0;
+    for (int v = n - 1; v >= 1; v--) {
+        int p = parent[v], branch = down[v] + w[v];
+        if (down[p] + branch > best) best = down[p] + branch;   // two branches meet at p
+        if (branch > down[p]) down[p] = branch;
+    }
+    printf("diameter (longest path) with edge lengths: %d\n", best);
+    printf("longest path down from the root: %d\n", down[0]);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+int main() {
+    vector<int> parent{-1, 0, 0, 1, 1, 2, 2, 3, 5, 5}, value{3, 4, 5, 1, 3, 1, 6, 2, 7, 1};
+    int n = parent.size();
+    vector<int> take = value, skip(n, 0);
+    for (int v = n - 1; v >= 1; v--) {
+        int p = parent[v];
+        take[p] += skip[v];
+        skip[p] += max(take[v], skip[v]);
+    }
+    vector<bool> taken(n);
+    printf("best total %d, taking nodes", max(take[0], skip[0]));
+    for (int v = 0; v < n; v++) {
+        taken[v] = (v == 0 || !taken[parent[v]]) && take[v] >= skip[v];
+        if (taken[v]) printf(" %d", v);
+    }
+    printf("\n");
+    vector<int> depth(n);
+    int even = 0, odd = 0;
+    for (int v = 1; v < n; v++) depth[v] = depth[parent[v]] + 1;
+    for (int v = 0; v < n; v++) (depth[v] % 2 ? odd : even) += value[v];
+    printf("whole levels instead: even %d, odd %d\n", even, odd);
+
+    vector<int> w{0, 4, 2, 7, 1, 3, 5, 2, 6, 8}, down(n, 0);
+    int best = 0;
+    for (int v = n - 1; v >= 1; v--) {
+        int p = parent[v], branch = down[v] + w[v];
+        best = max(best, down[p] + branch);
+        down[p] = max(down[p], branch);
+    }
+    printf("diameter (longest path) with edge lengths: %d\n", best);
+    printf("longest path down from the root: %d\n", down[0]);
+}
+```
+
+```python
+parent = [-1, 0, 0, 1, 1, 2, 2, 3, 5, 5]
+value = [3, 4, 5, 1, 3, 1, 6, 2, 7, 1]
+n = len(parent)
+take, skip = value[:], [0] * n
+for v in range(n - 1, 0, -1):             # children before parents
+    p = parent[v]
+    take[p] += skip[v]
+    skip[p] += max(take[v], skip[v])
+taken = [False] * n
+for v in range(n):                        # parents before children
+    taken[v] = (v == 0 or not taken[parent[v]]) and take[v] >= skip[v]
+print(f"best total {max(take[0], skip[0])}, taking nodes", *[v for v in range(n) if taken[v]])
+depth = [0] * n
+for v in range(1, n):
+    depth[v] = depth[parent[v]] + 1
+even = sum(value[v] for v in range(n) if depth[v] % 2 == 0)
+odd = sum(value[v] for v in range(n) if depth[v] % 2)
+print(f"whole levels instead: even {even}, odd {odd}")
+
+w = [0, 4, 2, 7, 1, 3, 5, 2, 6, 8]       # w[v] = length of the edge from v to its parent
+down, best = [0] * n, 0
+for v in range(n - 1, 0, -1):
+    p, branch = parent[v], down[v] + w[v]
+    best = max(best, down[p] + branch)    # two branches meet at p
+    down[p] = max(down[p], branch)
+print(f"diameter (longest path) with edge lengths: {best}")
+print(f"longest path down from the root: {down[0]}")
+```
+
+```text
+best total 22, taking nodes 0 4 6 7 8 9
+whole levels instead: even 14, odd 19
+diameter (longest path) with edge lengths: 26
+longest path down from the root: 13
+```
+
+</Code>
+
+The longest path runs from node 7 up through nodes 3 and 1 to the root, then down through nodes 2 and 5 to node 9: 2 + 7 + 4 + 2 + 3 + 8 = 26. Here it bends at the root, but in general it can bend at any node, which is why every node checks its two best branches.
+
+<Code title="2. Rerooting: every node's total distance to all others">
+
+```c
+#include <stdio.h>
+
+static unsigned long long seed = 12345;
+int rnd(int n) { seed = seed * 6364136223846793005ULL + 1442695040888963407ULL; return (int)((seed >> 33) % n); }
+
+static int parent[100000], size_[100000];
+static long long sub[100000], all[100000];
+
+void distances(int n) {
+    for (int v = 0; v < n; v++) { size_[v] = 1; sub[v] = 0; }
+    for (int v = n - 1; v >= 1; v--) {                   // pass up: sizes and distances into each subtree
+        size_[parent[v]] += size_[v];
+        sub[parent[v]] += sub[v] + size_[v];
+    }
+    all[0] = sub[0];
+    for (int v = 1; v < n; v++)                          // pass down: move the root from parent[v] to v
+        all[v] = all[parent[v]] - size_[v] + (n - size_[v]);
+}
+
+int main(void) {
+    int small[] = {-1, 0, 0, 2, 2, 2};
+    for (int v = 0; v < 6; v++) parent[v] = small[v];
+    distances(6);
+    printf("6-node tree, total distance from each node:");
+    for (int v = 0; v < 6; v++) printf(" %lld", all[v]);
+    printf("\n");
+
+    int n = 100000;
+    parent[0] = -1;
+    for (int v = 1; v < n; v++) parent[v] = rnd(v);      // a random tree, parents numbered first
+    distances(n);
+    int best = 0, worst = 0;
+    for (int v = 1; v < n; v++) {
+        if (all[v] < all[best]) best = v;
+        if (all[v] > all[worst]) worst = v;
+    }
+    printf("100000-node tree: most central node %d (total %lld); root 0 has %lld; worst %lld\n", best, all[best], all[0], all[worst]);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+unsigned long long seed = 12345;
+int rnd(int n) { seed = seed * 6364136223846793005ULL + 1442695040888963407ULL; return (int)((seed >> 33) % n); }
+
+vector<long long> distances(const vector<int>& parent) {
+    int n = parent.size();
+    vector<long long> size(n, 1), sub(n, 0), all(n);
+    for (int v = n - 1; v >= 1; v--) {
+        size[parent[v]] += size[v];
+        sub[parent[v]] += sub[v] + size[v];
+    }
+    all[0] = sub[0];
+    for (int v = 1; v < n; v++) all[v] = all[parent[v]] - size[v] + (n - size[v]);
+    return all;
+}
+
+int main() {
+    auto a = distances({-1, 0, 0, 2, 2, 2});
+    printf("6-node tree, total distance from each node:");
+    for (long long x : a) printf(" %lld", x);
+    printf("\n");
+
+    int n = 100000;
+    vector<int> parent(n, -1);
+    for (int v = 1; v < n; v++) parent[v] = rnd(v);
+    auto all = distances(parent);
+    int best = 0, worst = 0;
+    for (int v = 1; v < n; v++) {
+        if (all[v] < all[best]) best = v;
+        if (all[v] > all[worst]) worst = v;
+    }
+    printf("100000-node tree: most central node %d (total %lld); root 0 has %lld; worst %lld\n", best, all[best], all[0], all[worst]);
+}
+```
+
+```python
+seed = 12345
+
+
+def rnd(n):
+    global seed
+    seed = (seed * 6364136223846793005 + 1442695040888963407) & (2**64 - 1)
+    return (seed >> 33) % n
+
+
+def distances(parent):
+    n = len(parent)
+    size, sub = [1] * n, [0] * n
+    for v in range(n - 1, 0, -1):         # pass up: sizes and distances into each subtree
+        size[parent[v]] += size[v]
+        sub[parent[v]] += sub[v] + size[v]
+    total = [0] * n
+    total[0] = sub[0]
+    for v in range(1, n):                 # pass down: move the root from parent[v] to v
+        total[v] = total[parent[v]] - size[v] + (n - size[v])
+    return total
+
+
+print("6-node tree, total distance from each node:", *distances([-1, 0, 0, 2, 2, 2]))
+n = 100000
+parent = [-1] + [rnd(v) for v in range(1, n)]   # a random tree, parents numbered first
+total = distances(parent)
+best = min(range(n), key=lambda v: (total[v], v))
+worst = max(range(n), key=lambda v: (total[v], -v))
+print(f"100000-node tree: most central node {best} (total {total[best]}); root 0 has {total[0]}; worst {total[worst]}")
+```
+
+```text
+6-node tree, total distance from each node: 8 12 6 10 10 10
+100000-node tree: most central node 1 (total 1006012); root 0 has 1037284; worst 3165272
+```
+
+</Code>
+
+Starting a fresh search from each of the 100 000 nodes would take 10 billion steps; the two passes take 200 000.
+
+## <span class="sec-tag">Costs at a glance</span>Linear in the number of nodes
+
+| Problem | Passes | Time |
+|---|---|---|
+| House robber / maximum independent set | one up | O(*n*) |
+| Diameter | one up | O(*n*) |
+| Sum of distances for every node | one up, one down | O(*n*) |
+| Same, one search per node | *n* searches | O(*n*²) |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="Robbing a tree">
+
+`parent[v]` is the parent of node *v* (`parent[0]` is −1 and `parent[v] < v` for every other node), and `value[v]` is what node *v* is worth. Write `tree_robber(parent, value)` returning the largest total of a set of nodes in which no node and its parent are both chosen.
+
+```python
+def tree_robber(parent, value):
+    n = len(parent)
+    depth = [0] * n
+    for v in range(1, n):
+        depth[v] = depth[parent[v]] + 1
+    even = sum(value[v] for v in range(n) if depth[v] % 2 == 0)
+    odd = sum(value[v] for v in range(n) if depth[v] % 2 == 1)
+    return max(even, odd)
+```
+
+```python
+tree_robber([-1, 0, 0, 1, 1, 2, 2, 3, 5, 5], [3, 4, 5, 1, 3, 1, 6, 2, 7, 1]) ==> 22
+tree_robber([-1], [5]) ==> 5
+tree_robber([-1, 0], [2, 7]) ==> 7
+tree_robber([-1, 0, 0], [10, 1, 1]) ==> 10
+tree_robber([-1, 0, 1, 2], [3, 2, 3, 10]) ==> 13
+tree_robber([-1, 0, 1, 2, 3], [5, 1, 1, 5, 9]) ==> 15
+tree_robber([-1] + [(i - 1) // 2 for i in range(1, 20000)], [(i * 31) % 17 for i in range(20000)]) ==> 107827
+```
+
+<details>
+<summary>Solution</summary>
+
+Keep (take, skip) for every node and go from the last node to the first, so each child is finished before its parent. The starter assumes the best choice is a whole set of levels, which a chain like 3 2 3 10 already breaks.
+
+<Code title="Robbing a tree: solution">
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    int parent[] = {-1, 0, 1, 2}, value[] = {3, 2, 3, 10}, n = 4, take[4], skip[4];
+    for (int v = 0; v < n; v++) { take[v] = value[v]; skip[v] = 0; }
+    for (int v = n - 1; v >= 1; v--) {
+        take[parent[v]] += skip[v];
+        skip[parent[v]] += take[v] > skip[v] ? take[v] : skip[v];
+    }
+    printf("%d\n", take[0] > skip[0] ? take[0] : skip[0]);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+long long tree_robber(const vector<int>& parent, const vector<int>& value) {
+    int n = parent.size();
+    vector<long long> take(value.begin(), value.end()), skip(n, 0);
+    for (int v = n - 1; v >= 1; v--) {
+        take[parent[v]] += skip[v];
+        skip[parent[v]] += max(take[v], skip[v]);
+    }
+    return max(take[0], skip[0]);
+}
+
+int main() { printf("%lld\n", tree_robber({-1, 0, 1, 2}, {3, 2, 3, 10})); }
+```
+
+```python
+def tree_robber(parent, value):
+    n = len(parent)
+    take, skip = list(value), [0] * n
+    for v in range(n - 1, 0, -1):
+        take[parent[v]] += skip[v]
+        skip[parent[v]] += max(take[v], skip[v])
+    return max(take[0], skip[0])
+
+
+print(tree_robber([-1, 0, 1, 2], [3, 2, 3, 10]))
+```
+
+```text
+13
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="Longest path in a tree">
+
+With the same `parent` format, write `diameter(parent)` returning the number of edges on the longest path between any two nodes.
+
+```python
+def diameter(parent):
+    n = len(parent)
+    depth = [0] * n
+    for v in range(1, n):
+        depth[v] = depth[parent[v]] + 1
+    return max(depth)
+```
+
+```python
+diameter([-1, 0, 0, 1, 1, 2, 2, 3, 5, 5]) ==> 6
+diameter([-1]) ==> 0
+diameter([-1, 0]) ==> 1
+diameter([-1, 0, 1, 2, 3]) ==> 4
+diameter([-1, 0, 0, 0]) ==> 2
+diameter([-1, 0, 0, 1, 2]) ==> 4
+diameter([-1, 0, 1, 1, 3, 3, 4, 6]) ==> 5
+diameter([-1] + [(i - 1) // 2 for i in range(1, 1000)]) ==> 18
+diameter([-1] + [max(0, i - 3) if i % 3 else i // 2 for i in range(1, 50000)]) ==> 33333
+```
+
+<details>
+<summary>Solution</summary>
+
+Keep down[*v*], the longest path going down from *v*. When a child's branch arrives at its parent, the parent's longest branch so far plus this one is a candidate path. The starter returns the deepest node's depth, which only counts paths that start at the root.
+
+<Code title="Longest path in a tree: solution">
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    int parent[] = {-1, 0, 0, 1, 1, 2, 2, 3, 5, 5}, n = 10, down[10] = {0}, best = 0;
+    for (int v = n - 1; v >= 1; v--) {
+        int p = parent[v], branch = down[v] + 1;
+        if (down[p] + branch > best) best = down[p] + branch;
+        if (branch > down[p]) down[p] = branch;
+    }
+    printf("%d\n", best);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+int diameter(const vector<int>& parent) {
+    int n = parent.size(), best = 0;
+    vector<int> down(n, 0);
+    for (int v = n - 1; v >= 1; v--) {
+        int p = parent[v], branch = down[v] + 1;
+        best = max(best, down[p] + branch);
+        down[p] = max(down[p], branch);
+    }
+    return best;
+}
+
+int main() { printf("%d\n", diameter({-1, 0, 0, 1, 1, 2, 2, 3, 5, 5})); }
+```
+
+```python
+def diameter(parent):
+    n = len(parent)
+    down, best = [0] * n, 0
+    for v in range(n - 1, 0, -1):
+        p, branch = parent[v], down[v] + 1
+        best = max(best, down[p] + branch)
+        down[p] = max(down[p], branch)
+    return best
+
+
+print(diameter([-1, 0, 0, 1, 1, 2, 2, 3, 5, 5]))
+```
+
+```text
+6
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Distances from every node">
+
+With the same `parent` format (every edge has length 1), write `distance_sums(parent)` returning a list whose entry *v* is the sum of the distances from node *v* to every other node. It must handle 20 000 nodes quickly.
+
+```python
+from collections import deque
+
+
+def distance_sums(parent):
+    n = len(parent)
+    adj = [[] for _ in range(n)]
+    for v in range(1, n):
+        adj[v].append(parent[v])
+        adj[parent[v]].append(v)
+    out = []
+    for s in range(n):
+        dist = [-1] * n
+        dist[s] = 0
+        q = deque([s])
+        while q:
+            u = q.popleft()
+            for x in adj[u]:
+                if dist[x] < 0:
+                    dist[x] = dist[u] + 1
+                    q.append(x)
+        out.append(sum(dist))
+    return out
+```
+
+```python
+distance_sums([-1, 0, 0, 2, 2, 2]) ==> [8, 12, 6, 10, 10, 10]
+distance_sums([-1]) ==> [0]
+distance_sums([-1, 0]) ==> [1, 1]
+distance_sums([-1, 0, 1, 2]) ==> [6, 4, 4, 6]
+s = distance_sums([-1] + [(i * 2654435761 >> 7) % i for i in range(1, 20000)])
+sum(s) % 1000003 ==> 344056
+min(s) ==> 184945
+s[0] ==> 191543
+```
+
+<details>
+<summary>Solution</summary>
+
+One pass up computes subtree sizes and the distance sums into each subtree; the root's answer is its own sum. One pass down moves the root to each child: all[*c*] = all[*v*] − size[*c*] + (*n* − size[*c*]). The starter runs a breadth-first search from every node, 400 million steps for 20 000 nodes.
+
+<Code title="Distances from every node: solution">
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    int parent[] = {-1, 0, 0, 2, 2, 2}, n = 6, size[6];
+    long long sub[6], all[6];
+    for (int v = 0; v < n; v++) { size[v] = 1; sub[v] = 0; }
+    for (int v = n - 1; v >= 1; v--) { size[parent[v]] += size[v]; sub[parent[v]] += sub[v] + size[v]; }
+    all[0] = sub[0];
+    for (int v = 1; v < n; v++) all[v] = all[parent[v]] - size[v] + (n - size[v]);
+    for (int v = 0; v < n; v++) printf("%lld%s", all[v], v + 1 < n ? " " : "\n");
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+vector<long long> distance_sums(const vector<int>& parent) {
+    int n = parent.size();
+    vector<long long> size(n, 1), sub(n, 0), all(n);
+    for (int v = n - 1; v >= 1; v--) { size[parent[v]] += size[v]; sub[parent[v]] += sub[v] + size[v]; }
+    all[0] = sub[0];
+    for (int v = 1; v < n; v++) all[v] = all[parent[v]] - size[v] + (n - size[v]);
+    return all;
+}
+
+int main() {
+    auto a = distance_sums({-1, 0, 0, 2, 2, 2});
+    for (size_t v = 0; v < a.size(); v++) printf("%lld%s", a[v], v + 1 < a.size() ? " " : "\n");
+}
+```
+
+```python
+def distance_sums(parent):
+    n = len(parent)
+    size, sub = [1] * n, [0] * n
+    for v in range(n - 1, 0, -1):
+        size[parent[v]] += size[v]
+        sub[parent[v]] += sub[v] + size[v]
+    out = [0] * n
+    out[0] = sub[0]
+    for v in range(1, n):
+        out[v] = out[parent[v]] - size[v] + (n - size[v])
+    return out
+
+
+print(*distance_sums([-1, 0, 0, 2, 2, 2]))
+```
+
+```text
+8 12 6 10 10 10
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'In tree house robber, take[v] equals', o:['value[v] + Σ take[c]','value[v] + Σ skip[c]','Σ max(take[c], skip[c])','max(take[c])'], a:1, w:'Taking v forces every child to be skipped.'},
+{q:'If parent[v] < v for every node, which order visits children before parents?', o:['0, 1, 2, …','n − 1, n − 2, …, 0','any order','by depth from the root'], a:1, w:'Each parent has a smaller number than its children.'},
+{q:'The longest path in a tree always', o:['passes through the root','bends at some node and goes down into two of its subtrees (or one)','ends at the root','has the same length as the tree\'s height'], a:1, w:'Its highest node is where the two branches meet.'},
+{q:'Moving the root from v to its child c changes the sum of distances by', o:['+ size[c]','n − 2 · size[c]','− n','0'], a:1, w:'size[c] nodes get 1 closer, n − size[c] get 1 further.'},
+{q:'Both passes of rerooting together take', o:['O(n)','O(n log n)','O(n²)','O(2ⁿ)'], a:0, w:'Each node is visited once in each pass.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Smallest vertex cover.** Choose the fewest nodes so that every edge has at least one chosen end. What are the two states and their rules?
+
+<details>
+<summary>Answer</summary>
+
+in[*v*] = 1 + Σ min(in[*c*], out[*c*]) and out[*v*] = Σ in[*c*]: if *v* isn't chosen, every child must be. The answer is min(in[root], out[root]). (It's also *n* minus the largest set of nodes with no edges between them.)
+
+</details>
+
+**2. Farthest node from every node.** How would you find, for every node, the distance to the node farthest from it?
+
+<details>
+<summary>Answer</summary>
+
+Rerooting again. Pass up: the two largest downward branches at each node (and which child gives the largest). Pass down: up[*c*] = 1 + the larger of up[*v*] and the best downward branch of *v* that doesn't go through *c* (that's why you keep the top two). The answer for *v* is max(down[*v*], up[*v*]).
+
+</details>
+
+**3. Counting subtrees.** How many connected sets of nodes contain node *v* and only nodes in *v*'s subtree?
+
+<details>
+<summary>Answer</summary>
+
+count[*v*] = Π (1 + count[*c*]) over children: for each child, either leave its subtree out (1 way) or include a connected set containing that child. Summing count[*v*] over all nodes gives the number of connected subsets of the whole tree.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+The next stop is about counting: paths modulo a prime, numbers with a given property up to a huge limit (digit DP), and probabilities that build up one step at a time.

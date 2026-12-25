@@ -1,0 +1,749 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Counting and digit DP"
+module: h9
+meta: about 55 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "Many DP problems don't ask for the best of something but for how many: how many paths, how many arrangements, how many numbers up to a trillion have some property. The counts get huge, so answers are often given modulo a prime. And when the question is about the digits of numbers up to a limit, a special kind of DP walks through the limit's digits one at a time, with a flag that says whether you're still pressed up against the limit. Probabilities fit the same pattern: build them up one step at a time."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>Walking along the limit's digits
+
+<Fig name="h9-digits" wide caption="To count numbers up to 2026 whose digits add up to 10, write every number with four digits (leading zeros allowed) and choose digits from left to right. As soon as a digit is smaller than the limit's digit in that place, every later digit is free, and those free counts can be looked up. Only one path stays tight (orange), matching the limit digit by digit. Adding the rows gives 121." />
+
+Three ideas carry this stop:
+
+1. **Counting DPs add instead of taking the best.** The number of ways to reach a state is the sum of the ways to reach the states before it. The table looks the same; the operation changes from max or min to plus.
+2. **Big counts are taken modulo a prime.** The number of paths across a 2000 × 2000 grid has over a thousand digits. Problems usually ask for it modulo 10⁹ + 7; you reduce after every addition, and the answer is the same as reducing at the end.
+3. **Digit DP has a "tight" flag.** Counting numbers up to *N* with some property: go through *N*'s digits from the left, remembering whatever the property needs (a digit sum, the digits used so far) and whether every digit so far equals *N*'s. While tight, the next digit can't exceed *N*'s; once below, any digit goes.
+
+## <span class="sec-tag">The idea</span>States for counting
+
+```text
+paths mod p:      ways[r][c] = (ways[r−1][c] + ways[r][c−1]) mod p
+dice:             P[k][s] = (P[k−1][s−1] + … + P[k−1][s−6]) / 6
+digit DP:         count(pos, state, tight, started)
+                    for d in 0 .. (tight ? N[pos] : 9):
+                        add count(pos + 1, state after d, tight and d == N[pos], started or d ≠ 0)
+                  memoise only the non-tight states: the tight path is a single line
+```
+
+### Counting modulo a prime
+
+Addition and multiplication can both be reduced as you go: (*a* + *b*) mod *p* = ((*a* mod *p*) + (*b* mod *p*)) mod *p*, and the same for ×. Division can't, which is why a formula like C(*n*, *k*) = *n*! / (*k*! (*n* − *k*)!) needs modular inverses (from Fermat's little theorem: *a*⁻¹ = *a*ᵖ⁻² mod *p*). The DP avoids division entirely.
+
+### Probability DP
+
+The chance of each total after *k* dice comes from the chances after *k* − 1 dice: each face adds 1 to 6 with probability 1/6. The same pattern covers random walks, games with chance moves and expected values, which are just sums weighted by probabilities.
+
+### Digit DP
+
+The **state** carries whatever the property needs: the digit sum so far, a mask of digits used, the remainder modulo something, the last digit. The **tight** flag stops you from counting numbers above *N*. The **started** flag handles leading zeros, which matter when, for example, "no repeated digits" shouldn't count 0 in 007 as a digit. Counting in a range [*a*, *b*] is count(*b*) − count(*a* − 1).
+
+<Callout kind="core" title="How many states?">
+For numbers up to 10¹⁸ with distinct digits: 19 positions × 1024 masks × 2 flags, about 39 000 states, each trying 10 digits. That's under half a million steps to answer a question about a billion billion numbers.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Counting dice totals
+
+<Viz kind="dice-sums" args="3 10" caption="Each new die spreads every count over the next six totals. After three dice, 10 can be rolled 27 ways out of 216, a probability of 0.125. Try 5 17, or 2 7 for the most likely total of two dice." />
+
+## <span class="sec-tag">The code</span>Counting paths, chances and numbers
+
+<Code title="1. Paths modulo a prime, and the chances of dice totals">
+
+```c
+#include <stdio.h>
+
+#define MOD 1000000007LL
+
+long long power(long long b, long long e) {
+    long long r = 1;
+    for (b %= MOD; e; e >>= 1, b = b * b % MOD) if (e & 1) r = r * b % MOD;
+    return r;
+}
+
+static long long row[2000], fact[4000];
+
+int main(void) {
+    int R = 2000, C = 2000;
+    for (int c = 0; c < C; c++) row[c] = 1;
+    for (int r = 1; r < R; r++)
+        for (int c = 1; c < C; c++) row[c] = (row[c] + row[c - 1]) % MOD;   // reduce after every addition
+    printf("paths across a 2000 x 2000 grid, mod 10^9+7: %lld\n", row[C - 1]);
+    fact[0] = 1;
+    for (int i = 1; i < R + C; i++) fact[i] = fact[i - 1] * i % MOD;
+    long long binom = fact[R + C - 2] * power(fact[R - 1], MOD - 2) % MOD * power(fact[C - 1], MOD - 2) % MOD;
+    printf("C(3998, 1999) mod 10^9+7 by Fermat inverses: %lld\n", binom);
+
+    double p[61] = {1.0}, q[61];
+    int top = 0;
+    for (int k = 1; k <= 10; k++) {                      // add one die at a time
+        for (int s = 0; s <= top + 6; s++) q[s] = 0.0;
+        for (int s = 0; s <= top; s++)
+            if (p[s] != 0.0) for (int f = 1; f <= 6; f++) q[s + f] += p[s] / 6;
+        top += 6;
+        for (int s = 0; s <= top; s++) p[s] = q[s];
+    }
+    double tail = 0.0;
+    int likely = 0;
+    for (int s = 0; s <= top; s++) { if (s >= 45) tail += p[s]; if (p[s] > p[likely]) likely = s; }
+    printf("10 dice: P(total = 35) = %.6f, P(total >= 45) = %.6f, most likely total %d\n", p[35], tail, likely);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+const long long MOD = 1000000007;
+
+long long power(long long b, long long e) {
+    long long r = 1;
+    for (b %= MOD; e; e >>= 1, b = b * b % MOD) if (e & 1) r = r * b % MOD;
+    return r;
+}
+
+int main() {
+    int R = 2000, C = 2000;
+    vector<long long> row(C, 1);
+    for (int r = 1; r < R; r++)
+        for (int c = 1; c < C; c++) row[c] = (row[c] + row[c - 1]) % MOD;
+    printf("paths across a 2000 x 2000 grid, mod 10^9+7: %lld\n", row[C - 1]);
+    vector<long long> fact(R + C, 1);
+    for (int i = 1; i < R + C; i++) fact[i] = fact[i - 1] * i % MOD;
+    long long binom = fact[R + C - 2] * power(fact[R - 1], MOD - 2) % MOD * power(fact[C - 1], MOD - 2) % MOD;
+    printf("C(3998, 1999) mod 10^9+7 by Fermat inverses: %lld\n", binom);
+
+    vector<double> p{1.0};
+    for (int k = 1; k <= 10; k++) {
+        vector<double> q(p.size() + 6, 0.0);
+        for (size_t s = 0; s < p.size(); s++)
+            if (p[s] != 0.0) for (int f = 1; f <= 6; f++) q[s + f] += p[s] / 6;
+        p = q;
+    }
+    double tail = 0.0;
+    int likely = 0;
+    for (int s = 0; s < (int)p.size(); s++) { if (s >= 45) tail += p[s]; if (p[s] > p[likely]) likely = s; }
+    printf("10 dice: P(total = 35) = %.6f, P(total >= 45) = %.6f, most likely total %d\n", p[35], tail, likely);
+}
+```
+
+```python
+MOD = 10**9 + 7
+R = C = 2000
+row = [1] * C
+for r in range(1, R):
+    for c in range(1, C):
+        row[c] = (row[c] + row[c - 1]) % MOD          # reduce after every addition
+print(f"paths across a 2000 x 2000 grid, mod 10^9+7: {row[-1]}")
+fact = [1] * (R + C)
+for i in range(1, R + C):
+    fact[i] = fact[i - 1] * i % MOD
+binom = fact[R + C - 2] * pow(fact[R - 1], MOD - 2, MOD) % MOD * pow(fact[C - 1], MOD - 2, MOD) % MOD
+print(f"C(3998, 1999) mod 10^9+7 by Fermat inverses: {binom}")
+
+p = [1.0]
+for k in range(10):                       # add one die at a time
+    q = [0.0] * (len(p) + 6)
+    for s, v in enumerate(p):
+        if v != 0.0:
+            for f in range(1, 7):
+                q[s + f] += v / 6
+    p = q
+tail = 0.0
+likely = 0
+for s in range(len(p)):
+    if s >= 45:
+        tail += p[s]
+    if p[s] > p[likely]:
+        likely = s
+print(f"10 dice: P(total = 35) = {p[35]:.6f}, P(total >= 45) = {tail:.6f}, most likely total {likely}")
+```
+
+```text
+paths across a 2000 x 2000 grid, mod 10^9+7: 676801527
+C(3998, 1999) mod 10^9+7 by Fermat inverses: 676801527
+10 dice: P(total = 35) = 0.072693, P(total >= 45) = 0.038995, most likely total 35
+```
+
+</Code>
+
+The DP and the formula agree, and the DP never needed a division. The true path count has 1 202 digits; mod 10⁹ + 7 keeps every number in the table below 2³⁰.
+
+<Code title="2. Digit DP: distinct digits and digit sums up to a limit">
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+static char lim[24];
+static int len;
+static long long memo_d[20][1024][2], memo_s[20][200];
+
+long long distinct(int i, int mask, int tight, int started) {
+    if (i == len) return started;
+    if (!tight && memo_d[i][mask][started] >= 0) return memo_d[i][mask][started];
+    long long total = 0;
+    int top = tight ? lim[i] - '0' : 9;
+    for (int d = 0; d <= top; d++) {
+        if (started && (mask >> d & 1)) continue;        // digit already used
+        int now = started || d != 0;                     // leading zeros don't count as digits
+        total += distinct(i + 1, now ? mask | 1 << d : mask, tight && d == top, now);
+    }
+    if (!tight) memo_d[i][mask][started] = total;
+    return total;
+}
+
+long long digit_sum(int i, int need, int tight) {
+    if (need < 0) return 0;
+    if (i == len) return need == 0;
+    if (!tight && memo_s[i][need] >= 0) return memo_s[i][need];
+    long long total = 0;
+    int top = tight ? lim[i] - '0' : 9;
+    for (int d = 0; d <= top; d++) total += digit_sum(i + 1, need - d, tight && d == top);
+    if (!tight) memo_s[i][need] = total;
+    return total;
+}
+
+void set_limit(long long n) {
+    sprintf(lim, "%lld", n);
+    len = strlen(lim);
+    memset(memo_d, -1, sizeof memo_d);
+    memset(memo_s, -1, sizeof memo_s);
+}
+
+int main(void) {
+    long long limits[] = {100, 2026, 1000000000LL, 1000000000000000000LL};
+    for (int k = 0; k < 4; k++) {
+        set_limit(limits[k]);
+        printf("1..%lld: %lld with no repeated digit\n", limits[k], distinct(0, 0, 1, 0));
+    }
+    int brute = 0;
+    for (int x = 1; x <= 2026; x++) {
+        int seen = 0, ok = 1;
+        for (int y = x; y; y /= 10) { if (seen >> (y % 10) & 1) ok = 0; seen |= 1 << (y % 10); }
+        brute += ok;
+    }
+    printf("checking 1..2026 one by one: %d\n", brute);
+    set_limit(2026);
+    printf("1..2026 with digit sum 10: %lld\n", digit_sum(0, 10, 1));
+    set_limit(1000000000000000000LL);
+    printf("1..10^18 with digit sum 10: %lld, with digit sum 100: %lld\n", digit_sum(0, 10, 1), digit_sum(0, 100, 1));
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <cstring>
+#include <string>
+using namespace std;
+
+string lim;
+long long memo_d[20][1024][2], memo_s[20][200];
+
+long long distinct(size_t i, int mask, bool tight, bool started) {
+    if (i == lim.size()) return started;
+    if (!tight && memo_d[i][mask][started] >= 0) return memo_d[i][mask][started];
+    long long total = 0;
+    int top = tight ? lim[i] - '0' : 9;
+    for (int d = 0; d <= top; d++) {
+        if (started && (mask >> d & 1)) continue;
+        bool now = started || d != 0;
+        total += distinct(i + 1, now ? mask | 1 << d : mask, tight && d == top, now);
+    }
+    if (!tight) memo_d[i][mask][started] = total;
+    return total;
+}
+
+long long digit_sum(size_t i, int need, bool tight) {
+    if (need < 0) return 0;
+    if (i == lim.size()) return need == 0;
+    if (!tight && memo_s[i][need] >= 0) return memo_s[i][need];
+    long long total = 0;
+    int top = tight ? lim[i] - '0' : 9;
+    for (int d = 0; d <= top; d++) total += digit_sum(i + 1, need - d, tight && d == top);
+    if (!tight) memo_s[i][need] = total;
+    return total;
+}
+
+void set_limit(long long n) {
+    lim = to_string(n);
+    memset(memo_d, -1, sizeof memo_d);
+    memset(memo_s, -1, sizeof memo_s);
+}
+
+int main() {
+    for (long long n : {100LL, 2026LL, 1000000000LL, 1000000000000000000LL}) {
+        set_limit(n);
+        printf("1..%lld: %lld with no repeated digit\n", n, distinct(0, 0, true, false));
+    }
+    int brute = 0;
+    for (int x = 1; x <= 2026; x++) {
+        int seen = 0;
+        bool ok = true;
+        for (int y = x; y; y /= 10) { if (seen >> (y % 10) & 1) ok = false; seen |= 1 << (y % 10); }
+        brute += ok;
+    }
+    printf("checking 1..2026 one by one: %d\n", brute);
+    set_limit(2026);
+    printf("1..2026 with digit sum 10: %lld\n", digit_sum(0, 10, true));
+    set_limit(1000000000000000000LL);
+    long long a = digit_sum(0, 10, true), b = digit_sum(0, 100, true);
+    printf("1..10^18 with digit sum 10: %lld, with digit sum 100: %lld\n", a, b);
+}
+```
+
+```python
+from functools import lru_cache
+
+
+def distinct_upto(n):
+    s = str(n)
+
+    @lru_cache(maxsize=None)
+    def go(i, mask, tight, started):
+        if i == len(s):
+            return int(started)
+        total, top = 0, int(s[i]) if tight else 9
+        for d in range(top + 1):
+            if started and mask >> d & 1:     # digit already used
+                continue
+            now = started or d != 0           # leading zeros don't count as digits
+            total += go(i + 1, mask | 1 << d if now else mask, tight and d == top, now)
+        return total
+
+    return go(0, 0, True, False)
+
+
+def digit_sum_upto(n, target):
+    s = str(n)
+
+    @lru_cache(maxsize=None)
+    def go(i, need, tight):
+        if need < 0:
+            return 0
+        if i == len(s):
+            return int(need == 0)
+        top = int(s[i]) if tight else 9
+        return sum(go(i + 1, need - d, tight and d == top) for d in range(top + 1))
+
+    return go(0, target, True)
+
+
+for n in (100, 2026, 10**9, 10**18):
+    print(f"1..{n}: {distinct_upto(n)} with no repeated digit")
+print(f"checking 1..2026 one by one: {sum(1 for x in range(1, 2027) if len(set(str(x))) == len(str(x)))}")
+print(f"1..2026 with digit sum 10: {digit_sum_upto(2026, 10)}")
+print(f"1..10^18 with digit sum 10: {digit_sum_upto(10**18, 10)}, with digit sum 100: {digit_sum_upto(10**18, 100)}")
+```
+
+```text
+1..100: 90 with no repeated digit
+1..2026: 1249 with no repeated digit
+1..1000000000: 5611770 with no repeated digit
+1..1000000000000000000: 8877690 with no repeated digit
+checking 1..2026 one by one: 1249
+1..2026 with digit sum 10: 121
+1..10^18 with digit sum 10: 8436267, with digit sum 100: 9869362547411187
+```
+
+</Code>
+
+Above 9 876 543 210 no number can have ten different digits plus another, so the count stops growing at 8 877 690, whatever the limit.
+
+## <span class="sec-tag">Costs at a glance</span>Counting the states
+
+| Problem | States | Work per state | Total |
+|---|---|---|---|
+| Grid paths mod *p* | *R* × *C* | O(1) | O(*R* × *C*) |
+| *n* dice, *f* faces | *n* × *n f* totals | *f* | O(*n*² *f*²) |
+| Digit sum up to *N* | digits × sums × 2 | 10 | about 19 × 163 × 10 for *N* = 10¹⁸ |
+| Distinct digits up to *N* | digits × 2¹⁰ × 2 | 10 | about 400 000 steps |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="No repeated digits">
+
+Write `count_distinct(n)` returning how many of the numbers 1, 2, …, `n` have no digit appearing twice. It must handle `n` up to 10¹⁸.
+
+```python
+def count_distinct(n):
+    return sum(1 for x in range(1, n + 1) if len(set(str(x))) == len(str(x)))
+```
+
+```python
+count_distinct(9) ==> 9
+count_distinct(11) ==> 10
+count_distinct(100) ==> 90
+count_distinct(1000) ==> 738
+count_distinct(2026) ==> 1249
+count_distinct(10**9) ==> 5611770
+count_distinct(10**18) ==> 8877690
+```
+
+<details>
+<summary>Solution</summary>
+
+Digit DP over the limit's digits with the state (position, mask of digits used, tight, started). The starter checks every number, which is fine for 2026 and hopeless for a billion.
+
+<Code title="No repeated digits: solution">
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+static char s[24];
+static int len;
+static long long memo[20][1024][2];
+
+long long go(int i, int mask, int tight, int started) {
+    if (i == len) return started;
+    if (!tight && memo[i][mask][started] >= 0) return memo[i][mask][started];
+    long long t = 0;
+    int top = tight ? s[i] - '0' : 9;
+    for (int d = 0; d <= top; d++) {
+        if (started && (mask >> d & 1)) continue;
+        int now = started || d;
+        t += go(i + 1, now ? mask | 1 << d : mask, tight && d == top, now);
+    }
+    if (!tight) memo[i][mask][started] = t;
+    return t;
+}
+
+int main(void) {
+    sprintf(s, "%lld", 1000000000LL);
+    len = strlen(s);
+    memset(memo, -1, sizeof memo);
+    printf("%lld\n", go(0, 0, 1, 0));
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <cstring>
+#include <string>
+using namespace std;
+
+string s;
+long long memo[20][1024][2];
+
+long long go(size_t i, int mask, bool tight, bool started) {
+    if (i == s.size()) return started;
+    if (!tight && memo[i][mask][started] >= 0) return memo[i][mask][started];
+    long long t = 0;
+    int top = tight ? s[i] - '0' : 9;
+    for (int d = 0; d <= top; d++) {
+        if (started && (mask >> d & 1)) continue;
+        bool now = started || d;
+        t += go(i + 1, now ? mask | 1 << d : mask, tight && d == top, now);
+    }
+    if (!tight) memo[i][mask][started] = t;
+    return t;
+}
+
+long long count_distinct(long long n) {
+    s = to_string(n);
+    memset(memo, -1, sizeof memo);
+    return go(0, 0, true, false);
+}
+
+int main() { printf("%lld\n", count_distinct(1000000000LL)); }
+```
+
+```python
+from functools import lru_cache
+
+
+def count_distinct(n):
+    s = str(n)
+
+    @lru_cache(maxsize=None)
+    def go(i, mask, tight, started):
+        if i == len(s):
+            return int(started)
+        top, t = int(s[i]) if tight else 9, 0
+        for d in range(top + 1):
+            if started and mask >> d & 1:
+                continue
+            now = started or d != 0
+            t += go(i + 1, mask | 1 << d if now else mask, tight and d == top, now)
+        return t
+
+    return go(0, 0, True, False)
+
+
+print(count_distinct(10**9))
+```
+
+```text
+5611770
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="Digits that add up">
+
+Write `count_digit_sum(n, target)` returning how many of the numbers 1, 2, …, `n` have digits adding up to exactly `target` (`target` ≥ 1). It must handle `n` up to 10¹⁸.
+
+```python
+def count_digit_sum(n, target):
+    return sum(1 for x in range(1, n + 1) if sum(map(int, str(x))) == target)
+```
+
+```python
+count_digit_sum(1000, 10) ==> 63
+count_digit_sum(2026, 10) ==> 121
+count_digit_sum(9, 9) ==> 1
+count_digit_sum(100, 1) ==> 3
+count_digit_sum(123456789, 45) ==> 3050193
+count_digit_sum(10**15, 50) ==> 10614794989443
+count_digit_sum(10**18, 100) ==> 9869362547411187
+```
+
+<details>
+<summary>Solution</summary>
+
+The state is (position, sum still needed, tight); memoise the non-tight states. Since `target` ≥ 1, the number 0 is never counted, so leading zeros need no special care. The starter checks every number one by one.
+
+<Code title="Digits that add up: solution">
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+static char s[24];
+static int len;
+static long long memo[20][200];
+
+long long go(int i, int need, int tight) {
+    if (need < 0) return 0;
+    if (i == len) return need == 0;
+    if (!tight && memo[i][need] >= 0) return memo[i][need];
+    long long t = 0;
+    int top = tight ? s[i] - '0' : 9;
+    for (int d = 0; d <= top; d++) t += go(i + 1, need - d, tight && d == top);
+    if (!tight) memo[i][need] = t;
+    return t;
+}
+
+int main(void) {
+    sprintf(s, "%lld", 123456789LL);
+    len = strlen(s);
+    memset(memo, -1, sizeof memo);
+    printf("%lld\n", go(0, 45, 1));
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <cstring>
+#include <string>
+using namespace std;
+
+string s;
+long long memo[20][200];
+
+long long go(size_t i, int need, bool tight) {
+    if (need < 0) return 0;
+    if (i == s.size()) return need == 0;
+    if (!tight && memo[i][need] >= 0) return memo[i][need];
+    long long t = 0;
+    int top = tight ? s[i] - '0' : 9;
+    for (int d = 0; d <= top; d++) t += go(i + 1, need - d, tight && d == top);
+    if (!tight) memo[i][need] = t;
+    return t;
+}
+
+long long count_digit_sum(long long n, int target) {
+    s = to_string(n);
+    memset(memo, -1, sizeof memo);
+    return go(0, target, true);
+}
+
+int main() { printf("%lld\n", count_digit_sum(123456789LL, 45)); }
+```
+
+```python
+from functools import lru_cache
+
+
+def count_digit_sum(n, target):
+    s = str(n)
+
+    @lru_cache(maxsize=None)
+    def go(i, need, tight):
+        if need < 0:
+            return 0
+        if i == len(s):
+            return int(need == 0)
+        top = int(s[i]) if tight else 9
+        return sum(go(i + 1, need - d, tight and d == top) for d in range(top + 1))
+
+    return go(0, target, True)
+
+
+print(count_digit_sum(123456789, 45))
+```
+
+```text
+3050193
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Chance of a dice total">
+
+Write `dice_prob(n, target)` returning the probability that `n` fair six-sided dice add up to exactly `target`. It must handle `n` up to 20.
+
+```python
+from itertools import product
+
+
+def dice_prob(n, target):
+    hits = sum(1 for roll in product(range(1, 7), repeat=n) if sum(roll) == target)
+    return hits / 6 ** n
+```
+
+```python
+dice_prob(1, 3) ~=> 0.16666666666666666
+dice_prob(2, 7) ~=> 0.16666666666666666
+dice_prob(3, 10) ~=> 0.125
+dice_prob(2, 13) ~=> 0.0
+dice_prob(10, 35) ~=> 0.07269280597469897
+dice_prob(15, 52) ~=> 0.059511453434083726
+dice_prob(20, 70) ~=> 0.05181859019660884
+```
+
+<details>
+<summary>Solution</summary>
+
+Count the ways to reach each total one die at a time (each new die adds 1 to 6), then divide by 6ⁿ. Counting with integers avoids rounding error until the very end. The starter tries all 6ⁿ rolls: 3.6 × 10¹⁵ of them for 20 dice.
+
+<Code title="Chance of a dice total: solution">
+
+```c
+#include <stdio.h>
+#include <math.h>
+
+int main(void) {
+    int n = 10, target = 35;
+    double ways[130] = {1.0}, next[130];
+    for (int k = 1; k <= n; k++) {
+        for (int s = 0; s <= 6 * k; s++) next[s] = 0.0;
+        for (int s = 0; s <= 6 * (k - 1); s++)
+            for (int f = 1; f <= 6; f++) next[s + f] += ways[s];
+        for (int s = 0; s <= 6 * k; s++) ways[s] = next[s];
+    }
+    double p = target >= 0 && target <= 6 * n ? ways[target] / pow(6, n) : 0.0;
+    printf("%.10f\n", p);
+    return 0;
+}
+```
+
+```cpp
+#include <cmath>
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+double dice_prob(int n, int target) {
+    vector<double> ways{1.0};
+    for (int k = 1; k <= n; k++) {
+        vector<double> next(ways.size() + 6, 0.0);
+        for (size_t s = 0; s < ways.size(); s++)
+            for (int f = 1; f <= 6; f++) next[s + f] += ways[s];
+        ways = next;
+    }
+    return target >= 0 && target < (int)ways.size() ? ways[target] / pow(6, n) : 0.0;
+}
+
+int main() { printf("%.10f\n", dice_prob(10, 35)); }
+```
+
+```python
+def dice_prob(n, target):
+    ways = [1]
+    for _ in range(n):
+        nxt = [0] * (len(ways) + 6)
+        for s, w in enumerate(ways):
+            for f in range(1, 7):
+                nxt[s + f] += w
+        ways = nxt
+    hits = ways[target] if 0 <= target < len(ways) else 0
+    return hits / 6 ** n
+
+
+print(f"{dice_prob(10, 35):.10f}")
+```
+
+```text
+0.0726928060
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'In digit DP, the "tight" flag means', o:['the number has no repeated digits','every digit so far equals the limit\'s digit in that place','the digit sum is at its maximum','the number has started'], a:1, w:'While tight, the next digit cannot go above the limit\'s.'},
+{q:'Why are only non-tight states memoised?', o:['Tight states are wrong','Tight states lie on a single path, so they are visited once anyway','It saves memory only','Python requires it'], a:1, w:'There is just one tight prefix of each length.'},
+{q:'How do you count numbers with a property in the range [a, b]?', o:['count(b) + count(a)','count(b) − count(a − 1)','count(b − a)','count(b) − count(a)'], a:1, w:'Everything up to b, minus everything below a.'},
+{q:'Which operation can NOT be done modulo p by just reducing as you go?', o:['addition','multiplication','subtraction (with care for negatives)','division'], a:3, w:'Division needs a modular inverse.'},
+{q:'After two dice, the most likely total is', o:['6','7','8','12'], a:1, w:'6 of the 36 rolls give 7.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Lucky numbers.** How many numbers up to *N* contain the digit 7 at least once?
+
+<details>
+<summary>Answer</summary>
+
+Count the complement: numbers with no 7, by digit DP with no extra state (just skip *d* = 7), then subtract from *N*. Or carry a "seen a 7" flag in the state. Both are O(digits × 10).
+
+</details>
+
+**2. Divisible by 7.** How many numbers up to *N* are divisible by 7 and have a digit sum divisible by 7?
+
+<details>
+<summary>Answer</summary>
+
+State (position, number mod 7, digit sum mod 7, tight). Appending digit *d* changes the remainder to (10 · rem + *d*) mod 7 and the digit sum to (sum + *d*) mod 7. Count the end states where both are 0 (then subtract 1 if you counted 0 itself).
+
+</details>
+
+**3. Expected rolls.** How many times, on average, do you roll a die until you have seen all six faces?
+
+<details>
+<summary>Answer</summary>
+
+With *k* faces seen, a new face turns up with probability (6 − *k*) / 6, so it takes 6 / (6 − *k*) rolls on average. Adding up: E = 6 (1/6 + 1/5 + 1/4 + 1/3 + 1/2 + 1) = 14.7 rolls. As a DP: E[*k*] = 1 + (*k*/6) E[*k*] + ((6 − *k*)/6) E[*k* + 1], solved backwards from E[6] = 0.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+The last DP stop is about making DP faster: keeping only the rows you need, sliding-window minimums with a deque, the convex hull trick for transitions that look like lines, and the divide-and-conquer and Knuth optimisations.

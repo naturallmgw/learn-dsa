@@ -1,0 +1,702 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Grid DP"
+module: h3
+meta: about 50 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "When a robot can only move right or down across a grid, every cell can be reached from just two neighbours: the one above and the one to the left. That makes grids the most natural place to meet two-dimensional DP. This stop counts paths (with and without obstacles), finds the cheapest route across a grid of costs and the largest square of ones in a 0/1 matrix, and shows how to keep only one row of the table in memory."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>Every cell looks up and left
+
+<Fig name="h3-grid" wide caption="<b>Top:</b> each cell's best total is its own cost plus the smaller of the best totals above and to the left. The corner's 13 is the cheapest route, and walking back through the smaller neighbour recovers it. <b>Bottom:</b> for the largest square of ones, each 1 records the size of the biggest square that ends there, which is one more than the smallest of its three neighbours above, left and diagonally above-left." />
+
+Three ideas carry this stop:
+
+1. **A cell's state is its position.** best[*r*][*c*] means "the answer for the part of the grid that ends at row *r*, column *c*". The answer sits in the bottom-right cell (or, for squares, in the best cell anywhere).
+2. **Fill in reading order.** Row by row, left to right, so the cell above and the cell to the left are always done before you need them. The first row and first column are the edges, with only one neighbour each.
+3. **One row is enough.** Each row only needs the row above it, so you can keep a single array and overwrite it as you go: O(columns) memory instead of O(rows × columns).
+
+## <span class="sec-tag">The idea</span>Three rules on a grid
+
+```text
+paths[r][c]  = 0 if (r, c) is blocked, else paths[r − 1][c] + paths[r][c − 1]      (paths[0][0] = 1)
+best[r][c]   = cost[r][c] + min(best[r − 1][c], best[r][c − 1])                    (edges have one choice)
+size[r][c]   = 0 if cell is 0, else 1 + min(size[r − 1][c], size[r][c − 1], size[r − 1][c − 1])
+```
+
+### Counting paths
+
+Every path into a cell arrives from above or from the left, and those two sets don't overlap, so the counts add. Without obstacles the answer has a closed form: a path across an *R* × *C* grid is *R* − 1 downs and *C* − 1 rights in some order, so there are C(*R* + *C* − 2, *R* − 1) of them. With obstacles there's no formula, but the table still works: a blocked cell just counts 0.
+
+### Cheapest path
+
+The same shape with min instead of plus. To recover the route, start at the corner and step to whichever of the cell above or the cell to the left has the smaller best total, until you reach the start.
+
+### Largest square
+
+A cell can end a *k* × *k* square of ones only if the squares ending above, to the left and above-left are all at least *k* − 1. So the size is 1 more than the smallest of those three. Track the largest size seen; its area is the size squared.
+
+### Rolling rows
+
+With one array `row`, before you update `row[c]` it still holds the value from the row above, and `row[c − 1]` has already been updated to the current row. That's exactly "above" and "left". For the square rule you also need the old `row[c − 1]` (above-left), so save it in a variable before overwriting.
+
+<Callout kind="core" title="Watch the numbers grow">
+Path counts grow fast: an 18 × 18 grid already has 2 333 606 220 paths, more than a 32-bit int holds. Use 64-bit integers, or count modulo a prime when the problem asks for it.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Paths around obstacles
+
+<Viz kind="grid-paths" args="4 5 1,1 2,3" caption="Each cell adds the count from above and from the left (blue). Red cells are blocked and count 0, so paths must go around them. Try 3 3 with no blocks to see 6, or block a whole row to see 0." />
+
+## <span class="sec-tag">The code</span>Paths, costs and squares
+
+<Code title="1. Counting paths, with and without obstacles">
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+long long paths(int R, int C, const char *g[]) {        // g == NULL means no obstacles
+    long long row[32] = {0};                             // one row, reused
+    for (int r = 0; r < R; r++)
+        for (int c = 0; c < C; c++) {
+            if (g && g[r][c] == '#') row[c] = 0;
+            else if (r == 0 && c == 0) row[c] = 1;
+            else row[c] += c ? row[c - 1] : 0;           // row[c] still holds "above"
+        }
+    return row[C - 1];
+}
+
+int main(void) {
+    printf("3 x 7 grid: %lld paths\n", paths(3, 7, NULL));
+    printf("18 x 18 grid: %lld paths\n", paths(18, 18, NULL));
+    long long binom = 1;                                 // C(34, 17), built up exactly
+    for (int k = 1; k <= 17; k++) binom = binom * (17 + k) / k;
+    printf("C(34, 17) = %lld\n", binom);
+    const char *g[] = {"....#...", "..#.....", "....#.#.", "#.......", ".#..#..."};
+    for (int r = 0; r < 5; r++) printf("  %s\n", g[r]);
+    printf("with obstacles: %lld paths\n", paths(5, 8, g));
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <string>
+#include <vector>
+using namespace std;
+
+long long paths(int R, int C, const vector<string>& g = {}) {
+    vector<long long> row(C);
+    for (int r = 0; r < R; r++)
+        for (int c = 0; c < C; c++) {
+            if (!g.empty() && g[r][c] == '#') row[c] = 0;
+            else if (r == 0 && c == 0) row[c] = 1;
+            else row[c] += c ? row[c - 1] : 0;
+        }
+    return row[C - 1];
+}
+
+int main() {
+    printf("3 x 7 grid: %lld paths\n", paths(3, 7));
+    printf("18 x 18 grid: %lld paths\n", paths(18, 18));
+    long long binom = 1;
+    for (int k = 1; k <= 17; k++) binom = binom * (17 + k) / k;
+    printf("C(34, 17) = %lld\n", binom);
+    vector<string> g{"....#...", "..#.....", "....#.#.", "#.......", ".#..#..."};
+    for (auto& s : g) printf("  %s\n", s.c_str());
+    printf("with obstacles: %lld paths\n", paths(5, 8, g));
+}
+```
+
+```python
+from math import comb
+
+
+def paths(R, C, g=None):
+    row = [0] * C                         # one row, reused
+    for r in range(R):
+        for c in range(C):
+            if g and g[r][c] == "#":
+                row[c] = 0
+            elif r == 0 and c == 0:
+                row[c] = 1
+            else:
+                row[c] += row[c - 1] if c else 0   # row[c] still holds "above"
+    return row[C - 1]
+
+
+print(f"3 x 7 grid: {paths(3, 7)} paths")
+print(f"18 x 18 grid: {paths(18, 18)} paths")
+print(f"C(34, 17) = {comb(34, 17)}")
+g = ["....#...", "..#.....", "....#.#.", "#.......", ".#..#..."]
+for line in g:
+    print(f"  {line}")
+print(f"with obstacles: {paths(5, 8, g)} paths")
+```
+
+```text
+3 x 7 grid: 28 paths
+18 x 18 grid: 2333606220 paths
+C(34, 17) = 2333606220
+  ....#...
+  ..#.....
+  ....#.#.
+  #.......
+  .#..#...
+with obstacles: 34 paths
+```
+
+</Code>
+
+The table and the formula agree on 2 333 606 220. The obstacles cut the 330 paths of a clear 5 × 8 grid down to 34.
+
+<Code title="2. Cheapest path and the largest square">
+
+```c
+#include <stdio.h>
+
+static unsigned long long seed = 12345;
+int rnd(int n) { seed = seed * 6364136223846793005ULL + 1442695040888963407ULL; return (int)((seed >> 33) % n); }
+
+int main(void) {
+    int cost[5][5] = {{1, 3, 1, 8, 2}, {1, 5, 1, 9, 1}, {4, 2, 1, 7, 3}, {6, 1, 3, 1, 1}, {2, 8, 4, 2, 1}}, best[5][5];
+    for (int r = 0; r < 5; r++)
+        for (int c = 0; c < 5; c++) {
+            int m = r == 0 && c == 0 ? 0 : 1 << 30;
+            if (r && best[r - 1][c] < m) m = best[r - 1][c];
+            if (c && best[r][c - 1] < m) m = best[r][c - 1];
+            best[r][c] = cost[r][c] + m;
+        }
+    int pr[9], pc[9], k = 0, r = 4, c = 4;
+    for (;;) {                                           // walk back to the smaller neighbour
+        pr[k] = r; pc[k++] = c;
+        if (r == 0 && c == 0) break;
+        if (r == 0) c--;
+        else if (c == 0) r--;
+        else if (best[r - 1][c] <= best[r][c - 1]) r--;
+        else c--;
+    }
+    printf("cheapest path costs %d:", best[4][4]);
+    while (k--) printf(" %d", cost[pr[k]][pc[k]]);
+    printf("\n");
+
+    const char *m[] = {"10100", "10111", "11111", "10111", "01111"};
+    int size[6][6] = {{0}}, top = 0, tr = 0, tc = 0;
+    for (r = 1; r <= 5; r++)
+        for (c = 1; c <= 5; c++)
+            if (m[r - 1][c - 1] == '1') {
+                int a = size[r - 1][c], b = size[r][c - 1], d = size[r - 1][c - 1];
+                int lo = a < b ? a : b;
+                size[r][c] = 1 + (lo < d ? lo : d);
+                if (size[r][c] > top) { top = size[r][c]; tr = r - 1; tc = c - 1; }
+            }
+    printf("largest square of ones: %d x %d, ending at row %d, column %d\n", top, top, tr, tc);
+
+    static int row[1001];                                // 1000 x 1000 random grid, one row kept
+    int big = 0;
+    for (r = 0; r < 1000; r++) {
+        int diag = 0;                                    // old row[c - 1]: above-left
+        for (c = 1; c <= 1000; c++) {
+            int above = row[c], v = 0;
+            if (rnd(10) < 8) {
+                int lo = above < row[c - 1] ? above : row[c - 1];
+                v = 1 + (lo < diag ? lo : diag);
+            }
+            diag = above;
+            row[c] = v;
+            if (v > big) big = v;
+        }
+    }
+    printf("largest square in a random 1000 x 1000 grid (80%% ones): %d\n", big);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <string>
+#include <vector>
+using namespace std;
+
+unsigned long long seed = 12345;
+int rnd(int n) { seed = seed * 6364136223846793005ULL + 1442695040888963407ULL; return (int)((seed >> 33) % n); }
+
+int main() {
+    vector<vector<int>> cost{{1, 3, 1, 8, 2}, {1, 5, 1, 9, 1}, {4, 2, 1, 7, 3}, {6, 1, 3, 1, 1}, {2, 8, 4, 2, 1}};
+    int R = 5, C = 5;
+    vector<vector<int>> best(R, vector<int>(C));
+    for (int r = 0; r < R; r++)
+        for (int c = 0; c < C; c++) {
+            int m = r == 0 && c == 0 ? 0 : 1 << 30;
+            if (r) m = min(m, best[r - 1][c]);
+            if (c) m = min(m, best[r][c - 1]);
+            best[r][c] = cost[r][c] + m;
+        }
+    vector<int> path;
+    for (int r = R - 1, c = C - 1;;) {
+        path.push_back(cost[r][c]);
+        if (r == 0 && c == 0) break;
+        if (r == 0) c--;
+        else if (c == 0) r--;
+        else if (best[r - 1][c] <= best[r][c - 1]) r--;
+        else c--;
+    }
+    reverse(path.begin(), path.end());
+    printf("cheapest path costs %d:", best[R - 1][C - 1]);
+    for (int x : path) printf(" %d", x);
+    printf("\n");
+
+    vector<string> m{"10100", "10111", "11111", "10111", "01111"};
+    vector<vector<int>> size(6, vector<int>(6));
+    int top = 0, tr = 0, tc = 0;
+    for (int r = 1; r <= 5; r++)
+        for (int c = 1; c <= 5; c++)
+            if (m[r - 1][c - 1] == '1') {
+                size[r][c] = 1 + min({size[r - 1][c], size[r][c - 1], size[r - 1][c - 1]});
+                if (size[r][c] > top) { top = size[r][c]; tr = r - 1; tc = c - 1; }
+            }
+    printf("largest square of ones: %d x %d, ending at row %d, column %d\n", top, top, tr, tc);
+
+    vector<int> row(1001);
+    int big = 0;
+    for (int r = 0; r < 1000; r++) {
+        int diag = 0;
+        for (int c = 1; c <= 1000; c++) {
+            int above = row[c], v = 0;
+            if (rnd(10) < 8) v = 1 + min({above, row[c - 1], diag});
+            diag = above;
+            row[c] = v;
+            big = max(big, v);
+        }
+    }
+    printf("largest square in a random 1000 x 1000 grid (80%% ones): %d\n", big);
+}
+```
+
+```python
+seed = 12345
+
+
+def rnd(n):
+    global seed
+    seed = (seed * 6364136223846793005 + 1442695040888963407) & (2**64 - 1)
+    return (seed >> 33) % n
+
+
+cost = [[1, 3, 1, 8, 2], [1, 5, 1, 9, 1], [4, 2, 1, 7, 3], [6, 1, 3, 1, 1], [2, 8, 4, 2, 1]]
+R, C = 5, 5
+best = [[0] * C for _ in range(R)]
+for r in range(R):
+    for c in range(C):
+        m = 0 if r == 0 and c == 0 else 1 << 30
+        if r:
+            m = min(m, best[r - 1][c])
+        if c:
+            m = min(m, best[r][c - 1])
+        best[r][c] = cost[r][c] + m
+path, r, c = [], R - 1, C - 1
+while True:                               # walk back to the smaller neighbour
+    path.append(cost[r][c])
+    if r == 0 and c == 0:
+        break
+    if r == 0:
+        c -= 1
+    elif c == 0:
+        r -= 1
+    elif best[r - 1][c] <= best[r][c - 1]:
+        r -= 1
+    else:
+        c -= 1
+print(f"cheapest path costs {best[R - 1][C - 1]}:", *reversed(path))
+
+m = ["10100", "10111", "11111", "10111", "01111"]
+size = [[0] * 6 for _ in range(6)]
+top = tr = tc = 0
+for r in range(1, 6):
+    for c in range(1, 6):
+        if m[r - 1][c - 1] == "1":
+            size[r][c] = 1 + min(size[r - 1][c], size[r][c - 1], size[r - 1][c - 1])
+            if size[r][c] > top:
+                top, tr, tc = size[r][c], r - 1, c - 1
+print(f"largest square of ones: {top} x {top}, ending at row {tr}, column {tc}")
+
+row = [0] * 1001                          # 1000 x 1000 random grid, one row kept
+big = 0
+for r in range(1000):
+    diag = 0                              # old row[c - 1]: above-left
+    for c in range(1, 1001):
+        above, v = row[c], 0
+        if rnd(10) < 8:
+            v = 1 + min(above, row[c - 1], diag)
+        diag = above
+        row[c] = v
+        big = max(big, v)
+print(f"largest square in a random 1000 x 1000 grid (80% ones): {big}")
+```
+
+```text
+cheapest path costs 13: 1 3 1 1 1 3 1 1 1
+largest square of ones: 3 x 3, ending at row 3, column 4
+largest square in a random 1000 x 1000 grid (80% ones): 7
+```
+
+</Code>
+
+The random grid never stores more than one row of 1001 numbers, though it looks at a million cells.
+
+## <span class="sec-tag">Costs at a glance</span>Rows times columns
+
+| Problem | Time | Memory (full table) | Memory (rolling row) |
+|---|---|---|---|
+| Counting paths | O(*R* × *C*) | O(*R* × *C*) | O(*C*) |
+| Cheapest path | O(*R* × *C*) | O(*R* × *C*) | O(*C*), but then no path to walk back |
+| Largest square | O(*R* × *C*) | O(*R* × *C*) | O(*C*) |
+| Paths without obstacles | O(min(*R*, *C*)) by the formula | O(1) | O(1) |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="Paths around rocks">
+
+A grid is given as a list of equal-length strings, `.` for open and `#` for a rock. Write `count_paths(grid)` returning the number of paths from the top-left cell to the bottom-right cell, moving only right or down and never onto a rock. If either corner is a rock, the answer is 0.
+
+```python
+from math import comb
+
+
+def count_paths(grid):
+    R, C = len(grid), len(grid[0])
+    return comb(R + C - 2, R - 1)
+```
+
+```python
+count_paths(["...", "...", "..."]) ==> 6
+count_paths(["...", ".#.", "..."]) ==> 2
+count_paths([".#", ".."]) ==> 1
+count_paths(["#.", ".."]) ==> 0
+count_paths(["..#", ".#.", "#.."]) ==> 0
+count_paths(["....#...", "..#.....", "....#.#.", "#.......", ".#..#..."]) ==> 34
+count_paths(["." * 20] * 20) ==> 35345263800
+```
+
+<details>
+<summary>Solution</summary>
+
+paths[*r*][*c*] = paths above + paths to the left, with rocks forced to 0 and the start set to 1 (if it's open). The starter uses the formula, which is only right when there are no rocks.
+
+<Code title="Paths around rocks: solution">
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+int main(void) {
+    const char *g[] = {"....#...", "..#.....", "....#.#.", "#.......", ".#..#..."};
+    int R = 5, C = strlen(g[0]);
+    long long row[64] = {0};
+    for (int r = 0; r < R; r++)
+        for (int c = 0; c < C; c++)
+            row[c] = g[r][c] == '#' ? 0 : (r == 0 && c == 0) ? 1 : row[c] + (c ? row[c - 1] : 0);
+    printf("%lld\n", row[C - 1]);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <string>
+#include <vector>
+using namespace std;
+
+long long count_paths(const vector<string>& g) {
+    int R = g.size(), C = g[0].size();
+    vector<long long> row(C);
+    for (int r = 0; r < R; r++)
+        for (int c = 0; c < C; c++)
+            row[c] = g[r][c] == '#' ? 0 : (r == 0 && c == 0) ? 1 : row[c] + (c ? row[c - 1] : 0);
+    return row[C - 1];
+}
+
+int main() { printf("%lld\n", count_paths({"....#...", "..#.....", "....#.#.", "#.......", ".#..#..."})); }
+```
+
+```python
+def count_paths(grid):
+    R, C = len(grid), len(grid[0])
+    row = [0] * C
+    for r in range(R):
+        for c in range(C):
+            if grid[r][c] == "#":
+                row[c] = 0
+            elif r == 0 and c == 0:
+                row[c] = 1
+            else:
+                row[c] += row[c - 1] if c else 0
+    return row[-1]
+
+
+print(count_paths(["....#...", "..#.....", "....#.#.", "#.......", ".#..#..."]))
+```
+
+```text
+34
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="Cheapest way across">
+
+`cost` is a list of rows of non-negative numbers. Write `min_path_sum(cost)` returning the smallest total of the cells on a path from the top-left to the bottom-right, moving only right or down. Both corners count.
+
+```python
+def min_path_sum(cost):
+    R, C = len(cost), len(cost[0])
+    r = c = 0
+    total = cost[0][0]
+    while (r, c) != (R - 1, C - 1):
+        if r == R - 1:
+            c += 1
+        elif c == C - 1:
+            r += 1
+        elif cost[r + 1][c] <= cost[r][c + 1]:
+            r += 1
+        else:
+            c += 1
+        total += cost[r][c]
+    return total
+```
+
+```python
+min_path_sum([[1, 3, 1], [1, 5, 1], [4, 2, 1]]) ==> 7
+min_path_sum([[1, 2, 3], [4, 5, 6]]) ==> 12
+min_path_sum([[5]]) ==> 5
+min_path_sum([[1, 1, 1], [9, 9, 1], [1, 1, 1]]) ==> 5
+min_path_sum([[1, 3, 1, 8, 2], [1, 5, 1, 9, 1], [4, 2, 1, 7, 3], [6, 1, 3, 1, 1], [2, 8, 4, 2, 1]]) ==> 13
+min_path_sum([[1, 100, 1, 1], [2, 100, 1, 100], [3, 1, 1, 1]]) ==> 9
+```
+
+<details>
+<summary>Solution</summary>
+
+best[*r*][*c*] = cost[*r*][*c*] + min(best above, best to the left). The starter is greedy: it always steps to the cheaper next cell, which can lead it into an expensive corner later.
+
+<Code title="Cheapest way across: solution">
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    int cost[3][3] = {{1, 3, 1}, {1, 5, 1}, {4, 2, 1}}, R = 3, C = 3, row[3];
+    for (int r = 0; r < R; r++)
+        for (int c = 0; c < C; c++) {
+            if (r == 0 && c == 0) row[c] = cost[0][0];
+            else if (r == 0) row[c] = row[c - 1] + cost[r][c];
+            else if (c == 0) row[c] = row[c] + cost[r][c];
+            else row[c] = (row[c] < row[c - 1] ? row[c] : row[c - 1]) + cost[r][c];
+        }
+    printf("%d\n", row[C - 1]);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+int min_path_sum(const vector<vector<int>>& cost) {
+    int R = cost.size(), C = cost[0].size();
+    vector<int> row(C);
+    for (int r = 0; r < R; r++)
+        for (int c = 0; c < C; c++) {
+            if (r == 0 && c == 0) row[c] = cost[0][0];
+            else if (r == 0) row[c] = row[c - 1] + cost[r][c];
+            else if (c == 0) row[c] += cost[r][c];
+            else row[c] = min(row[c], row[c - 1]) + cost[r][c];
+        }
+    return row[C - 1];
+}
+
+int main() { printf("%d\n", min_path_sum({{1, 3, 1}, {1, 5, 1}, {4, 2, 1}})); }
+```
+
+```python
+def min_path_sum(cost):
+    R, C = len(cost), len(cost[0])
+    INF = float("inf")
+    row = [INF] * C
+    for r in range(R):
+        for c in range(C):
+            if r == 0 and c == 0:
+                row[c] = cost[0][0]
+            else:
+                row[c] = cost[r][c] + min(row[c], row[c - 1] if c else INF)
+    return row[-1]
+
+
+print(min_path_sum([[1, 3, 1], [1, 5, 1], [4, 2, 1]]))
+```
+
+```text
+7
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Biggest square of ones">
+
+`matrix` is a list of equal-length strings of `0` and `1`. Write `largest_square(matrix)` returning the side length of the largest square made entirely of `1`s.
+
+```python
+def largest_square(matrix):
+    best = 0
+    for row in matrix:
+        for run in row.split("0"):
+            best = max(best, len(run))
+    return min(best, len(matrix))
+```
+
+```python
+largest_square(["10100", "10111", "11111", "10111", "01111"]) ==> 3
+largest_square(["0"]) ==> 0
+largest_square(["1"]) ==> 1
+largest_square(["11", "11"]) ==> 2
+largest_square(["111", "111", "000"]) ==> 2
+largest_square(["1111", "1111", "1101", "1111"]) ==> 2
+largest_square(["11110", "11110", "11111", "00111"]) ==> 3
+largest_square(["0110", "1111", "0110"]) ==> 2
+```
+
+<details>
+<summary>Solution</summary>
+
+size[*r*][*c*] = 1 + min(above, left, above-left) for every 1, and the answer is the largest size. The starter finds the longest run of ones in a row, which says nothing about the rows below it.
+
+<Code title="Biggest square of ones: solution">
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+int main(void) {
+    const char *m[] = {"10100", "10111", "11111", "10111", "01111"};
+    int R = 5, C = strlen(m[0]), size[16][16] = {{0}}, best = 0;
+    for (int r = 1; r <= R; r++)
+        for (int c = 1; c <= C; c++)
+            if (m[r - 1][c - 1] == '1') {
+                int a = size[r - 1][c], b = size[r][c - 1], d = size[r - 1][c - 1];
+                int lo = a < b ? a : b;
+                size[r][c] = 1 + (lo < d ? lo : d);
+                if (size[r][c] > best) best = size[r][c];
+            }
+    printf("%d\n", best);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <string>
+#include <vector>
+using namespace std;
+
+int largest_square(const vector<string>& m) {
+    int R = m.size(), C = m[0].size(), best = 0;
+    vector<vector<int>> size(R + 1, vector<int>(C + 1));
+    for (int r = 1; r <= R; r++)
+        for (int c = 1; c <= C; c++)
+            if (m[r - 1][c - 1] == '1') {
+                size[r][c] = 1 + min({size[r - 1][c], size[r][c - 1], size[r - 1][c - 1]});
+                best = max(best, size[r][c]);
+            }
+    return best;
+}
+
+int main() { printf("%d\n", largest_square({"10100", "10111", "11111", "10111", "01111"})); }
+```
+
+```python
+def largest_square(matrix):
+    R, C = len(matrix), len(matrix[0])
+    size = [[0] * (C + 1) for _ in range(R + 1)]
+    best = 0
+    for r in range(1, R + 1):
+        for c in range(1, C + 1):
+            if matrix[r - 1][c - 1] == "1":
+                size[r][c] = 1 + min(size[r - 1][c], size[r][c - 1], size[r - 1][c - 1])
+                best = max(best, size[r][c])
+    return best
+
+
+print(largest_square(["10100", "10111", "11111", "10111", "01111"]))
+```
+
+```text
+3
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'Moving only right or down, how many paths cross a clear 3 × 3 grid of cells?', o:['4','6','8','9'], a:1, w:'C(4, 2) = 6: two downs and two rights in some order.'},
+{q:'In the path-counting table, a blocked cell holds', o:['1','0','the sum of its neighbours','−1'], a:1, w:'No path can pass through it.'},
+{q:'With one rolling row, just before you update row[c], row[c] holds', o:['the value to the left','the value from the row above','the final answer','zero'], a:1, w:'It has not been overwritten yet in this row.'},
+{q:'The largest-square rule takes the minimum of which neighbours?', o:['above and left','above, left and above-left','all eight','left and above-left'], a:1, w:'All three must hold squares of at least k − 1.'},
+{q:'Why can greedy "step to the cheaper next cell" fail on the cheapest path?', o:['It is too slow','A cheap step now can lead into expensive cells later','It never reaches the corner','It counts the start twice'], a:1, w:'The DP compares whole routes, not single steps.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Four directions.** If the robot may also move up and left, does the grid DP still work for the cheapest path?
+
+<details>
+<summary>Answer</summary>
+
+No. A cell's best total could then depend on cells below and to the right, which aren't filled yet, so there's no order that works. That's a shortest-path problem on a graph: use Dijkstra's algorithm with each cell as a node.
+
+</details>
+
+**2. Largest rectangle.** How would you find the largest rectangle of ones (not just squares)?
+
+<details>
+<summary>Answer</summary>
+
+Keep, for each column, the height of the run of ones ending at the current row (0 if the cell is 0). Each row then gives a histogram, and the largest rectangle in a histogram takes O(*C*) with a monotonic stack. Over all rows that's O(*R* × *C*).
+
+</details>
+
+**3. Two robots.** Two robots start at the top-left and both move right or down to the bottom-right, collecting coins; a coin is collected once even if both pass it. What state would you use?
+
+<details>
+<summary>Answer</summary>
+
+Move both robots one step at a time. After *k* steps each robot is somewhere on the diagonal *r* + *c* = *k*, so the state is (*k*, *r*₁, *r*₂). From each state try the four combinations of moves, and add the coins on both cells (once if they're the same cell). That's O((*R* + *C*) × *R*²).
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+The next stop is knapsack problems: choosing items under a weight limit. The table is two-dimensional again (items by capacity), and one loop direction decides whether each item can be used once or many times.

@@ -1,0 +1,810 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Bitmask DP"
+module: h7
+meta: about 60 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "Sometimes the state has to remember which items have already been used, not just how many. If there are at most 20 or so items, that set fits in the bits of one integer: bit k is 1 when item k is in the set. With sets as numbers, a DP can loop over every subset, and problems that would take n! steps by brute force, like visiting 15 cities in the shortest order, come down to about 2ⁿ × n² steps. This stop covers the bit tricks, the travelling salesman problem, assignment problems, looping over submasks and the sum-over-subsets technique."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>A set in one integer
+
+<Fig name="h7-tsp" wide caption="<b>Top:</b> the shortest round trip through 15 cities starting and ending at city 0, found by bitmask DP (334), next to the nearest-neighbour rule (412), which keeps grabbing the closest city and pays for it at the end. <b>Bottom:</b> the DP's state is the set of cities visited, stored as bits, together with the city you're standing in." />
+
+Three ideas carry this stop:
+
+1. **A set is a number.** With *n* items, the integers 0 … 2ⁿ − 1 stand for every subset. Adding, removing and testing an item are single bit operations, and the subsets come in an order where every subset appears before any bigger set that contains it.
+2. **The state is "which ones are done".** For the travelling salesman problem, the state is (cities visited, city you're in). For assignments, it's the set of jobs already taken; the number of 1 bits tells you which worker is next.
+3. **2ⁿ is the limit.** 2²⁰ is about a million, fine. 2⁴⁰ isn't. Bitmask DP is for problems where *n* is small but *n*! is hopeless.
+
+## <span class="sec-tag">The idea</span>Bit tricks and three rules
+
+```text
+is k in m?          (m >> k) & 1
+add k / remove k    m | (1 << k)        m & ~(1 << k)
+lowest set bit      m & −m
+size of the set     popcount(m)
+every subset of m   for (s = m; ; s = (s − 1) & m) { …; if (s == 0) break; }
+
+travelling salesman:  best[m | 1<<k][k] = min(best[m][j] + dist[j][k])   for k not in m
+assignment:           best[m | 1<<j] = min(best[m] + cost[popcount(m)][j])
+sum over subsets:     for each bit b:  for each m with bit b:  g[m] += g[m without b]
+```
+
+### Travelling salesman (Held–Karp)
+
+Start at city 0, with only city 0 in the set. From a state (*m*, *j*), go to any unvisited city *k*, reaching (*m* with *k*, *k*). When every city is visited, add the trip back to 0. The order of visits doesn't matter to the future, only the set and the current city, which is exactly why the DP works. Store the city you came from to rebuild the tour.
+
+### Assignment
+
+*n* workers and *n* jobs, a cost for each pair, every worker gets one job. Give jobs to workers in order: worker number popcount(*m*) picks a job not in *m*. That's 2ⁿ × *n* steps instead of *n*!. (For large *n*, the Hungarian algorithm does it in O(*n*³).)
+
+### Looping over submasks
+
+`s = (s − 1) & m` steps through every subset of *m*, from *m* down to 0. Over all masks *m*, the pairs (*m*, subset of *m*) number 3ⁿ: each item is in neither, in *m* only, or in both. DPs that combine a set with its subsets run in O(3ⁿ).
+
+### Sum over subsets
+
+To get, for every mask, the sum of some value over all its subsets, looping over submasks costs 3ⁿ. Handling one bit at a time instead costs *n* × 2ⁿ: after processing bits 0 … *b*, g[*m*] holds the sum over subsets that differ from *m* only in those bits.
+
+<Callout kind="core" title="Memory">
+best[mask][city] for 20 cities is 2²⁰ × 20 ≈ 21 million numbers, about 84 MB as 32-bit integers. Bitmask DP is often limited by memory before time.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Walking through subsets
+
+<Viz kind="submasks" args="1101" caption="Each step subtracts 1 and keeps only the bits that belong to the set. That visits every subset exactly once, from the whole set down to the empty one, with no wasted steps. Try 101010 to see 8 subsets of a 6-bit mask." />
+
+## <span class="sec-tag">The code</span>Tours, jobs and subset sums
+
+<Code title="1. The shortest tour of 15 cities">
+
+```c
+#include <math.h>
+#include <stdio.h>
+
+#define N 15
+static unsigned long long seed = 12345;
+int rnd(int n) { seed = seed * 6364136223846793005ULL + 1442695040888963407ULL; return (int)((seed >> 33) % n); }
+
+static int best[1 << N][N], from[1 << N][N];
+
+int main(void) {
+    int x[N], y[N], d[N][N];
+    for (int i = 0; i < N; i++) { x[i] = rnd(100); y[i] = rnd(100); }
+    for (int i = 0; i < N; i++)
+        for (int j = 0; j < N; j++) d[i][j] = (int)(sqrt((x[i] - x[j]) * (x[i] - x[j]) + (y[i] - y[j]) * (y[i] - y[j])) + 0.5);
+    const int INF = 1 << 30, FULL = (1 << N) - 1;
+    for (int m = 0; m <= FULL; m++) for (int j = 0; j < N; j++) best[m][j] = INF;
+    best[1][0] = 0;                                      // at city 0, having visited {0}
+    for (int m = 1; m <= FULL; m += 2)                   // only sets that contain city 0
+        for (int j = 0; j < N; j++) {
+            if (best[m][j] == INF) continue;
+            for (int k = 0; k < N; k++) {
+                if (m >> k & 1) continue;
+                int nm = m | 1 << k, v = best[m][j] + d[j][k];
+                if (v < best[nm][k]) { best[nm][k] = v; from[nm][k] = j; }
+            }
+        }
+    int len = INF, last = -1;
+    for (int j = 1; j < N; j++) if (best[FULL][j] + d[j][0] < len) { len = best[FULL][j] + d[j][0]; last = j; }
+    int tour[N], k = N;
+    for (int m = FULL, j = last; k > 0;) {               // follow "came from" back to city 0
+        tour[--k] = j;
+        int p = from[m][j];
+        m ^= 1 << j;
+        j = p;
+    }
+    printf("shortest tour: %d:", len);
+    for (int i = 0; i < N; i++) printf(" %d", tour[i]);
+    printf(" 0\n");
+
+    int seen = 1, at = 0, near = 0;
+    printf("nearest city next: ");
+    char line[128] = "0";
+    int pos = 1;
+    for (int step = 1; step < N; step++) {
+        int nx = -1;
+        for (int c = 0; c < N; c++) if (!(seen >> c & 1) && (nx < 0 || d[at][c] < d[at][nx])) nx = c;
+        near += d[at][nx]; seen |= 1 << nx; at = nx;
+        pos += sprintf(line + pos, " %d", nx);
+    }
+    near += d[at][0];
+    printf("%d: %s 0\n", near, line);
+    printf("states: %d sets x %d cities\n", 1 << (N - 1), N);
+    return 0;
+}
+```
+
+```cpp
+#include <cmath>
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+unsigned long long seed = 12345;
+int rnd(int n) { seed = seed * 6364136223846793005ULL + 1442695040888963407ULL; return (int)((seed >> 33) % n); }
+
+int main() {
+    const int N = 15, INF = 1 << 30, FULL = (1 << N) - 1;
+    vector<int> x(N), y(N);
+    for (int i = 0; i < N; i++) { x[i] = rnd(100); y[i] = rnd(100); }
+    vector<vector<int>> d(N, vector<int>(N));
+    for (int i = 0; i < N; i++)
+        for (int j = 0; j < N; j++) d[i][j] = (int)(sqrt((x[i] - x[j]) * (x[i] - x[j]) + (y[i] - y[j]) * (y[i] - y[j])) + 0.5);
+    vector<vector<int>> best(1 << N, vector<int>(N, INF)), from(1 << N, vector<int>(N, -1));
+    best[1][0] = 0;
+    for (int m = 1; m <= FULL; m += 2)
+        for (int j = 0; j < N; j++) {
+            if (best[m][j] == INF) continue;
+            for (int k = 0; k < N; k++) {
+                if (m >> k & 1) continue;
+                int nm = m | 1 << k, v = best[m][j] + d[j][k];
+                if (v < best[nm][k]) { best[nm][k] = v; from[nm][k] = j; }
+            }
+        }
+    int len = INF, last = -1;
+    for (int j = 1; j < N; j++) if (best[FULL][j] + d[j][0] < len) { len = best[FULL][j] + d[j][0]; last = j; }
+    vector<int> tour(N);
+    for (int m = FULL, j = last, k = N; k > 0;) {
+        tour[--k] = j;
+        int p = from[m][j];
+        m ^= 1 << j;
+        j = p;
+    }
+    printf("shortest tour: %d:", len);
+    for (int c : tour) printf(" %d", c);
+    printf(" 0\n");
+
+    int seen = 1, at = 0, near = 0;
+    vector<int> order{0};
+    for (int step = 1; step < N; step++) {
+        int nx = -1;
+        for (int c = 0; c < N; c++) if (!(seen >> c & 1) && (nx < 0 || d[at][c] < d[at][nx])) nx = c;
+        near += d[at][nx]; seen |= 1 << nx; at = nx;
+        order.push_back(nx);
+    }
+    near += d[at][0];
+    printf("nearest city next: %d:", near);
+    for (int c : order) printf(" %d", c);
+    printf(" 0\n");
+    printf("states: %d sets x %d cities\n", 1 << (N - 1), N);
+}
+```
+
+```python
+from math import sqrt
+
+seed = 12345
+
+
+def rnd(n):
+    global seed
+    seed = (seed * 6364136223846793005 + 1442695040888963407) & (2**64 - 1)
+    return (seed >> 33) % n
+
+
+N = 15
+pts = [(rnd(100), rnd(100)) for _ in range(N)]
+d = [[int(sqrt((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2) + 0.5) for b in pts] for a in pts]
+INF, FULL = 1 << 30, (1 << N) - 1
+best = [[INF] * N for _ in range(FULL + 1)]
+came = [[-1] * N for _ in range(FULL + 1)]
+best[1][0] = 0                            # at city 0, having visited {0}
+for m in range(1, FULL + 1, 2):           # only sets that contain city 0
+    row = best[m]
+    for j in range(N):
+        if row[j] == INF:
+            continue
+        for k in range(N):
+            if m >> k & 1:
+                continue
+            nm, v = m | 1 << k, row[j] + d[j][k]
+            if v < best[nm][k]:
+                best[nm][k], came[nm][k] = v, j
+length, last = min((best[FULL][j] + d[j][0], j) for j in range(1, N))
+tour, m, j = [], FULL, last
+while j != -1:                            # follow "came from" back to city 0
+    tour.append(j)
+    m, j = m ^ (1 << j), came[m][j]
+print(f"shortest tour: {length}:", *reversed(tour), 0)
+
+seen, at, near, order = {0}, 0, 0, [0]
+for _ in range(N - 1):
+    nx = min((c for c in range(N) if c not in seen), key=lambda c: (d[at][c], c))
+    near += d[at][nx]
+    seen.add(nx)
+    at = nx
+    order.append(nx)
+near += d[at][0]
+print(f"nearest city next: {near}:", *order, 0)
+print(f"states: {1 << (N - 1)} sets x {N} cities")
+```
+
+```text
+shortest tour: 334: 0 14 7 11 10 9 6 1 4 8 12 5 2 13 3 0
+nearest city next: 412: 0 3 13 2 5 12 8 4 11 7 14 1 10 9 6 0
+states: 16384 sets x 15 cities
+```
+
+</Code>
+
+Trying every order would mean 14! ≈ 87 billion tours. The DP touches at most 16 384 × 15 states, each with 15 moves.
+
+<Code title="2. Bit tricks, an assignment, submasks and sums over subsets">
+
+```c
+#include <stdio.h>
+
+static unsigned long long seed = 12345;
+int rnd(int n) { seed = seed * 6364136223846793005ULL + 1442695040888963407ULL; return (int)((seed >> 33) % n); }
+
+void bits(int m, int w) { for (int b = w - 1; b >= 0; b--) putchar('0' + (m >> b & 1)); }
+
+static int f[1 << 16], g[1 << 16];
+
+int main(void) {
+    int m = 13;                                          // 1101: items 0, 2 and 3
+    printf("m = "); bits(m, 4);
+    printf(": has 2? %d, add 1 -> ", m >> 2 & 1); bits(m | 1 << 1, 4);
+    printf(", remove 3 -> "); bits(m & ~(1 << 3), 4);
+    printf(", lowest bit "); bits(m & -m, 4);
+    printf(", size %d\n", __builtin_popcount(m));
+    printf("subsets of 1101:");
+    for (int s = m;; s = (s - 1) & m) { putchar(' '); bits(s, 4); if (!s) break; }
+    printf("\n");
+
+    int n = 10, cost[10][10], best[1 << 10], pick[1 << 10];
+    for (int i = 0; i < n; i++) for (int j = 0; j < n; j++) cost[i][j] = rnd(90) + 10;
+    for (int s = 0; s < 1 << n; s++) best[s] = 1 << 30;
+    best[0] = 0;
+    for (int s = 0; s < 1 << n; s++) {
+        int w = __builtin_popcount(s);                   // worker w chooses next
+        if (w == n || best[s] == 1 << 30) continue;
+        for (int j = 0; j < n; j++)
+            if (!(s >> j & 1) && best[s] + cost[w][j] < best[s | 1 << j]) { best[s | 1 << j] = best[s] + cost[w][j]; pick[s | 1 << j] = j; }
+    }
+    int jobs[10];
+    for (int s = (1 << n) - 1, w = n; s; s ^= 1 << pick[s]) jobs[--w] = pick[s];
+    printf("10 workers, 10 jobs: cheapest total %d, jobs", best[(1 << n) - 1]);
+    for (int i = 0; i < n; i++) printf(" %d", jobs[i]);
+    int used = 0, greedy = 0;
+    for (int i = 0; i < n; i++) {
+        int bj = -1;
+        for (int j = 0; j < n; j++) if (!(used >> j & 1) && (bj < 0 || cost[i][j] < cost[i][bj])) bj = j;
+        used |= 1 << bj; greedy += cost[i][bj];
+    }
+    printf("; each worker taking the cheapest free job: %d\n", greedy);
+
+    long long pairs = 0;
+    for (int s = 0; s < 1 << n; s++) for (int t = s;; t = (t - 1) & s) { pairs++; if (!t) break; }
+    printf("(mask, submask) pairs for 10 bits: %lld = 3^10\n", pairs);
+
+    for (int i = 0; i < 1 << 16; i++) g[i] = f[i] = rnd(10);
+    for (int b = 0; b < 16; b++)                         // one bit at a time
+        for (int s = 0; s < 1 << 16; s++) if (s >> b & 1) g[s] += g[s ^ 1 << b];
+    printf("sums over subsets, 16 bits: g[all] = %d, g[1010101010101010] = %d, g[12345] = %d\n", g[0xFFFF], g[0xAAAA], g[12345]);
+    int agree = 1;
+    for (int s = 0; s < 1024; s++) {
+        int total = 0;
+        for (int t = s;; t = (t - 1) & s) { total += f[t]; if (!t) break; }
+        if (total != g[s]) agree = 0;
+    }
+    printf("brute force agrees on masks 0..1023: %s\n", agree ? "yes" : "no");
+    return 0;
+}
+```
+
+```cpp
+#include <bit>
+#include <cstdio>
+#include <string>
+#include <vector>
+using namespace std;
+
+unsigned long long seed = 12345;
+int rnd(int n) { seed = seed * 6364136223846793005ULL + 1442695040888963407ULL; return (int)((seed >> 33) % n); }
+
+string bits(unsigned m, int w) { string s; for (int b = w - 1; b >= 0; b--) s += char('0' + (m >> b & 1)); return s; }
+
+int main() {
+    unsigned m = 13;
+    printf("m = %s: has 2? %u, add 1 -> %s, remove 3 -> %s, lowest bit %s, size %d\n", bits(m, 4).c_str(), m >> 2 & 1,
+           bits(m | 1u << 1, 4).c_str(), bits(m & ~(1u << 3), 4).c_str(), bits(m & -m, 4).c_str(), popcount(m));
+    printf("subsets of 1101:");
+    for (unsigned s = m;; s = (s - 1) & m) { printf(" %s", bits(s, 4).c_str()); if (!s) break; }
+    printf("\n");
+
+    const int n = 10, INF = 1 << 30;
+    vector<vector<int>> cost(n, vector<int>(n));
+    for (auto& row : cost) for (int& c : row) c = rnd(90) + 10;
+    vector<int> best(1 << n, INF), pick(1 << n);
+    best[0] = 0;
+    for (unsigned s = 0; s < 1u << n; s++) {
+        int w = popcount(s);
+        if (w == n || best[s] == INF) continue;
+        for (int j = 0; j < n; j++)
+            if (!(s >> j & 1) && best[s] + cost[w][j] < best[s | 1 << j]) { best[s | 1 << j] = best[s] + cost[w][j]; pick[s | 1 << j] = j; }
+    }
+    vector<int> jobs(n);
+    for (int s = (1 << n) - 1, w = n; s; s ^= 1 << pick[s]) jobs[--w] = pick[s];
+    printf("10 workers, 10 jobs: cheapest total %d, jobs", best[(1 << n) - 1]);
+    for (int j : jobs) printf(" %d", j);
+    int used = 0, greedy = 0;
+    for (int i = 0; i < n; i++) {
+        int bj = -1;
+        for (int j = 0; j < n; j++) if (!(used >> j & 1) && (bj < 0 || cost[i][j] < cost[i][bj])) bj = j;
+        used |= 1 << bj; greedy += cost[i][bj];
+    }
+    printf("; each worker taking the cheapest free job: %d\n", greedy);
+
+    long long pairs = 0;
+    for (unsigned s = 0; s < 1u << n; s++) for (unsigned t = s;; t = (t - 1) & s) { pairs++; if (!t) break; }
+    printf("(mask, submask) pairs for 10 bits: %lld = 3^10\n", pairs);
+
+    vector<int> f(1 << 16), g;
+    for (int& v : f) v = rnd(10);
+    g = f;
+    for (int b = 0; b < 16; b++)
+        for (int s = 0; s < 1 << 16; s++) if (s >> b & 1) g[s] += g[s ^ 1 << b];
+    printf("sums over subsets, 16 bits: g[all] = %d, g[1010101010101010] = %d, g[12345] = %d\n", g[0xFFFF], g[0xAAAA], g[12345]);
+    bool agree = true;
+    for (unsigned s = 0; s < 1024; s++) {
+        int total = 0;
+        for (unsigned t = s;; t = (t - 1) & s) { total += f[t]; if (!t) break; }
+        agree = agree && total == g[s];
+    }
+    printf("brute force agrees on masks 0..1023: %s\n", agree ? "yes" : "no");
+}
+```
+
+```python
+seed = 12345
+
+
+def rnd(n):
+    global seed
+    seed = (seed * 6364136223846793005 + 1442695040888963407) & (2**64 - 1)
+    return (seed >> 33) % n
+
+
+def bits(m, w):
+    return format(m, f"0{w}b")
+
+
+m = 13                                    # 1101: items 0, 2 and 3
+print(f"m = {bits(m, 4)}: has 2? {m >> 2 & 1}, add 1 -> {bits(m | 1 << 1, 4)}, remove 3 -> {bits(m & ~(1 << 3), 4)}, "
+      f"lowest bit {bits(m & -m, 4)}, size {bin(m).count('1')}")
+subs, s = [], m
+while True:
+    subs.append(bits(s, 4))
+    if s == 0:
+        break
+    s = (s - 1) & m
+print("subsets of 1101:", *subs)
+
+n, INF = 10, 1 << 30
+cost = [[rnd(90) + 10 for _ in range(n)] for _ in range(n)]
+best, pick = [INF] * (1 << n), [0] * (1 << n)
+best[0] = 0
+for s in range(1 << n):
+    w = bin(s).count("1")                 # worker w chooses next
+    if w == n or best[s] == INF:
+        continue
+    for j in range(n):
+        if not s >> j & 1 and best[s] + cost[w][j] < best[s | 1 << j]:
+            best[s | 1 << j], pick[s | 1 << j] = best[s] + cost[w][j], j
+jobs, s = [], (1 << n) - 1
+while s:
+    jobs.append(pick[s])
+    s ^= 1 << pick[s]
+used, greedy = set(), 0
+for i in range(n):
+    bj = min((j for j in range(n) if j not in used), key=lambda j: (cost[i][j], j))
+    used.add(bj)
+    greedy += cost[i][bj]
+print(f"10 workers, 10 jobs: cheapest total {best[-1]}, jobs", *reversed(jobs), end="")
+print(f"; each worker taking the cheapest free job: {greedy}")
+
+pairs = 0
+for s in range(1 << n):
+    t = s
+    while True:
+        pairs += 1
+        if t == 0:
+            break
+        t = (t - 1) & s
+print(f"(mask, submask) pairs for 10 bits: {pairs} = 3^10")
+
+f = [rnd(10) for _ in range(1 << 16)]
+g = f[:]
+for b in range(16):                       # one bit at a time
+    bit = 1 << b
+    for s in range(1 << 16):
+        if s & bit:
+            g[s] += g[s ^ bit]
+print(f"sums over subsets, 16 bits: g[all] = {g[0xFFFF]}, g[1010101010101010] = {g[0xAAAA]}, g[12345] = {g[12345]}")
+agree = True
+for s in range(1024):
+    total, t = 0, s
+    while True:
+        total += f[t]
+        if t == 0:
+            break
+        t = (t - 1) & s
+    agree = agree and total == g[s]
+print(f"brute force agrees on masks 0..1023: {'yes' if agree else 'no'}")
+```
+
+```text
+m = 1101: has 2? 1, add 1 -> 1111, remove 3 -> 0101, lowest bit 0001, size 3
+subsets of 1101: 1101 1100 1001 1000 0101 0100 0001 0000
+10 workers, 10 jobs: cheapest total 248, jobs 3 5 6 4 1 0 2 8 9 7; each worker taking the cheapest free job: 307
+(mask, submask) pairs for 10 bits: 59049 = 3^10
+sums over subsets, 16 bits: g[all] = 295661, g[1010101010101010] = 1198, g[12345] = 317
+brute force agrees on masks 0..1023: yes
+```
+
+</Code>
+
+g[all] is just the total of all 65 536 values, as it should be: every mask is a subset of the full set.
+
+## <span class="sec-tag">Costs at a glance</span>Powers of two
+
+| Problem | Time | Memory |
+|---|---|---|
+| Travelling salesman, *n* cities | O(2ⁿ × *n*²) | O(2ⁿ × *n*) |
+| Assignment, *n* workers | O(2ⁿ × *n*) | O(2ⁿ) |
+| All (mask, submask) pairs | O(3ⁿ) | O(2ⁿ) |
+| Sum over subsets | O(*n* × 2ⁿ) | O(2ⁿ) |
+| Brute force tours | O(*n*!) | O(*n*) |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="Shortest round trip">
+
+`dist` is an *n* × *n* matrix of distances (not necessarily symmetric), with *n* at most 13. Write `shortest_tour(dist)` returning the length of the shortest route that starts at city 0, visits every city exactly once and returns to city 0. For one city, the answer is 0.
+
+```python
+def shortest_tour(dist):
+    n = len(dist)
+    seen, at, total = {0}, 0, 0
+    while len(seen) < n:
+        nxt = min((c for c in range(n) if c not in seen), key=lambda c: dist[at][c])
+        total += dist[at][nxt]
+        seen.add(nxt)
+        at = nxt
+    return total + dist[at][0]
+```
+
+```python
+shortest_tour([[0, 10, 15, 20], [10, 0, 35, 25], [15, 35, 0, 30], [20, 25, 30, 0]]) ==> 80
+shortest_tour([[0]]) ==> 0
+shortest_tour([[0, 5], [5, 0]]) ==> 10
+shortest_tour([[0, 2, 9, 10], [1, 0, 6, 4], [15, 7, 0, 8], [6, 3, 12, 0]]) ==> 21
+shortest_tour([[0, 1, 2, 9], [1, 0, 1, 2], [2, 1, 0, 8], [9, 2, 8, 0]]) ==> 13
+P = [((i * 37) % 100, (i * 61) % 100) for i in range(13)]
+D = [[int(((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2) ** 0.5 + 0.5) for b in P] for a in P]
+shortest_tour(D) ==> 410
+```
+
+<details>
+<summary>Solution</summary>
+
+best[*m*][*j*] = shortest path from city 0 that visits exactly the cities in *m* and ends at *j*. Extend it to every unvisited city, and close the loop at the end. The starter is the nearest-neighbour rule, which can be forced into a long trip home.
+
+<Code title="Shortest round trip: solution">
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    int d[4][4] = {{0, 2, 9, 10}, {1, 0, 6, 4}, {15, 7, 0, 8}, {6, 3, 12, 0}}, n = 4, best[16][4];
+    for (int m = 0; m < 1 << n; m++) for (int j = 0; j < n; j++) best[m][j] = 1 << 29;
+    best[1][0] = 0;
+    for (int m = 1; m < 1 << n; m += 2)
+        for (int j = 0; j < n; j++)
+            for (int k = 0; k < n; k++)
+                if (!(m >> k & 1) && best[m][j] + d[j][k] < best[m | 1 << k][k]) best[m | 1 << k][k] = best[m][j] + d[j][k];
+    int ans = 1 << 29;
+    for (int j = 1; j < n; j++) if (best[(1 << n) - 1][j] + d[j][0] < ans) ans = best[(1 << n) - 1][j] + d[j][0];
+    printf("%d\n", ans);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+int shortest_tour(const vector<vector<int>>& d) {
+    int n = d.size(), full = (1 << n) - 1;
+    if (n == 1) return 0;
+    vector<vector<int>> best(1 << n, vector<int>(n, 1 << 29));
+    best[1][0] = 0;
+    for (int m = 1; m <= full; m += 2)
+        for (int j = 0; j < n; j++)
+            for (int k = 0; k < n; k++)
+                if (!(m >> k & 1)) best[m | 1 << k][k] = min(best[m | 1 << k][k], best[m][j] + d[j][k]);
+    int ans = 1 << 29;
+    for (int j = 1; j < n; j++) ans = min(ans, best[full][j] + d[j][0]);
+    return ans;
+}
+
+int main() { printf("%d\n", shortest_tour({{0, 2, 9, 10}, {1, 0, 6, 4}, {15, 7, 0, 8}, {6, 3, 12, 0}})); }
+```
+
+```python
+def shortest_tour(dist):
+    n = len(dist)
+    if n == 1:
+        return 0
+    INF, full = float("inf"), (1 << n) - 1
+    best = [[INF] * n for _ in range(full + 1)]
+    best[1][0] = 0
+    for m in range(1, full + 1, 2):
+        for j in range(n):
+            v = best[m][j]
+            if v == INF:
+                continue
+            for k in range(n):
+                if not m >> k & 1 and v + dist[j][k] < best[m | 1 << k][k]:
+                    best[m | 1 << k][k] = v + dist[j][k]
+    return min(best[full][j] + dist[j][0] for j in range(1, n))
+
+
+print(shortest_tour([[0, 2, 9, 10], [1, 0, 6, 4], [15, 7, 0, 8], [6, 3, 12, 0]]))
+```
+
+```text
+21
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="Cheapest assignment">
+
+`cost[i][j]` is what it costs worker *i* to do job *j*, for an *n* × *n* matrix with *n* at most 14. Each worker does exactly one job and each job is done by exactly one worker. Write `min_assignment(cost)` returning the smallest possible total.
+
+```python
+def min_assignment(cost):
+    used, total = set(), 0
+    for row in cost:
+        j = min((j for j in range(len(row)) if j not in used), key=lambda j: row[j])
+        used.add(j)
+        total += row[j]
+    return total
+```
+
+```python
+min_assignment([[9, 2, 7, 8], [6, 4, 3, 7], [5, 8, 1, 8], [7, 6, 9, 4]]) ==> 13
+min_assignment([[5]]) ==> 5
+min_assignment([[1, 2], [2, 100]]) ==> 4
+min_assignment([[4, 1, 3], [2, 0, 5], [3, 2, 2]]) ==> 5
+min_assignment([[(i * 7 + j * 13) % 29 + 1 for j in range(12)] for i in range(12)]) ==> 56
+min_assignment([[(i * i + 3 * j * j + i * j) % 50 for j in range(14)] for i in range(14)]) ==> 72
+```
+
+<details>
+<summary>Solution</summary>
+
+best[*m*] = cheapest way to hand out the jobs in *m* to the first popcount(*m*) workers. Worker popcount(*m*) then takes any free job. The starter lets each worker grab the cheapest free job in turn, which can leave a later worker with a terrible one.
+
+<Code title="Cheapest assignment: solution">
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    int c[4][4] = {{9, 2, 7, 8}, {6, 4, 3, 7}, {5, 8, 1, 8}, {7, 6, 9, 4}}, n = 4, best[16];
+    for (int m = 0; m < 1 << n; m++) best[m] = 1 << 29;
+    best[0] = 0;
+    for (int m = 0; m < 1 << n; m++) {
+        int w = __builtin_popcount(m);
+        if (w == n) continue;
+        for (int j = 0; j < n; j++)
+            if (!(m >> j & 1) && best[m] + c[w][j] < best[m | 1 << j]) best[m | 1 << j] = best[m] + c[w][j];
+    }
+    printf("%d\n", best[(1 << n) - 1]);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <bit>
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+int min_assignment(const vector<vector<int>>& c) {
+    int n = c.size();
+    vector<int> best(1 << n, 1 << 29);
+    best[0] = 0;
+    for (unsigned m = 0; m < 1u << n; m++) {
+        int w = popcount(m);
+        if (w == n) continue;
+        for (int j = 0; j < n; j++)
+            if (!(m >> j & 1)) best[m | 1 << j] = min(best[m | 1 << j], best[m] + c[w][j]);
+    }
+    return best[(1 << n) - 1];
+}
+
+int main() { printf("%d\n", min_assignment({{9, 2, 7, 8}, {6, 4, 3, 7}, {5, 8, 1, 8}, {7, 6, 9, 4}})); }
+```
+
+```python
+def min_assignment(cost):
+    n = len(cost)
+    INF = float("inf")
+    best = [INF] * (1 << n)
+    best[0] = 0
+    for m in range(1 << n):
+        if best[m] == INF:
+            continue
+        w = bin(m).count("1")
+        if w == n:
+            continue
+        for j in range(n):
+            if not m >> j & 1 and best[m] + cost[w][j] < best[m | 1 << j]:
+                best[m | 1 << j] = best[m] + cost[w][j]
+    return best[-1]
+
+
+print(min_assignment([[9, 2, 7, 8], [6, 4, 3, 7], [5, 8, 1, 8], [7, 6, 9, 4]]))
+```
+
+```text
+13
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Sums over subsets">
+
+`f` has length 2ⁿ. Write `subset_sums(f)` returning a list `g` of the same length where `g[m]` is the sum of `f[s]` over every `s` whose bits are a subset of `m`'s bits. It must handle *n* = 18 quickly.
+
+```python
+def subset_sums(f):
+    g = [0] * len(f)
+    for m in range(len(f)):
+        s = m
+        while True:
+            g[m] += f[s]
+            if s == 0:
+                break
+            s = (s - 1) & m
+    return g
+```
+
+```python
+subset_sums([1, 2, 3, 4]) ==> [1, 3, 4, 10]
+subset_sums([5]) ==> [5]
+subset_sums([0, 1, 0, 1, 0, 1, 0, 1]) ==> [0, 1, 0, 2, 0, 2, 0, 4]
+subset_sums([3, 1, 4, 1, 5, 9, 2, 6]) ==> [3, 4, 7, 9, 8, 18, 14, 31]
+g = subset_sums([(i * i) % 7 for i in range(1 << 18)])
+g[-1] ==> 524286
+sum(g) % 1000003 ==> 965270
+g[0b110011001100110011] ==> 2048
+```
+
+<details>
+<summary>Solution</summary>
+
+Handle one bit at a time: for each bit *b* and each mask *m* containing it, add g[*m* without *b*] to g[*m*]. That's *n* × 2ⁿ steps, under 5 million for *n* = 18. The starter loops over every submask of every mask, 3¹⁸ ≈ 387 million steps.
+
+<Code title="Sums over subsets: solution">
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    int g[8] = {3, 1, 4, 1, 5, 9, 2, 6}, n = 3;
+    for (int b = 0; b < n; b++)
+        for (int m = 0; m < 1 << n; m++) if (m >> b & 1) g[m] += g[m ^ 1 << b];
+    for (int m = 0; m < 1 << n; m++) printf("%d%s", g[m], m + 1 < 1 << n ? " " : "\n");
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+vector<long long> subset_sums(vector<long long> g) {
+    int n = 0;
+    while ((1u << n) < g.size()) n++;
+    for (int b = 0; b < n; b++)
+        for (size_t m = 0; m < g.size(); m++) if (m >> b & 1) g[m] += g[m ^ (1u << b)];
+    return g;
+}
+
+int main() {
+    auto g = subset_sums({3, 1, 4, 1, 5, 9, 2, 6});
+    for (size_t m = 0; m < g.size(); m++) printf("%lld%s", g[m], m + 1 < g.size() ? " " : "\n");
+}
+```
+
+```python
+def subset_sums(f):
+    g = list(f)
+    n = len(f).bit_length() - 1
+    for b in range(n):
+        bit = 1 << b
+        for m in range(len(g)):
+            if m & bit:
+                g[m] += g[m ^ bit]
+    return g
+
+
+print(*subset_sums([3, 1, 4, 1, 5, 9, 2, 6]))
+```
+
+```text
+3 4 7 9 8 18 14 31
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'Which expression tests whether item k is in the set m?', o:['m | (1 << k)','(m >> k) & 1','m & ~(1 << k)','m ^ k'], a:1, w:'Shift bit k down to position 0 and keep it.'},
+{q:'What does m & −m give?', o:['the highest set bit','the lowest set bit','the number of set bits','m with all bits flipped'], a:1, w:'In two\'s complement, −m flips every bit above the lowest 1.'},
+{q:'Held–Karp solves the travelling salesman problem in', o:['O(n!)','O(2ⁿ × n²)','O(n³)','O(n log n)'], a:1, w:'2ⁿ sets × n end cities × n next cities.'},
+{q:'Over all masks of n bits, how many (mask, submask) pairs are there?', o:['2ⁿ','4ⁿ','3ⁿ','n × 2ⁿ'], a:2, w:'Each item: in neither, in the mask only, or in both.'},
+{q:'In the assignment DP, which worker chooses next from mask m?', o:['worker m','worker popcount(m)','the cheapest worker','worker n − 1'], a:1, w:'Workers take jobs in order, one per set bit.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. No return trip.** How do you change Held–Karp if the route may end at any city instead of returning to city 0?
+
+<details>
+<summary>Answer</summary>
+
+Skip the + dist[*j*][0] at the end: the answer is the minimum of best[full][*j*] over all *j*. If it may also start anywhere, set `best[1 << j][j] = 0` for every city j.
+
+</details>
+
+**2. Covering with sets.** You have up to 20 skills and a list of people, each with some skills (as a mask). What is the fewest people who together have every skill?
+
+<details>
+<summary>Answer</summary>
+
+fewest[*m*] = fewest people whose skills cover *m* exactly or more. Start with fewest[0] = 0 and for every mask and every person, update fewest[*m* | skills] from fewest[*m*] + 1. That's O(2ⁿ × people). The answer is fewest[all skills].
+
+</details>
+
+**3. Superset sums.** How would you compute, for every mask, the sum of f over all its supersets?
+
+<details>
+<summary>Answer</summary>
+
+Same loops, opposite direction: for each bit *b* and each mask *m without* bit *b*, add g[*m* with *b*] to g[*m*]. Or flip all bits of the indices and use subset sums.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+The next stop runs DP on trees: each node's answer is built from its children's answers in one depth-first pass, as in robbing houses arranged as a tree, and a second pass can move the root around to get the answer for every node at once.

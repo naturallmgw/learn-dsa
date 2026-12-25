@@ -1,0 +1,581 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Dynamic programming from scratch"
+module: h1
+meta: about 45 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "Dynamic programming (DP) is recursion that refuses to do the same work twice. Many problems break into smaller versions of themselves that overlap: computing the 30th Fibonacci number plainly asks for the 28th more than once, the 27th even more often, and makes 2.7 million calls in all. Store each answer the first time and the same calculation takes 30 steps. This stop builds the habit DP needs: name the state, write the rule that connects a state to smaller ones, and fill the answers in an order where everything you need is already there."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>The same question, asked again and again
+
+<Fig name="h1-fib" wide caption="<b>Left:</b> computing fib(5) by plain recursion. The red calls repeat work done elsewhere in the tree, and the waste grows exponentially with n. <b>Right:</b> keep the answers in a table instead. Each entry is the sum of the two before it, so every value is computed exactly once." />
+
+Three ideas carry this stop:
+
+1. **Overlapping subproblems.** A problem suits DP when its recursive solution keeps asking the same smaller questions. Fibonacci, counting paths and best-cost questions are typical. Merge sort isn't: its halves never overlap.
+2. **Optimal substructure.** The best answer to the whole is built from best answers to parts. The cheapest way to the top stair goes through the cheapest way to one of the two stairs below it.
+3. **State, rule, order.** Decide what a state is (here "stair *i*"), the rule linking it to smaller states (ways[*i*] = ways[*i* − 1] + ways[*i* − 2]), the starting values, and an order that computes each state after the ones it needs.
+
+## <span class="sec-tag">The idea</span>Two ways to write the same DP
+
+### Top-down: memoisation
+
+Keep the recursive function, and add a dictionary. Before computing, look the answer up; after computing, store it. It's the smallest change to a recursive solution, and it only visits states that are actually needed.
+
+```text
+fib(n): if n < 2: return n
+        if n in memo: return memo[n]
+        memo[n] = fib(n − 1) + fib(n − 2)
+        return memo[n]
+```
+
+### Bottom-up: tabulation
+
+Fill an array from the smallest state upwards with a loop. No recursion, so no depth limit, and it's usually a little faster. You must know the order in advance.
+
+```text
+f[0] = 0;  f[1] = 1
+for i in 2 .. n:  f[i] = f[i − 1] + f[i − 2]
+```
+
+### Saving space
+
+When each row only looks a fixed distance back, keep just those values. Fibonacci needs only the previous two, so two variables replace the whole table: O(1) memory instead of O(*n*).
+
+### Rebuilding the choice
+
+Best-cost DPs often need the plan, not just its cost. Remember which option won at each state (or recompute it from the table), then walk back from the end to read off the choices.
+
+<Callout kind="core" title="A recipe for any DP">
+1. Write a brute-force recursion that tries every option. 2. Notice which arguments describe a subproblem: that's the state. 3. Memoise it. 4. If you like, turn it into a loop that fills a table in the right order. 5. Check how far back each state looks, and shrink the table.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Filling the table, stair by stair
+
+<Viz kind="stairs" args="6 1 2" caption="Each entry counts the ways to reach that stair. It is the sum of the entries one allowed step below (blue). Try other step sizes, such as 7 2 3 or 10 1 3 5." />
+
+## <span class="sec-tag">The code</span>Recursion, memoisation and tables
+
+<Code title="1. Fibonacci three ways">
+
+```c
+#include <stdio.h>
+
+long long calls = 0;
+long long plain(int n) { calls++; return n < 2 ? n : plain(n - 1) + plain(n - 2); }
+
+long long memo[100];
+int known[100];
+long long memoised(int n) {
+    calls++;
+    if (n < 2) return n;
+    if (known[n]) return memo[n];                       // asked before: answer straight away
+    known[n] = 1;
+    return memo[n] = memoised(n - 1) + memoised(n - 2);
+}
+
+int main(void) {
+    long long r = plain(30);
+    printf("fib(30) by plain recursion = %lld after %lld calls\n", r, calls);
+    calls = 0;
+    r = memoised(30);
+    printf("fib(30) with memoisation   = %lld after %lld calls\n", r, calls);
+    long long f[91] = {0, 1};
+    for (int i = 2; i <= 90; i++) f[i] = f[i - 1] + f[i - 2];   // bottom-up table
+    printf("fib(90) by filling a table = %lld\n", f[90]);
+    long long a = 0, b = 1;
+    for (int i = 0; i < 90; i++) { long long c = a + b; a = b; b = c; }   // only two values kept
+    printf("fib(90) with two variables = %lld\n", a);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <unordered_map>
+#include <vector>
+using namespace std;
+
+long long calls = 0;
+long long plain(int n) { calls++; return n < 2 ? n : plain(n - 1) + plain(n - 2); }
+
+unordered_map<int, long long> memo;
+long long memoised(int n) {
+    calls++;
+    if (n < 2) return n;
+    auto it = memo.find(n);
+    if (it != memo.end()) return it->second;
+    return memo[n] = memoised(n - 1) + memoised(n - 2);
+}
+
+int main() {
+    long long r = plain(30);
+    printf("fib(30) by plain recursion = %lld after %lld calls\n", r, calls);
+    calls = 0;
+    r = memoised(30);
+    printf("fib(30) with memoisation   = %lld after %lld calls\n", r, calls);
+    vector<long long> f(91);
+    f[1] = 1;
+    for (int i = 2; i <= 90; i++) f[i] = f[i - 1] + f[i - 2];
+    printf("fib(90) by filling a table = %lld\n", f[90]);
+    long long a = 0, b = 1;
+    for (int i = 0; i < 90; i++) { long long c = a + b; a = b; b = c; }
+    printf("fib(90) with two variables = %lld\n", a);
+}
+```
+
+```python
+calls = 0
+
+
+def plain(n):
+    global calls
+    calls += 1
+    return n if n < 2 else plain(n - 1) + plain(n - 2)
+
+
+memo = {}
+
+
+def memoised(n):
+    global calls
+    calls += 1
+    if n < 2:
+        return n
+    if n in memo:                         # asked before: answer straight away
+        return memo[n]
+    memo[n] = memoised(n - 1) + memoised(n - 2)
+    return memo[n]
+
+
+r = plain(30)
+print(f"fib(30) by plain recursion = {r} after {calls} calls")
+calls = 0
+r = memoised(30)
+print(f"fib(30) with memoisation   = {r} after {calls} calls")
+f = [0, 1] + [0] * 89
+for i in range(2, 91):                    # bottom-up table
+    f[i] = f[i - 1] + f[i - 2]
+print(f"fib(90) by filling a table = {f[90]}")
+a, b = 0, 1
+for _ in range(90):                       # only two values kept
+    a, b = b, a + b
+print(f"fib(90) with two variables = {a}")
+```
+
+```text
+fib(30) by plain recursion = 832040 after 2692537 calls
+fib(30) with memoisation   = 832040 after 59 calls
+fib(90) by filling a table = 2880067194370816120
+fib(90) with two variables = 2880067194370816120
+```
+
+</Code>
+
+In Python, `functools.lru_cache` (or `functools.cache`) memoises a function with one line, `@cache` above its definition. The dictionary version here shows what it does.
+
+<Code title="2. Climbing stairs, and the cheapest way up">
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    printf("ways to climb n stairs, 1 or 2 at a time:");
+    long long a = 1, b = 1;                             // ways to reach stair 0 and stair 1
+    for (int n = 1; n <= 10; n++) {
+        printf(" %lld", b);
+        long long c = a + b; a = b; b = c;
+    }
+    a = 1; b = 1;
+    for (int n = 2; n <= 45; n++) { long long c = a + b; a = b; b = c; }
+    printf("\nways to climb 45 stairs: %lld\n", b);
+
+    int cost[] = {6, 1, 1, 6, 6, 1}, n = 6;              // pay cost[i] when you leave stair i
+    int best[8], from[8];
+    best[0] = best[1] = 0;                              // you may start on stair 0 or 1 for free
+    for (int i = 2; i <= n; i++) {                      // stair n is the top
+        int one = best[i - 1] + cost[i - 1], two = best[i - 2] + cost[i - 2];
+        if (one <= two) { best[i] = one; from[i] = i - 1; } else { best[i] = two; from[i] = i - 2; }
+    }
+    int path[8], k = 0;
+    for (int i = n; i >= 2; i = from[i]) path[k++] = from[i];
+    printf("cheapest way up costs %d, stepping on stairs", best[n]);
+    while (k) printf(" %d", path[--k]);
+    printf("\n");
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+int main() {
+    printf("ways to climb n stairs, 1 or 2 at a time:");
+    long long a = 1, b = 1;
+    for (int n = 1; n <= 10; n++) { printf(" %lld", b); long long c = a + b; a = b; b = c; }
+    a = 1; b = 1;
+    for (int n = 2; n <= 45; n++) { long long c = a + b; a = b; b = c; }
+    printf("\nways to climb 45 stairs: %lld\n", b);
+
+    vector<int> cost{6, 1, 1, 6, 6, 1};
+    int n = cost.size();
+    vector<int> best(n + 1), from(n + 1);
+    for (int i = 2; i <= n; i++) {
+        int one = best[i - 1] + cost[i - 1], two = best[i - 2] + cost[i - 2];
+        if (one <= two) { best[i] = one; from[i] = i - 1; } else { best[i] = two; from[i] = i - 2; }
+    }
+    vector<int> path;
+    for (int i = n; i >= 2; i = from[i]) path.push_back(from[i]);
+    reverse(path.begin(), path.end());
+    printf("cheapest way up costs %d, stepping on stairs", best[n]);
+    for (int p : path) printf(" %d", p);
+    printf("\n");
+}
+```
+
+```python
+ways = []
+a, b = 1, 1                               # ways to reach stair 0 and stair 1
+for n in range(1, 11):
+    ways.append(b)
+    a, b = b, a + b
+print("ways to climb n stairs, 1 or 2 at a time:", *ways)
+a, b = 1, 1
+for n in range(2, 46):
+    a, b = b, a + b
+print("ways to climb 45 stairs:", b)
+
+cost = [6, 1, 1, 6, 6, 1]                 # pay cost[i] when you leave stair i
+n = len(cost)
+best, came_from = [0] * (n + 1), [0] * (n + 1)   # start on stair 0 or 1 for free; stair n is the top
+for i in range(2, n + 1):
+    one, two = best[i - 1] + cost[i - 1], best[i - 2] + cost[i - 2]
+    if one <= two:
+        best[i], came_from[i] = one, i - 1
+    else:
+        best[i], came_from[i] = two, i - 2
+path, i = [], n
+while i >= 2:                             # walk back to read off the choices
+    path.append(came_from[i])
+    i = came_from[i]
+print(f"cheapest way up costs {best[n]}, stepping on stairs", *reversed(path))
+```
+
+```text
+ways to climb n stairs, 1 or 2 at a time: 1 2 3 5 8 13 21 34 55 89
+ways to climb 45 stairs: 1836311903
+cheapest way up costs 8, stepping on stairs 1 3 5
+```
+
+</Code>
+
+The stair counts are the Fibonacci numbers again: the last step was either 1 or 2, which is exactly the Fibonacci rule. The cost table answers "how cheap?", and the `from` array remembers which stair each best answer came from, so walking back gives the actual route.
+
+## <span class="sec-tag">Costs at a glance</span>Why remembering matters
+
+| Method | Time for fib(*n*) | Memory |
+|---|---|---|
+| Plain recursion | O(φⁿ) ≈ O(1.618ⁿ) | O(*n*) call stack |
+| Memoisation | O(*n*) | O(*n*) table + O(*n*) stack |
+| Tabulation | O(*n*) | O(*n*) table |
+| Two variables | O(*n*) | O(1) |
+| Matrix power (Maths line) | O(log *n*) | O(1) |
+
+In general, a DP costs (number of states) × (work per state). Climbing stairs with *k* step sizes: *n* states, *k* work each, O(*nk*).
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="Stairs with any step sizes">
+
+Write `ways(n, steps)`: in how many different orders of steps can you climb exactly `n` stairs if each step must be one of the sizes in `steps`? Climbing 0 stairs counts as 1 way.
+
+```python
+def ways(n, steps):
+    a, b = 1, 1
+    for _ in range(n - 1):
+        a, b = b, a + b
+    return b if n > 0 else 1
+```
+
+```python
+ways(4, [1, 2]) ==> 5
+ways(5, [1, 3, 5]) ==> 5
+ways(10, [2, 3]) ==> 7
+ways(7, [2]) ==> 0
+ways(1, [2]) ==> 0
+ways(0, [1, 2]) ==> 1
+ways(20, [1, 2, 3]) ==> 121415
+```
+
+<details>
+<summary>Solution</summary>
+
+ways[0] = 1, and ways[*i*] is the sum of ways[*i* − *s*] over the allowed sizes *s* ≤ *i*. The starter is the Fibonacci rule, which is only right for steps of 1 and 2.
+
+<Code title="Stairs with any step sizes: solution">
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    int n = 20, steps[] = {1, 2, 3}, k = 3;
+    long long w[64] = {1};
+    for (int i = 1; i <= n; i++)
+        for (int j = 0; j < k; j++) if (steps[j] <= i) w[i] += w[i - steps[j]];
+    printf("%lld\n", w[n]);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+long long ways(int n, const vector<int>& steps) {
+    vector<long long> w(n + 1);
+    w[0] = 1;
+    for (int i = 1; i <= n; i++) for (int s : steps) if (s <= i) w[i] += w[i - s];
+    return w[n];
+}
+
+int main() { printf("%lld\n", ways(20, {1, 2, 3})); }
+```
+
+```python
+def ways(n, steps):
+    w = [1] + [0] * n
+    for i in range(1, n + 1):
+        w[i] = sum(w[i - s] for s in steps if s <= i)
+    return w[n]
+
+
+print(ways(20, [1, 2, 3]))
+```
+
+```text
+121415
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="The cheapest way up">
+
+`cost[i]` is what you pay to step off stair `i`. You may start on stair 0 or stair 1 for free, climb 1 or 2 stairs at a time, and the top is just past the last stair. Write `cheapest(cost)` returning the minimum total cost (there are at least two stairs).
+
+```python
+def cheapest(cost):
+    i, total = -1, 0
+    while i < len(cost) - 2:
+        if i + 2 < len(cost) and cost[i + 2] < cost[i + 1]:
+            i += 2
+        else:
+            i += 1
+        total += cost[i]
+    return total
+```
+
+```python
+cheapest([4, 9, 3]) ==> 7
+cheapest([2, 8, 1, 7, 5, 3]) ==> 8
+cheapest([6, 1, 1, 6, 6, 1]) ==> 8
+cheapest([9, 1, 9, 9, 1, 9]) ==> 11
+cheapest([1, 2]) ==> 1
+cheapest([5, 1, 2, 8, 1]) ==> 4
+```
+
+<details>
+<summary>Solution</summary>
+
+best[*i*] is the cheapest way to stand on stair *i*: the smaller of best[*i* − 1] + cost[*i* − 1] and best[*i* − 2] + cost[*i* − 2], with best[0] = best[1] = 0. The answer is best[*n*]. The starter always steps to the cheaper of the next two stairs, which can lead it into an expensive stretch later.
+
+<Code title="The cheapest way up: solution">
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    int cost[] = {6, 1, 1, 6, 6, 1}, n = 6, a = 0, b = 0;  // best for the stair two below and one below
+    for (int i = 2; i <= n; i++) {
+        int one = b + cost[i - 1], two = a + cost[i - 2], c = one < two ? one : two;
+        a = b; b = c;
+    }
+    printf("%d\n", b);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+int cheapest(const vector<int>& cost) {
+    int a = 0, b = 0;
+    for (size_t i = 2; i <= cost.size(); i++) { int c = min(b + cost[i - 1], a + cost[i - 2]); a = b; b = c; }
+    return b;
+}
+
+int main() { printf("%d\n", cheapest({6, 1, 1, 6, 6, 1})); }
+```
+
+```python
+def cheapest(cost):
+    a = b = 0                             # best for two stairs below and one stair below
+    for i in range(2, len(cost) + 1):
+        a, b = b, min(b + cost[i - 1], a + cost[i - 2])
+    return b
+
+
+print(cheapest([6, 1, 1, 6, 6, 1]))
+```
+
+```text
+8
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Plus one or double">
+
+Start at 1. Each move either adds 1 or doubles the number. Write `routes(n)` returning how many different sequences of moves reach exactly `n`, modulo 1 000 000 007. `n` can be up to 100 000.
+
+```python
+def routes(n):
+    def count(k):
+        if k == 1:
+            return 1
+        total = count(k - 1)
+        if k % 2 == 0:
+            total += count(k // 2)
+        return total % 1000000007
+    return count(n)
+```
+
+```python
+routes(1) ==> 1
+routes(4) ==> 4
+routes(6) ==> 6
+routes(10) ==> 14
+routes(1000) ==> 981471871
+routes(100000) ==> 115734073
+```
+
+<details>
+<summary>Solution</summary>
+
+The last move into *k* was either +1 from *k* − 1 or doubling from *k*/2 (when *k* is even). Fill a table from 1 upwards: routes[*k*] = routes[*k* − 1] + routes[*k*/2]. The starter is the same rule as plain recursion, which repeats work and, for large *n*, goes 100 000 calls deep and crashes.
+
+<Code title="Plus one or double: solution">
+
+```c
+#include <stdio.h>
+
+static long long r[100001];
+
+int main(void) {
+    int n = 100000;
+    r[1] = 1;
+    for (int k = 2; k <= n; k++) r[k] = (r[k - 1] + (k % 2 == 0 ? r[k / 2] : 0)) % 1000000007;
+    printf("%lld\n", r[n]);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+long long routes(int n) {
+    vector<long long> r(n + 1);
+    r[1] = 1;
+    for (int k = 2; k <= n; k++) r[k] = (r[k - 1] + (k % 2 == 0 ? r[k / 2] : 0)) % 1000000007;
+    return r[n];
+}
+
+int main() { printf("%lld\n", routes(100000)); }
+```
+
+```python
+def routes(n):
+    r = [0] * (n + 1)
+    r[1] = 1
+    for k in range(2, n + 1):             # each k depends only on smaller numbers
+        r[k] = (r[k - 1] + (r[k // 2] if k % 2 == 0 else 0)) % 1000000007
+    return r[n]
+
+
+print(routes(100000))
+```
+
+```text
+115734073
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'A problem is a good fit for DP when it has', o:['a sorted input','overlapping subproblems and optimal substructure','only one solution','no recursion'], a:1, w:'Same smaller questions asked repeatedly, and best answers built from best parts.'},
+{q:'Memoisation means', o:['filling a table in a loop','storing each answer the first time it is computed and reusing it','writing notes in comments','sorting before solving'], a:1, w:'Top-down DP: recursion plus a lookup table.'},
+{q:'How many calls does memoised fib(30) make, roughly?', o:['30 to 60','about 1 000','about a million','2.7 million'], a:0, w:'Each value is computed once; the program printed 59.'},
+{q:'The cost of a DP is usually', o:['number of states × work per state','always O(n²)','the depth of recursion','the number of loops'], a:0, w:'Count the states and what each one costs.'},
+{q:'Fibonacci can run in O(1) memory because each value needs', o:['all earlier values','only the previous two','a recursion','a heap'], a:1, w:'Keep two variables instead of a table.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Top-down or bottom-up?** Give one advantage of each.
+
+<details>
+<summary>Answer</summary>
+
+Top-down is the smallest change from a brute-force recursion and only computes the states actually reached, which helps when many states are never needed. Bottom-up avoids recursion limits and function-call overhead, and makes space-saving (keeping only recent rows) easy because the order is explicit.
+
+</details>
+
+**2. Tiles.** In how many ways can a 2 × *n* strip be tiled with 1 × 2 dominoes? Find the rule.
+
+<details>
+<summary>Answer</summary>
+
+Look at the left end. Either one domino stands upright, leaving a 2 × (*n* − 1) strip, or two dominoes lie flat on top of each other, leaving 2 × (*n* − 2). So *T*(*n*) = *T*(*n* − 1) + *T*(*n* − 2) with *T*(0) = *T*(1) = 1: Fibonacci once more. Finding the rule by looking at "what happens first" (or last) is the core DP move.
+
+</details>
+
+**3. Memo key.** A function `best(i, j, used)` takes an index pair and a boolean. What must the memo key include, and what goes wrong if it leaves one out?
+
+<details>
+<summary>Answer</summary>
+
+All three: (*i*, *j*, used). The key must include every argument that changes the answer. Leaving out `used` would make the function return a stored answer computed under a different `used`, a silent wrong answer that is very hard to debug. Global variables that change the result count as hidden arguments too.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+With the recipe in hand, the next stop works through classic one-dimensional DPs: robbing houses without tripping the alarm, making change with the fewest coins, decoding digit strings, and the longest increasing subsequence.

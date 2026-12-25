@@ -1,0 +1,784 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Making DP faster"
+module: h10
+meta: about 65 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "A correct DP can still be too slow. When each state looks back over a window of earlier states, or over all of them, the transitions cost O(n) each and the whole DP O(n²). Often the structure of the formula lets you do better: a deque gives the minimum of a sliding window in O(1); the convex hull trick turns a minimum over many earlier states into a query against a set of lines; and when the best choice moves in one direction, divide and conquer or Knuth's trick cuts the search. This stop builds the first two in full and shows where the others apply."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>Throw away what can never win
+
+<Fig name="h10-fast" wide caption="<b>Top:</b> to get the minimum of the last k values quickly, keep a deque of positions whose values rise from front to back. A new value removes every bigger value behind it, since those can never be the minimum again, and the front is dropped when it leaves the window. <b>Bottom:</b> when each earlier state is a line and you want the lowest line at a given x, only the lower envelope matters. Lines that never touch it are discarded as they arrive." />
+
+Three ideas carry this stop:
+
+1. **Space first.** If row *i* only needs row *i* − 1, keep two rows (or one, filled in the right direction). This changes nothing about the answer and turns 10⁸ cells of memory into 10⁴.
+2. **Monotonic structures.** If the DP takes the minimum over a sliding window of earlier states, a deque of candidates in increasing order answers each step in amortised O(1): every index enters once and leaves once.
+3. **Geometry and monotone choices.** If the transition has the form min over *j* of (*m*ⱼ · *x*ᵢ + *b*ⱼ), each earlier state is a line and the query is the lowest line at *x*ᵢ: the convex hull trick. If the best *j* for *i* never moves left as *i* grows, the search for it can be shared between states: divide-and-conquer and Knuth optimisation.
+
+## <span class="sec-tag">The idea</span>Which trick for which formula
+
+```text
+dp[i] = c[i] + min(dp[i−k], …, dp[i−1])           → monotonic deque, O(n)
+dp[i] = min over j < i of (dp[j] + (h[i] − h[j])² + C)
+      = h[i]² + C + min over j of (−2·h[j] · h[i] + dp[j] + h[j]²)
+                                                   → lines with slope −2h[j]: convex hull trick
+dp[g][i] = min over j of (dp[g−1][j] + cost(j, i)), best j non-decreasing in i
+                                                   → divide and conquer: O(k n log n)
+cost[i][j] over ranges, best split between best[i][j−1] and best[i+1][j]
+                                                   → Knuth: O(n²) instead of O(n³)
+```
+
+### Monotonic deque
+
+Keep indices whose dp values increase from front to back. Before adding *i*, pop from the back every index with a value at least dp[*i*]: it's older and no better, so it can never be the window minimum again. Pop from the front when it falls out of the window. The front is the minimum.
+
+### Convex hull trick
+
+Expand the square and everything that depends only on *j* forms a line in *h*[*i*]: slope −2*h*[*j*] and intercept dp[*j*] + *h*[*j*]². If the heights increase, slopes arrive in decreasing order and the queries in increasing order, so a deque of lines works: drop the front line while the next one is lower at the current *x*, and before adding a line, drop back lines that the new line makes useless. Each line enters and leaves once: O(*n*). (Without the monotone order, use binary search on the hull or a Li Chao tree.)
+
+### Divide and conquer, and Knuth
+
+For layered DPs like "split an array into *k* groups", if the best split point opt(*i*) never decreases as *i* grows, compute the middle state's answer by scanning its whole range of candidates, then solve the left half with candidates only up to that split point and the right half with candidates only from it. Each layer costs O(*n* log *n*). Knuth's trick for interval DP is the same idea in two dimensions: the best split for [*i*, *j*] lies between the best splits for [*i*, *j* − 1] and [*i* + 1, *j*].
+
+<Callout kind="core" title="Watch for overflow">
+In the convex hull trick, deciding whether a line is useless compares products like (b₃ − b₁) · (m₁ − m₂). With heights around 10⁷, those products reach 10²¹, past 64-bit integers. Use 128-bit integers (as the C and C++ programs here do) or compare with long double.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>A deque at work
+
+<Viz kind="window-min" args="3 4 2 12 3 8 1 7 5 6" caption="Each new value clears out bigger values behind it, so the deque's values always rise and its front is the window minimum. Old positions leave from the front. Every value enters once and leaves at most once. Try 2 5 4 3 2 1 to see a deque that keeps emptying." />
+
+## <span class="sec-tag">The code</span>From O(n k) and O(n²) to O(n)
+
+<Code title="1. A sliding-window DP with a deque">
+
+```c
+#include <stdio.h>
+
+static unsigned long long seed = 12345;
+int rnd(int n) { seed = seed * 6364136223846793005ULL + 1442695040888963407ULL; return (int)((seed >> 33) % n); }
+
+static long long cost[200000], dp[200000];
+static int dq[200000];
+
+long long fast(int n, int k) {                           // dp[i] = cost[i] + min of the last k dp values
+    int head = 0, tail = 0;
+    dp[0] = cost[0];
+    dq[tail++] = 0;
+    for (int i = 1; i < n; i++) {
+        if (dq[head] < i - k) head++;                    // the front left the window
+        dp[i] = cost[i] + dp[dq[head]];
+        while (tail > head && dp[dq[tail - 1]] >= dp[i]) tail--;   // never the minimum again
+        dq[tail++] = i;
+    }
+    return dp[n - 1];
+}
+
+long long slow(int n, int k) {
+    dp[0] = cost[0];
+    for (int i = 1; i < n; i++) {
+        long long best = -1;
+        for (int j = i - k < 0 ? 0 : i - k; j < i; j++) if (best < 0 || dp[j] < best) best = dp[j];
+        dp[i] = cost[i] + best;
+    }
+    return dp[n - 1];
+}
+
+int main(void) {
+    int n = 200000, k = 500;
+    for (int i = 0; i < n; i++) cost[i] = rnd(1000);
+    printf("cheapest way along 200000 stones, jumps of up to 500: %lld\n", fast(n, k));
+    long long a = slow(5000, k), b = fast(5000, k);
+    printf("first 5000 stones: checking every jump %lld, deque %lld\n", a, b);
+    printf("steps: checking every jump about %d million, deque about %d thousand\n", n / 1000 * k / 1000, 2 * n / 1000);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <deque>
+#include <vector>
+using namespace std;
+
+unsigned long long seed = 12345;
+int rnd(int n) { seed = seed * 6364136223846793005ULL + 1442695040888963407ULL; return (int)((seed >> 33) % n); }
+
+long long fast(const vector<long long>& cost, int n, int k) {
+    vector<long long> dp(n);
+    deque<int> dq{0};
+    dp[0] = cost[0];
+    for (int i = 1; i < n; i++) {
+        if (dq.front() < i - k) dq.pop_front();
+        dp[i] = cost[i] + dp[dq.front()];
+        while (!dq.empty() && dp[dq.back()] >= dp[i]) dq.pop_back();
+        dq.push_back(i);
+    }
+    return dp[n - 1];
+}
+
+long long slow(const vector<long long>& cost, int n, int k) {
+    vector<long long> dp(n);
+    dp[0] = cost[0];
+    for (int i = 1; i < n; i++) {
+        long long best = -1;
+        for (int j = max(0, i - k); j < i; j++) if (best < 0 || dp[j] < best) best = dp[j];
+        dp[i] = cost[i] + best;
+    }
+    return dp[n - 1];
+}
+
+int main() {
+    int n = 200000, k = 500;
+    vector<long long> cost(n);
+    for (auto& c : cost) c = rnd(1000);
+    printf("cheapest way along 200000 stones, jumps of up to 500: %lld\n", fast(cost, n, k));
+    printf("first 5000 stones: checking every jump %lld, deque %lld\n", slow(cost, 5000, k), fast(cost, 5000, k));
+    printf("steps: checking every jump about %d million, deque about %d thousand\n", n / 1000 * k / 1000, 2 * n / 1000);
+}
+```
+
+```python
+from collections import deque
+
+seed = 12345
+
+
+def rnd(n):
+    global seed
+    seed = (seed * 6364136223846793005 + 1442695040888963407) & (2**64 - 1)
+    return (seed >> 33) % n
+
+
+def fast(cost, n, k):                     # dp[i] = cost[i] + min of the last k dp values
+    dp = [0] * n
+    dp[0] = cost[0]
+    dq = deque([0])
+    for i in range(1, n):
+        if dq[0] < i - k:                 # the front left the window
+            dq.popleft()
+        dp[i] = cost[i] + dp[dq[0]]
+        while dq and dp[dq[-1]] >= dp[i]:  # never the minimum again
+            dq.pop()
+        dq.append(i)
+    return dp[n - 1]
+
+
+def slow(cost, n, k):
+    dp = [0] * n
+    dp[0] = cost[0]
+    for i in range(1, n):
+        dp[i] = cost[i] + min(dp[max(0, i - k):i])
+    return dp[n - 1]
+
+
+n, k = 200000, 500
+cost = [rnd(1000) for _ in range(n)]
+print(f"cheapest way along 200000 stones, jumps of up to 500: {fast(cost, n, k)}")
+print(f"first 5000 stones: checking every jump {slow(cost, 5000, k)}, deque {fast(cost, 5000, k)}")
+print(f"steps: checking every jump about {n // 1000 * k // 1000} million, deque about {2 * n // 1000} thousand")
+```
+
+```text
+cheapest way along 200000 stones, jumps of up to 500: 2644
+first 5000 stones: checking every jump 837, deque 837
+steps: checking every jump about 100 million, deque about 400 thousand
+```
+
+</Code>
+
+You start on stone 0, may jump up to 500 stones forward, and pay each stone's cost where you land. With the deque, each stone is pushed once and popped at most once.
+
+<Code title="2. The convex hull trick: a frog with squared jump costs">
+
+```c
+#include <stdio.h>
+
+static unsigned long long seed = 12345;
+int rnd(int n) { seed = seed * 6364136223846793005ULL + 1442695040888963407ULL; return (int)((seed >> 33) % n); }
+
+#define N 200000
+static long long h[N], dp[N], M[N], B[N];
+
+int useless(int l1, int l2, long long m3, long long b3) {   // is line l2 never the lowest once m3 arrives?
+    return (__int128)(b3 - B[l1]) * (M[l1] - M[l2]) <= (__int128)(B[l2] - B[l1]) * (M[l1] - m3);
+}
+
+long long frog(int n, long long C) {
+    int head = 0, tail = 0;
+    dp[0] = 0;
+    M[tail] = -2 * h[0]; B[tail++] = h[0] * h[0];
+    for (int i = 1; i < n; i++) {
+        long long x = h[i];
+        while (tail - head >= 2 && M[head + 1] * x + B[head + 1] <= M[head] * x + B[head]) head++;
+        dp[i] = M[head] * x + B[head] + x * x + C;
+        long long m3 = -2 * h[i], b3 = dp[i] + h[i] * h[i];
+        while (tail - head >= 2 && useless(tail - 2, tail - 1, m3, b3)) tail--;
+        M[tail] = m3; B[tail++] = b3;
+    }
+    return dp[n - 1];
+}
+
+long long frog_slow(int n, long long C) {
+    dp[0] = 0;
+    for (int i = 1; i < n; i++) {
+        dp[i] = -1;
+        for (int j = 0; j < i; j++) {
+            long long v = dp[j] + (h[i] - h[j]) * (h[i] - h[j]) + C;
+            if (dp[i] < 0 || v < dp[i]) dp[i] = v;
+        }
+    }
+    return dp[n - 1];
+}
+
+int main(void) {
+    long long acc = 0, C = 1000000000LL;
+    for (int i = 0; i < N; i++) { acc += rnd(100) + 1; h[i] = acc; }
+    printf("200000 stones up to height %lld, cost (height difference)^2 + 10^9 per jump: %lld\n", h[N - 1], frog(N, C));
+    long long a = frog_slow(2000, C), b = frog(2000, C);
+    printf("first 2000 stones: every earlier stone %lld, convex hull trick %lld\n", a, b);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+unsigned long long seed = 12345;
+int rnd(int n) { seed = seed * 6364136223846793005ULL + 1442695040888963407ULL; return (int)((seed >> 33) % n); }
+
+struct Hull {                                            // lines added with decreasing slopes, queries with increasing x
+    vector<long long> M, B;
+    size_t head = 0;
+    bool useless(size_t l1, size_t l2, long long m3, long long b3) {
+        return (__int128)(b3 - B[l1]) * (M[l1] - M[l2]) <= (__int128)(B[l2] - B[l1]) * (M[l1] - m3);
+    }
+    void add(long long m, long long b) {
+        while (M.size() - head >= 2 && useless(M.size() - 2, M.size() - 1, m, b)) { M.pop_back(); B.pop_back(); }
+        M.push_back(m); B.push_back(b);
+    }
+    long long query(long long x) {
+        while (M.size() - head >= 2 && M[head + 1] * x + B[head + 1] <= M[head] * x + B[head]) head++;
+        return M[head] * x + B[head];
+    }
+};
+
+long long frog(const vector<long long>& h, int n, long long C) {
+    vector<long long> dp(n);
+    Hull hull;
+    hull.add(-2 * h[0], h[0] * h[0]);
+    for (int i = 1; i < n; i++) {
+        dp[i] = hull.query(h[i]) + h[i] * h[i] + C;
+        hull.add(-2 * h[i], dp[i] + h[i] * h[i]);
+    }
+    return dp[n - 1];
+}
+
+long long frog_slow(const vector<long long>& h, int n, long long C) {
+    vector<long long> dp(n);
+    for (int i = 1; i < n; i++) {
+        dp[i] = -1;
+        for (int j = 0; j < i; j++) {
+            long long v = dp[j] + (h[i] - h[j]) * (h[i] - h[j]) + C;
+            if (dp[i] < 0 || v < dp[i]) dp[i] = v;
+        }
+    }
+    return dp[n - 1];
+}
+
+int main() {
+    const int N = 200000;
+    long long acc = 0, C = 1000000000LL;
+    vector<long long> h(N);
+    for (auto& x : h) { acc += rnd(100) + 1; x = acc; }
+    printf("200000 stones up to height %lld, cost (height difference)^2 + 10^9 per jump: %lld\n", h[N - 1], frog(h, N, C));
+    printf("first 2000 stones: every earlier stone %lld, convex hull trick %lld\n", frog_slow(h, 2000, C), frog(h, 2000, C));
+}
+```
+
+```python
+seed = 12345
+
+
+def rnd(n):
+    global seed
+    seed = (seed * 6364136223846793005 + 1442695040888963407) & (2**64 - 1)
+    return (seed >> 33) % n
+
+
+def frog(h, n, C):
+    dp = [0] * n
+    M, B, head = [-2 * h[0]], [h[0] * h[0]], 0          # lines: slope -2h[j], intercept dp[j] + h[j]^2
+
+    def useless(l1, l2, m3, b3):          # is line l2 never the lowest once m3 arrives?
+        return (b3 - B[l1]) * (M[l1] - M[l2]) <= (B[l2] - B[l1]) * (M[l1] - m3)
+
+    for i in range(1, n):
+        x = h[i]
+        while len(M) - head >= 2 and M[head + 1] * x + B[head + 1] <= M[head] * x + B[head]:
+            head += 1
+        dp[i] = M[head] * x + B[head] + x * x + C
+        m3, b3 = -2 * h[i], dp[i] + h[i] * h[i]
+        while len(M) - head >= 2 and useless(len(M) - 2, len(M) - 1, m3, b3):
+            M.pop()
+            B.pop()
+        M.append(m3)
+        B.append(b3)
+    return dp[n - 1]
+
+
+def frog_slow(h, n, C):
+    dp = [0] * n
+    for i in range(1, n):
+        dp[i] = min(dp[j] + (h[i] - h[j]) ** 2 + C for j in range(i))
+    return dp[n - 1]
+
+
+N, C = 200000, 10**9
+h, acc = [], 0
+for _ in range(N):
+    acc += rnd(100) + 1
+    h.append(acc)
+print(f"200000 stones up to height {h[-1]}, cost (height difference)^2 + 10^9 per jump: {frog(h, N, C)}")
+print(f"first 2000 stones: every earlier stone {frog_slow(h, 2000, C)}, convex hull trick {frog(h, 2000, C)}")
+```
+
+```text
+200000 stones up to height 10117650, cost (height difference)^2 + 10^9 per jump: 639892361361
+first 2000 stones: every earlier stone 6355905684, convex hull trick 6355905684
+```
+
+</Code>
+
+The frog may jump from any stone to any later one. Checking every earlier stone would take 20 billion steps for 200 000 stones; the hull of lines takes a few hundred thousand.
+
+## <span class="sec-tag">Costs at a glance</span>Before and after
+
+| Technique | Applies when | Before | After |
+|---|---|---|---|
+| Rolling rows | each row needs only the previous one | O(*n* × *m*) memory | O(*m*) memory |
+| Monotonic deque | min or max over a sliding window | O(*n k*) | O(*n*) |
+| Convex hull trick | min over *j* of a line in *x*ᵢ | O(*n*²) | O(*n*), or O(*n* log *n*) |
+| Divide and conquer | best split never moves left | O(*k n*²) | O(*k n* log *n*) |
+| Knuth | best split between neighbours' best splits | O(*n*³) | O(*n*²) |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="Stepping stones">
+
+You start on stone 0 and must reach the last stone, jumping forward at most `k` stones at a time. Landing on stone *i* (and starting on stone 0) costs `cost[i]`. Write `cheapest_path(cost, k)` returning the smallest total. It must handle 200 000 stones with `k` = 20 000.
+
+```python
+def cheapest_path(cost, k):
+    n = len(cost)
+    dp = [0] * n
+    dp[0] = cost[0]
+    for i in range(1, n):
+        dp[i] = cost[i] + min(dp[max(0, i - k):i])
+    return dp[-1]
+```
+
+```python
+cheapest_path([1, 100, 1, 1, 1, 100, 1], 2) ==> 4
+cheapest_path([5], 3) ==> 5
+cheapest_path([3, 2, 1], 1) ==> 6
+cheapest_path([3, 2, 1], 2) ==> 4
+cheapest_path([1, 9, 9, 1, 9, 9, 1], 3) ==> 3
+cheapest_path([0, 5, 0, 5, 0], 1) ==> 10
+cheapest_path([(i * 7919) % 1000 for i in range(200000)], 20000) ==> 81
+```
+
+<details>
+<summary>Solution</summary>
+
+Keep a deque of indices with rising dp values: drop the front when it falls out of the window, read the minimum at the front, and pop bigger values from the back before adding the new index. The starter rescans the whole window for every stone, about 4 billion steps for the last test.
+
+<Code title="Stepping stones: solution">
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    long long cost[] = {1, 100, 1, 1, 1, 100, 1}, dp[7];
+    int n = 7, k = 2, dq[7], head = 0, tail = 0;
+    dp[0] = cost[0];
+    dq[tail++] = 0;
+    for (int i = 1; i < n; i++) {
+        if (dq[head] < i - k) head++;
+        dp[i] = cost[i] + dp[dq[head]];
+        while (tail > head && dp[dq[tail - 1]] >= dp[i]) tail--;
+        dq[tail++] = i;
+    }
+    printf("%lld\n", dp[n - 1]);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <deque>
+#include <vector>
+using namespace std;
+
+long long cheapest_path(const vector<long long>& cost, int k) {
+    int n = cost.size();
+    vector<long long> dp(n);
+    deque<int> dq{0};
+    dp[0] = cost[0];
+    for (int i = 1; i < n; i++) {
+        if (dq.front() < i - k) dq.pop_front();
+        dp[i] = cost[i] + dp[dq.front()];
+        while (!dq.empty() && dp[dq.back()] >= dp[i]) dq.pop_back();
+        dq.push_back(i);
+    }
+    return dp[n - 1];
+}
+
+int main() { printf("%lld\n", cheapest_path({1, 100, 1, 1, 1, 100, 1}, 2)); }
+```
+
+```python
+from collections import deque
+
+
+def cheapest_path(cost, k):
+    n = len(cost)
+    dp = [0] * n
+    dp[0] = cost[0]
+    dq = deque([0])
+    for i in range(1, n):
+        if dq[0] < i - k:
+            dq.popleft()
+        dp[i] = cost[i] + dp[dq[0]]
+        while dq and dp[dq[-1]] >= dp[i]:
+            dq.pop()
+        dq.append(i)
+    return dp[-1]
+
+
+print(cheapest_path([1, 100, 1, 1, 1, 100, 1], 2))
+```
+
+```text
+4
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="The jumping frog">
+
+Stones have strictly increasing heights `h`. The frog starts on stone 0 and may jump from any stone *j* to any later stone *i*, paying (`h[i]` − `h[j]`)² + `C`. Write `frog_cost(h, C)` returning the cheapest way to reach the last stone. It must handle 30 000 stones.
+
+```python
+def frog_cost(h, C):
+    n = len(h)
+    dp = [0] * n
+    for i in range(1, n):
+        dp[i] = min(dp[j] + (h[i] - h[j]) ** 2 + C for j in range(i))
+    return dp[-1]
+```
+
+```python
+frog_cost([1, 2, 3, 4], 5) ==> 14
+frog_cost([1, 5], 2) ==> 18
+frog_cost([1], 7) ==> 0
+frog_cost([0, 1, 3, 6, 10, 15], 4) ==> 75
+frog_cost([0, 100, 101, 102, 200], 50) ==> 19758
+frog_cost([1, 3, 4, 5, 8, 9, 10], 6) ==> 45
+frog_cost([i * i // 7 + i for i in range(30000)], 10**6) ==> 763767573698
+```
+
+<details>
+<summary>Solution</summary>
+
+dp[*i*] = *h*[*i*]² + *C* + min over *j* of (−2*h*[*j*] · *h*[*i*] + dp[*j*] + *h*[*j*]²): the lowest of a set of lines at *x* = *h*[*i*]. Slopes arrive decreasing and queries increasing, so a deque of lines answers in amortised O(1). The starter checks every earlier stone, 450 million steps for 30 000 stones.
+
+<Code title="The jumping frog: solution">
+
+```c
+#include <stdio.h>
+
+static long long M[16], B[16], dp[16];
+
+int useless(int a, int b, long long m3, long long b3) {
+    return (__int128)(b3 - B[a]) * (M[a] - M[b]) <= (__int128)(B[b] - B[a]) * (M[a] - m3);
+}
+
+int main(void) {
+    long long h[] = {1, 3, 4, 5, 8, 9, 10}, C = 6;
+    int n = 7, head = 0, tail = 0;
+    M[tail] = -2 * h[0]; B[tail++] = h[0] * h[0];
+    for (int i = 1; i < n; i++) {
+        while (tail - head >= 2 && M[head + 1] * h[i] + B[head + 1] <= M[head] * h[i] + B[head]) head++;
+        dp[i] = M[head] * h[i] + B[head] + h[i] * h[i] + C;
+        long long m3 = -2 * h[i], b3 = dp[i] + h[i] * h[i];
+        while (tail - head >= 2 && useless(tail - 2, tail - 1, m3, b3)) tail--;
+        M[tail] = m3; B[tail++] = b3;
+    }
+    printf("%lld\n", dp[n - 1]);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+long long frog_cost(const vector<long long>& h, long long C) {
+    int n = h.size();
+    vector<long long> M{-2 * h[0]}, B{h[0] * h[0]}, dp(n);
+    size_t head = 0;
+    auto useless = [&](size_t a, size_t b, long long m3, long long b3) {
+        return (__int128)(b3 - B[a]) * (M[a] - M[b]) <= (__int128)(B[b] - B[a]) * (M[a] - m3);
+    };
+    for (int i = 1; i < n; i++) {
+        while (M.size() - head >= 2 && M[head + 1] * h[i] + B[head + 1] <= M[head] * h[i] + B[head]) head++;
+        dp[i] = M[head] * h[i] + B[head] + h[i] * h[i] + C;
+        long long m3 = -2 * h[i], b3 = dp[i] + h[i] * h[i];
+        while (M.size() - head >= 2 && useless(M.size() - 2, M.size() - 1, m3, b3)) { M.pop_back(); B.pop_back(); }
+        M.push_back(m3); B.push_back(b3);
+    }
+    return dp[n - 1];
+}
+
+int main() { printf("%lld\n", frog_cost({1, 3, 4, 5, 8, 9, 10}, 6)); }
+```
+
+```python
+def frog_cost(h, C):
+    n = len(h)
+    dp = [0] * n
+    M, B, head = [-2 * h[0]], [h[0] * h[0]], 0
+    for i in range(1, n):
+        x = h[i]
+        while len(M) - head >= 2 and M[head + 1] * x + B[head + 1] <= M[head] * x + B[head]:
+            head += 1
+        dp[i] = M[head] * x + B[head] + x * x + C
+        m3, b3 = -2 * x, dp[i] + x * x
+        while len(M) - head >= 2 and (b3 - B[-2]) * (M[-2] - M[-1]) <= (B[-1] - B[-2]) * (M[-2] - m3):
+            M.pop()
+            B.pop()
+        M.append(m3)
+        B.append(b3)
+    return dp[-1]
+
+
+print(frog_cost([1, 3, 4, 5, 8, 9, 10], 6))
+```
+
+```text
+45
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Balanced groups">
+
+Split the positive numbers `a` into exactly `k` non-empty groups of neighbouring numbers so that the sum of the squares of the group totals is as small as possible. Write `split_cost(a, k)` returning that smallest sum. It must handle 3 000 numbers with `k` = 20.
+
+```python
+def split_cost(a, k):
+    n = len(a)
+    pre = [0]
+    for x in a:
+        pre.append(pre[-1] + x)
+    INF = float("inf")
+    prev = [0] + [INF] * n
+    for g in range(1, k + 1):
+        cur = [INF] * (n + 1)
+        for i in range(g, n + 1):
+            for j in range(g - 1, i):
+                cur[i] = min(cur[i], prev[j] + (pre[i] - pre[j]) ** 2)
+        prev = cur
+    return prev[n]
+```
+
+```python
+split_cost([1, 2, 3, 4, 5], 2) ==> 117
+split_cost([1, 2, 3, 4, 5], 1) ==> 225
+split_cost([1, 2, 3, 4, 5], 5) ==> 55
+split_cost([5, 5, 5, 5], 2) ==> 200
+split_cost([10, 1, 1, 1, 1, 10], 3) ==> 216
+split_cost([7], 1) ==> 49
+split_cost([(i * 37) % 23 + 1 for i in range(60)], 7) ==> 72749
+split_cost([(i * i * 13 + 7 * i) % 97 + 1 for i in range(3000)], 20) ==> 870384922
+```
+
+<details>
+<summary>Solution</summary>
+
+With positive numbers, the best place for the last split never moves left as the end moves right. So, layer by layer, compute the middle end point by scanning all its candidates, then recurse on the left half with candidates up to that split and on the right half with candidates from it. Each layer is O(*n* log *n*). The starter tries every split for every end point, about 90 million steps for the last test.
+
+<Code title="Balanced groups: solution">
+
+```c
+#include <stdio.h>
+
+#define INF 0x3f3f3f3f3f3f3f3fLL
+static long long pre[64], prev_[64], cur[64];
+
+void solve(int lo, int hi, int olo, int ohi) {           // fill cur[lo..hi], best splits within [olo, ohi]
+    if (lo > hi) return;
+    int mid = (lo + hi) / 2, best_j = olo;
+    long long best = INF;
+    for (int j = olo; j <= ohi && j < mid; j++) {
+        long long v = prev_[j] + (pre[mid] - pre[j]) * (pre[mid] - pre[j]);
+        if (v < best) { best = v; best_j = j; }
+    }
+    cur[mid] = best;
+    solve(lo, mid - 1, olo, best_j);
+    solve(mid + 1, hi, best_j, ohi);
+}
+
+int main(void) {
+    long long a[] = {10, 1, 1, 1, 1, 10};
+    int n = 6, k = 3;
+    for (int i = 0; i < n; i++) pre[i + 1] = pre[i] + a[i];
+    for (int i = 0; i <= n; i++) prev_[i] = i ? INF : 0;
+    for (int g = 1; g <= k; g++) {
+        for (int i = 0; i <= n; i++) cur[i] = INF;
+        solve(g, n, g - 1, n - 1);
+        for (int i = 0; i <= n; i++) prev_[i] = cur[i];
+    }
+    printf("%lld\n", prev_[n]);
+    return 0;
+}
+```
+
+```cpp
+#include <climits>
+#include <cstdio>
+#include <functional>
+#include <vector>
+using namespace std;
+
+long long split_cost(const vector<long long>& a, int k) {
+    int n = a.size();
+    const long long INF = LLONG_MAX / 4;
+    vector<long long> pre(n + 1), prev(n + 1, INF), cur(n + 1);
+    for (int i = 0; i < n; i++) pre[i + 1] = pre[i] + a[i];
+    prev[0] = 0;
+    function<void(int, int, int, int)> solve = [&](int lo, int hi, int olo, int ohi) {
+        if (lo > hi) return;
+        int mid = (lo + hi) / 2, best_j = olo;
+        long long best = INF;
+        for (int j = olo; j <= ohi && j < mid; j++) {
+            long long v = prev[j] + (pre[mid] - pre[j]) * (pre[mid] - pre[j]);
+            if (v < best) { best = v; best_j = j; }
+        }
+        cur[mid] = best;
+        solve(lo, mid - 1, olo, best_j);
+        solve(mid + 1, hi, best_j, ohi);
+    };
+    for (int g = 1; g <= k; g++) {
+        fill(cur.begin(), cur.end(), INF);
+        solve(g, n, g - 1, n - 1);
+        prev = cur;
+    }
+    return prev[n];
+}
+
+int main() { printf("%lld\n", split_cost({10, 1, 1, 1, 1, 10}, 3)); }
+```
+
+```python
+def split_cost(a, k):
+    n = len(a)
+    pre = [0]
+    for x in a:
+        pre.append(pre[-1] + x)
+    INF = float("inf")
+    prev = [0] + [INF] * n
+    for g in range(1, k + 1):
+        cur = [INF] * (n + 1)
+        stack = [(g, n, g - 1, n - 1)]        # (ends lo..hi, split candidates olo..ohi)
+        while stack:
+            lo, hi, olo, ohi = stack.pop()
+            if lo > hi:
+                continue
+            mid = (lo + hi) // 2
+            best, best_j = INF, olo
+            for j in range(olo, min(ohi, mid - 1) + 1):
+                v = prev[j] + (pre[mid] - pre[j]) ** 2
+                if v < best:
+                    best, best_j = v, j
+            cur[mid] = best
+            stack.append((lo, mid - 1, olo, best_j))
+            stack.append((mid + 1, hi, best_j, ohi))
+        prev = cur
+    return prev[n]
+
+
+print(split_cost([10, 1, 1, 1, 1, 10], 3))
+```
+
+```text
+216
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'In a sliding-window minimum deque, the values from front to back are', o:['decreasing','increasing','in input order','random'], a:1, w:'Bigger values behind a new one are popped, so they rise.'},
+{q:'Why is the deque method O(n) overall?', o:['It uses binary search','Each index is pushed once and popped at most once','The window is small','It skips half the values'], a:1, w:'Amortised: total pushes and pops are at most 2n.'},
+{q:'The convex hull trick applies when the transition is', o:['a sum over a window','the min over j of a line in x_i','a product of two states','a max over a tree'], a:1, w:'Each earlier state j becomes a line m_j x + b_j.'},
+{q:'With decreasing slopes and increasing queries, each CHT query costs', o:['O(n)','O(log n)','O(1) amortised','O(n²)'], a:2, w:'The front of the deque only moves forward.'},
+{q:'Divide-and-conquer optimisation needs', o:['the best split point to never move left as i grows','all values to be equal','a tree','the costs to be integers'], a:0, w:'Then each half only needs part of the candidate range.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Window maximum.** How do you change the deque to keep the maximum of a sliding window?
+
+<details>
+<summary>Answer</summary>
+
+Keep the values decreasing from front to back: pop from the back every value less than or equal to the new one. The front is then the maximum.
+
+</details>
+
+**2. Queries in any order.** In the frog problem, what if the heights weren't sorted?
+
+<details>
+<summary>Answer</summary>
+
+Slopes and queries arrive in no particular order, so the deque doesn't work. Use a Li Chao tree (a segment tree over x in which each node keeps one line) for O(log X) per insert and query, or sort by height first if the problem allows.
+
+</details>
+
+**3. Knapsack with copies.** In a bounded knapsack with *c* copies of an item of weight *w*, how can a monotonic deque replace the binary-splitting trick?
+
+<details>
+<summary>Answer</summary>
+
+Split the capacities by remainder mod *w*. Along each residue class, the new value at capacity *r* + *t w* is the max over *s* in [*t* − *c*, *t*] of old[*r* + *s w*] − *s v* + *t v*, a sliding-window maximum of (old − *s v*). That's O(capacity) per item instead of O(capacity × log *c*).
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+That's the end of the dynamic programming line. The next line turns to bits and maths: bit manipulation tricks, number theory (primes, gcd, modular arithmetic), counting, and the geometry that shows up in algorithm problems.

@@ -1,0 +1,651 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "One-dimensional DP"
+module: h2
+meta: about 55 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "Most dynamic programming problems you'll meet first have a state that is a single number: a position in a row of houses, an amount of money, a length of a string. This stop works through the classics: robbing houses without robbing two neighbours, making change with the fewest coins (and counting the ways to make it), decoding a string of digits into letters, and finding the longest increasing subsequence, first in O(n²) and then, with a clever twist, in O(n log n)."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>One row, one rule
+
+<Fig name="h2-lis" wide caption="<b>Top:</b> the longest increasing subsequence. For each position, len[i] is 1 more than the best len[j] of an earlier, smaller value. The largest len is the answer, 6, and following the choices back gives 3 4 6 7 9 12. <b>Bottom:</b> a faster way keeps, for every possible length, the smallest value a run of that length can end with. Each new number either extends the longest run or improves one tail, found by binary search." />
+
+Three ideas carry this stop:
+
+1. **The state is a prefix or an amount.** "The best I can do with the first *i* houses", "the fewest coins that make *x*", "the number of ways to decode the first *i* digits". Each is a single index into a one-dimensional table.
+2. **The rule looks at the last decision.** Did you rob house *i* or not? Which coin did you use last? Did the last letter use one digit or two? Each option points to a smaller state already in the table.
+3. **Loop order changes the meaning.** For counting coin combinations, looping over coins on the outside counts each combination once; looping over amounts on the outside counts every *order* separately. Same table, different question.
+
+## <span class="sec-tag">The idea</span>Four rules worth knowing by heart
+
+```text
+house robber:  best[i] = max(best[i − 1], best[i − 2] + house[i − 1])
+fewest coins:  fewest[x] = 1 + min(fewest[x − c] for each coin c ≤ x)
+ways to pay:   for each coin c:  for x from c up:  ways[x] += ways[x − c]
+decode ways:   ways[i] = (ways[i − 1] if digit i is 1-9) + (ways[i − 2] if digits i−1, i form 10-26)
+LIS:           len[i] = 1 + max(len[j] for j < i with a[j] < a[i])
+```
+
+### House robber
+
+Robbing house *i* forbids house *i* − 1, so either skip it (best[*i* − 1]) or take it plus the best two houses back. Two variables are enough.
+
+### Coin change, two questions
+
+Fewest coins: try every coin as the last one. Unreachable amounts stay at infinity, and the answer is −1 if the target does. Number of ways: one coin type at a time, adding the ways that end with that coin. With coins on the outside, 1 + 2 and 2 + 1 count as one way.
+
+### Decode ways
+
+With A = 1 … Z = 26, "1226" can be read as 1 2 2 6, 12 2 6, 1 22 6, 1 2 26 or 12 26: five ways. A "0" can't stand alone, and "27" can't be one letter, so the rule needs two checks.
+
+### Longest increasing subsequence in O(n log n)
+
+Keep `tails`, where `tails[k]` is the smallest possible last value of an increasing run of length *k* + 1. `tails` stays sorted, so each new value finds its place by binary search: replace the first tail ≥ it, or append if it's bigger than all. The length of `tails` is the answer (the contents of `tails` aren't the subsequence itself).
+
+<Callout kind="core" title="When the table is too slow">
+Fewest coins is O(amount × coins) and LIS by the simple rule is O(n²). Before optimising, check the sizes: an amount of 10 000 with 10 coins is 100 000 steps, fine. LIS of 100 000 numbers by the simple rule is 5 billion steps, not fine, so use the tails trick.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Fewest coins, amount by amount
+
+<Viz kind="coin-change" args="14 1 7 10" caption="Each amount tries every coin as its last coin and keeps the best (blue cells are the amounts it looks back at). Greedy would make 14 as 10 + 1 + 1 + 1 + 1; the table finds 7 + 7. Try 3 2 to see an amount that can't be made." />
+
+## <span class="sec-tag">The code</span>Houses, coins, digits and runs
+
+<Code title="1. House robber and coin change">
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    int h[] = {6, 7, 1, 30, 8, 2, 4}, n = 7, best[8] = {0};
+    for (int i = 1; i <= n; i++) {                      // skip house i-1, or rob it and skip its neighbour
+        int take = (i >= 2 ? best[i - 2] : 0) + h[i - 1];
+        best[i] = best[i - 1] > take ? best[i - 1] : take;
+    }
+    int picked[8], k = 0;
+    for (int i = n; i >= 1;) {                          // walk back: a change means house i-1 was robbed
+        if (best[i] == best[i - 1]) i--;
+        else { picked[k++] = i - 1; i -= 2; }
+    }
+    printf("houses %s robbed for %d:", "", best[n]);
+    while (k) printf(" %d", picked[--k]);
+    printf("\n");
+
+    int coins[] = {1, 5, 10, 25}, nc = 4, amount = 63, fewest[64], last[64];
+    fewest[0] = 0;
+    for (int x = 1; x <= amount; x++) {
+        fewest[x] = 1 << 20;
+        for (int j = 0; j < nc; j++)
+            if (coins[j] <= x && fewest[x - coins[j]] + 1 < fewest[x]) { fewest[x] = fewest[x - coins[j]] + 1; last[x] = coins[j]; }
+    }
+    printf("fewest coins for %d: %d (", amount, fewest[amount]);
+    for (int x = amount; x > 0; x -= last[x]) printf("%s%d", x == amount ? "" : " ", last[x]);
+    printf(")\n");
+    long long ways[64] = {1};
+    for (int j = 0; j < nc; j++)                         // coins outside: each combination once
+        for (int x = coins[j]; x <= amount; x++) ways[x] += ways[x - coins[j]];
+    printf("ways to make %d: %lld\n", amount, ways[amount]);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+int main() {
+    vector<int> h{6, 7, 1, 30, 8, 2, 4};
+    int n = h.size();
+    vector<int> best(n + 1);
+    for (int i = 1; i <= n; i++) best[i] = max(best[i - 1], (i >= 2 ? best[i - 2] : 0) + h[i - 1]);
+    vector<int> picked;
+    for (int i = n; i >= 1;) {
+        if (best[i] == best[i - 1]) i--;
+        else { picked.push_back(i - 1); i -= 2; }
+    }
+    reverse(picked.begin(), picked.end());
+    printf("houses  robbed for %d:", best[n]);
+    for (int p : picked) printf(" %d", p);
+    printf("\n");
+
+    vector<int> coins{1, 5, 10, 25};
+    int amount = 63;
+    vector<int> fewest(amount + 1, 1 << 20), last(amount + 1);
+    fewest[0] = 0;
+    for (int x = 1; x <= amount; x++)
+        for (int c : coins)
+            if (c <= x && fewest[x - c] + 1 < fewest[x]) { fewest[x] = fewest[x - c] + 1; last[x] = c; }
+    printf("fewest coins for %d: %d (", amount, fewest[amount]);
+    for (int x = amount; x > 0; x -= last[x]) printf("%s%d", x == amount ? "" : " ", last[x]);
+    printf(")\n");
+    vector<long long> ways(amount + 1);
+    ways[0] = 1;
+    for (int c : coins) for (int x = c; x <= amount; x++) ways[x] += ways[x - c];
+    printf("ways to make %d: %lld\n", amount, ways[amount]);
+}
+```
+
+```python
+h = [6, 7, 1, 30, 8, 2, 4]
+n = len(h)
+best = [0] * (n + 1)
+for i in range(1, n + 1):                 # skip house i-1, or rob it and skip its neighbour
+    best[i] = max(best[i - 1], (best[i - 2] if i >= 2 else 0) + h[i - 1])
+picked, i = [], n
+while i >= 1:                             # walk back: a change means house i-1 was robbed
+    if best[i] == best[i - 1]:
+        i -= 1
+    else:
+        picked.append(i - 1)
+        i -= 2
+print(f"houses  robbed for {best[n]}:", *reversed(picked))
+
+coins, amount = [1, 5, 10, 25], 63
+fewest, last = [0] + [1 << 20] * amount, [0] * (amount + 1)
+for x in range(1, amount + 1):
+    for c in coins:
+        if c <= x and fewest[x - c] + 1 < fewest[x]:
+            fewest[x], last[x] = fewest[x - c] + 1, c
+used, x = [], amount
+while x > 0:
+    used.append(last[x])
+    x -= last[x]
+print(f"fewest coins for {amount}: {fewest[amount]} ({' '.join(map(str, used))})")
+ways = [1] + [0] * amount
+for c in coins:                           # coins outside: each combination once
+    for x in range(c, amount + 1):
+        ways[x] += ways[x - c]
+print(f"ways to make {amount}: {ways[amount]}")
+```
+
+```text
+houses  robbed for 41: 1 3 6
+fewest coins for 63: 6 (1 1 1 10 25 25)
+ways to make 63: 73
+```
+
+</Code>
+
+Robbing houses 1, 3 and 6 (worth 7, 30 and 4) beats any other choice of non-neighbours. With the usual coin values, greedy and DP agree; with odd values like 1, 7 and 10 they don't, and only the DP is safe.
+
+<Code title="2. Decoding digits and the longest increasing subsequence">
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+long long decode(const char *s) {
+    int n = strlen(s);
+    long long two_back = 1, one_back = s[0] != '0';      // ways for the first 0 and 1 digits
+    for (int i = 1; i < n; i++) {
+        int pair = (s[i - 1] - '0') * 10 + (s[i] - '0');
+        long long cur = (s[i] != '0' ? one_back : 0) + (pair >= 10 && pair <= 26 ? two_back : 0);
+        two_back = one_back; one_back = cur;
+    }
+    return one_back;
+}
+
+static int big[100000], tails[100000];
+
+int main(void) {
+    const char *codes[] = {"1226", "2101", "100", "11111"};
+    for (int i = 0; i < 4; i++) printf("%s decodes %lld way%s\n", codes[i], decode(codes[i]), decode(codes[i]) == 1 ? "" : "s");
+
+    int a[] = {3, 10, 2, 1, 20, 4, 6, 7, 15, 9, 12}, n = 11, len[11], prev[11], end = 0;
+    for (int i = 0; i < n; i++) {
+        len[i] = 1; prev[i] = -1;
+        for (int j = 0; j < i; j++) if (a[j] < a[i] && len[j] + 1 > len[i]) { len[i] = len[j] + 1; prev[i] = j; }
+        if (len[i] > len[end]) end = i;
+    }
+    int seq[11], k = 0;
+    for (int i = end; i >= 0; i = prev[i]) seq[k++] = a[i];
+    printf("longest increasing subsequence (O(n^2)): length %d:", len[end]);
+    while (k) printf(" %d", seq[--k]);
+    printf("\n");
+
+    int m = 0;
+    for (int i = 0; i < 100000; i++) big[i] = (int)((long long)i * 7919 % 100003);
+    for (int i = 0; i < 100000; i++) {                   // tails: binary search for the first tail >= x
+        int lo = 0, hi = m, x = big[i];
+        while (lo < hi) { int mid = (lo + hi) / 2; if (tails[mid] < x) lo = mid + 1; else hi = mid; }
+        tails[lo] = x;
+        if (lo == m) m++;
+    }
+    printf("longest increasing run in 100000 numbers (O(n log n)): %d\n", m);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <string>
+#include <vector>
+using namespace std;
+
+long long decode(const string& s) {
+    long long two_back = 1, one_back = s[0] != '0';
+    for (size_t i = 1; i < s.size(); i++) {
+        int pair = stoi(s.substr(i - 1, 2));
+        long long cur = (s[i] != '0' ? one_back : 0) + (pair >= 10 && pair <= 26 ? two_back : 0);
+        two_back = one_back; one_back = cur;
+    }
+    return one_back;
+}
+
+int main() {
+    for (string c : {"1226", "2101", "100", "11111"}) printf("%s decodes %lld way%s\n", c.c_str(), decode(c), decode(c) == 1 ? "" : "s");
+
+    vector<int> a{3, 10, 2, 1, 20, 4, 6, 7, 15, 9, 12};
+    int n = a.size(), end = 0;
+    vector<int> len(n, 1), prev(n, -1);
+    for (int i = 0; i < n; i++) {
+        for (int j = 0; j < i; j++) if (a[j] < a[i] && len[j] + 1 > len[i]) { len[i] = len[j] + 1; prev[i] = j; }
+        if (len[i] > len[end]) end = i;
+    }
+    vector<int> seq;
+    for (int i = end; i >= 0; i = prev[i]) seq.push_back(a[i]);
+    reverse(seq.begin(), seq.end());
+    printf("longest increasing subsequence (O(n^2)): length %d:", len[end]);
+    for (int x : seq) printf(" %d", x);
+    printf("\n");
+
+    vector<int> tails;
+    for (long long i = 0; i < 100000; i++) {
+        int x = i * 7919 % 100003;
+        auto it = lower_bound(tails.begin(), tails.end(), x);
+        if (it == tails.end()) tails.push_back(x); else *it = x;
+    }
+    printf("longest increasing run in 100000 numbers (O(n log n)): %d\n", (int)tails.size());
+}
+```
+
+```python
+from bisect import bisect_left
+
+
+def decode(s):
+    two_back, one_back = 1, int(s[0] != "0")   # ways for the first 0 and 1 digits
+    for i in range(1, len(s)):
+        cur = (one_back if s[i] != "0" else 0) + (two_back if 10 <= int(s[i - 1:i + 1]) <= 26 else 0)
+        two_back, one_back = one_back, cur
+    return one_back
+
+
+for code in ["1226", "2101", "100", "11111"]:
+    w = decode(code)
+    print(f"{code} decodes {w} way{'' if w == 1 else 's'}")
+
+a = [3, 10, 2, 1, 20, 4, 6, 7, 15, 9, 12]
+n = len(a)
+length, prev, end = [1] * n, [-1] * n, 0
+for i in range(n):
+    for j in range(i):
+        if a[j] < a[i] and length[j] + 1 > length[i]:
+            length[i], prev[i] = length[j] + 1, j
+    if length[i] > length[end]:
+        end = i
+seq, i = [], end
+while i >= 0:
+    seq.append(a[i])
+    i = prev[i]
+print(f"longest increasing subsequence (O(n^2)): length {length[end]}:", *reversed(seq))
+
+tails = []
+for i in range(100000):
+    x = i * 7919 % 100003
+    k = bisect_left(tails, x)             # the first tail >= x
+    if k == len(tails):
+        tails.append(x)
+    else:
+        tails[k] = x
+print(f"longest increasing run in 100000 numbers (O(n log n)): {len(tails)}")
+```
+
+```text
+1226 decodes 5 ways
+2101 decodes 1 way
+100 decodes 0 ways
+11111 decodes 8 ways
+longest increasing subsequence (O(n^2)): length 6: 3 4 6 7 9 12
+longest increasing run in 100000 numbers (O(n log n)): 306
+```
+
+</Code>
+
+"2101" has only one reading, 2 10 1: the 0 must pair with the digit before it. The big LIS would need about 5 billion comparisons by the simple rule; the tails method does about 1.7 million.
+
+## <span class="sec-tag">Costs at a glance</span>States times work per state
+
+| Problem | States | Work per state | Total |
+|---|---|---|---|
+| House robber | *n* | O(1) | O(*n*), O(1) memory |
+| Fewest coins / ways to pay | amount | number of coins | O(amount × coins) |
+| Decode ways | *n* | O(1) | O(*n*) |
+| LIS, simple | *n* | O(*n*) | O(*n*²) |
+| LIS, tails | *n* | O(log *n*) | O(*n* log *n*) |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="Fewest coins">
+
+Write `fewest_coins(coins, amount)` returning the smallest number of coins (any number of each value) that add up to `amount`, or −1 if it can't be done.
+
+```python
+def fewest_coins(coins, amount):
+    count = 0
+    for c in sorted(coins, reverse=True):
+        count += amount // c
+        amount %= c
+    return count if amount == 0 else -1
+```
+
+```python
+fewest_coins([1, 7, 10], 14) ==> 2
+fewest_coins([1, 5, 10, 25], 63) ==> 6
+fewest_coins([2], 3) ==> -1
+fewest_coins([3, 7], 11) ==> -1
+fewest_coins([5], 0) ==> 0
+fewest_coins([4, 5], 12) ==> 3
+fewest_coins([9, 6, 1], 12) ==> 2
+```
+
+<details>
+<summary>Solution</summary>
+
+fewest[*x*] = 1 + the minimum of fewest[*x* − *c*] over coins *c* ≤ *x*, with fewest[0] = 0 and "infinity" for amounts that can't be made. The starter is greedy: for 12 with coins 4 and 5 it takes two 5s and gets stuck at 2, though 4 + 4 + 4 works.
+
+<Code title="Fewest coins: solution">
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    int coins[] = {4, 5}, nc = 2, amount = 12, f[64], INF = 1 << 20;
+    f[0] = 0;
+    for (int x = 1; x <= amount; x++) {
+        f[x] = INF;
+        for (int j = 0; j < nc; j++) if (coins[j] <= x && f[x - coins[j]] + 1 < f[x]) f[x] = f[x - coins[j]] + 1;
+    }
+    printf("%d\n", f[amount] >= INF ? -1 : f[amount]);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+int fewest_coins(const vector<int>& coins, int amount) {
+    const int INF = 1 << 30;
+    vector<int> f(amount + 1, INF);
+    f[0] = 0;
+    for (int x = 1; x <= amount; x++)
+        for (int c : coins) if (c <= x && f[x - c] != INF) f[x] = min(f[x], f[x - c] + 1);
+    return f[amount] == INF ? -1 : f[amount];
+}
+
+int main() { printf("%d\n", fewest_coins({4, 5}, 12)); }
+```
+
+```python
+def fewest_coins(coins, amount):
+    INF = float("inf")
+    f = [0] + [INF] * amount
+    for x in range(1, amount + 1):
+        f[x] = min((f[x - c] + 1 for c in coins if c <= x), default=INF)
+    return -1 if f[amount] == INF else f[amount]
+
+
+print(fewest_coins([4, 5], 12))
+```
+
+```text
+3
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="Ways to decode">
+
+A message of letters was turned into digits with A = 1, B = 2, …, Z = 26 and no separators. Write `decodings(s)` returning how many different letter messages could have produced the digit string `s`.
+
+```python
+def decodings(s):
+    if not s or s[0] == "0":
+        return 0
+    return 2 ** (len(s) - 1)
+```
+
+```python
+decodings("12") ==> 2
+decodings("1226") ==> 5
+decodings("10") ==> 1
+decodings("0") ==> 0
+decodings("2101") ==> 1
+decodings("27") ==> 1
+decodings("100") ==> 0
+decodings("1201234") ==> 3
+```
+
+<details>
+<summary>Solution</summary>
+
+ways[*i*] = ways[*i* − 1] if digit *i* is 1 to 9, plus ways[*i* − 2] if the last two digits form 10 to 26. The starter assumes every gap between digits can either split or join, ignoring that 0 can't stand alone and that pairs above 26 aren't letters.
+
+<Code title="Ways to decode: solution">
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+int main(void) {
+    const char *s = "1201234";
+    int n = strlen(s);
+    long long a = 1, b = s[0] != '0';
+    for (int i = 1; i < n; i++) {
+        int pair = (s[i - 1] - '0') * 10 + (s[i] - '0');
+        long long c = (s[i] != '0' ? b : 0) + (pair >= 10 && pair <= 26 ? a : 0);
+        a = b; b = c;
+    }
+    printf("%lld\n", b);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <string>
+using namespace std;
+
+long long decodings(const string& s) {
+    long long a = 1, b = s[0] != '0';
+    for (size_t i = 1; i < s.size(); i++) {
+        int pair = (s[i - 1] - '0') * 10 + (s[i] - '0');
+        long long c = (s[i] != '0' ? b : 0) + (pair >= 10 && pair <= 26 ? a : 0);
+        a = b; b = c;
+    }
+    return b;
+}
+
+int main() { printf("%lld\n", decodings("1201234")); }
+```
+
+```python
+def decodings(s):
+    a, b = 1, int(s[0] != "0")
+    for i in range(1, len(s)):
+        pair = int(s[i - 1:i + 1])
+        a, b = b, (b if s[i] != "0" else 0) + (a if 10 <= pair <= 26 else 0)
+    return b
+
+
+print(decodings("1201234"))
+```
+
+```text
+3
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Longest increasing run, fast">
+
+Write `lis_length(nums)` returning the length of the longest strictly increasing subsequence (not necessarily neighbouring) of `nums`. It must handle 100 000 numbers quickly.
+
+```python
+def lis_length(nums):
+    n = len(nums)
+    best = [1] * n
+    for i in range(n):
+        for j in range(i):
+            if nums[j] < nums[i]:
+                best[i] = max(best[i], best[j] + 1)
+    return max(best, default=0)
+```
+
+```python
+lis_length([3, 10, 2, 1, 20, 4, 6, 7, 15, 9, 12]) ==> 6
+lis_length([5]) ==> 1
+lis_length([2, 2, 2]) ==> 1
+lis_length([4, 3, 2, 1]) ==> 1
+lis_length([0, 8, 4, 12, 2, 10, 6, 14, 1, 9]) ==> 4
+lis_length([(i * 7919) % 100003 for i in range(100000)]) ==> 306
+```
+
+<details>
+<summary>Solution</summary>
+
+Keep the sorted `tails` list and binary-search each number's place: replace the first tail that is not smaller (for a strictly increasing run), or append. The starter is correct but O(*n*²), about 5 billion steps for the last test.
+
+<Code title="Longest increasing run, fast: solution">
+
+```c
+#include <stdio.h>
+
+static int tails[100000];
+
+int main(void) {
+    int m = 0;
+    for (long long i = 0; i < 100000; i++) {
+        int x = (int)(i * 7919 % 100003), lo = 0, hi = m;
+        while (lo < hi) { int mid = (lo + hi) / 2; if (tails[mid] < x) lo = mid + 1; else hi = mid; }
+        tails[lo] = x;
+        if (lo == m) m++;
+    }
+    printf("%d\n", m);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+int lis_length(const vector<int>& nums) {
+    vector<int> tails;
+    for (int x : nums) {
+        auto it = lower_bound(tails.begin(), tails.end(), x);
+        if (it == tails.end()) tails.push_back(x); else *it = x;
+    }
+    return tails.size();
+}
+
+int main() {
+    vector<int> v;
+    for (long long i = 0; i < 100000; i++) v.push_back(i * 7919 % 100003);
+    printf("%d\n", lis_length(v));
+}
+```
+
+```python
+from bisect import bisect_left
+
+
+def lis_length(nums):
+    tails = []
+    for x in nums:
+        k = bisect_left(tails, x)         # first tail >= x keeps runs strictly increasing
+        if k == len(tails):
+            tails.append(x)
+        else:
+            tails[k] = x
+    return len(tails)
+
+
+print(lis_length([(i * 7919) % 100003 for i in range(100000)]))
+```
+
+```text
+306
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'In house robber, best[i] is', o:['best[i − 1] + house[i − 1]','max(best[i − 1], best[i − 2] + house[i − 1])','the sum of all houses','max of the houses'], a:1, w:'Skip this house, or rob it and skip its neighbour.'},
+{q:'To count coin combinations (order ignored), the loops should be', o:['amounts outside, coins inside','coins outside, amounts inside','either way','a single loop'], a:1, w:'Amounts outside counts 1 + 2 and 2 + 1 separately.'},
+{q:'How many ways does "1226" decode?', o:['3','4','5','8'], a:2, w:'1 2 2 6, 12 2 6, 1 22 6, 1 2 26, 12 26.'},
+{q:'In the O(n log n) LIS method, tails[k] holds', o:['the LIS itself','the smallest last value of an increasing run of length k + 1','the number of runs','the largest value seen'], a:1, w:'Smaller tails are easier to extend later.'},
+{q:'The simple LIS rule on 100 000 numbers needs about', o:['10⁵ steps','10⁶ steps','5 × 10⁹ steps','10¹⁵ steps'], a:2, w:'Every pair i > j: n²/2.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Robbing in a circle.** The houses stand in a circle, so the first and last are neighbours. How do you adapt house robber?
+
+<details>
+<summary>Answer</summary>
+
+You can't rob both house 0 and house *n* − 1. Run the straight-line DP twice, once on houses 0 … *n* − 2 and once on 1 … *n* − 1, and take the better result. (With only one house, rob it.)
+
+</details>
+
+**2. Order matters.** How many ways can you pay 4 with coins 1 and 2 if 1 + 1 + 2, 1 + 2 + 1 and 2 + 1 + 1 count separately? Which loop order gives that?
+
+<details>
+<summary>Answer</summary>
+
+5 (1111, 112, 121, 211, 22). Put amounts on the outside and coins inside: ways[*x*] = Σ ways[*x* − *c*]. That's the climbing-stairs rule from the last stop: the coin values are step sizes.
+
+</details>
+
+**3. Recovering the LIS from tails.** The tails array isn't the subsequence. How do you get an actual longest subsequence in O(*n* log *n*)?
+
+<details>
+<summary>Answer</summary>
+
+Store, for each tail position, the index of the element currently there, and for each element, the index of the element in the previous tail position when it was placed (its predecessor). At the end, start from the element in the last tail position and follow predecessors back.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+The next stop adds a second dimension. Counting paths across a grid, the cheapest route from corner to corner and the largest all-ones square each need a two-dimensional table, filled row by row.

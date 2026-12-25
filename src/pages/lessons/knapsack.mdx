@@ -1,0 +1,672 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Knapsack problems"
+module: h4
+meta: about 55 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "You have a bag that holds 10 kilos and a pile of things to take, each with a weight and a value. Which do you pack? Trying every subset takes 2ⁿ steps, and packing the best value-per-kilo first can go wrong. The knapsack DP solves it in items × capacity steps, and the same table, with small changes, answers a whole family of questions: can some numbers add up to a target, can a list be split into two equal halves, and how many ways can plus and minus signs reach a total."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>Take it or leave it
+
+<Fig name="h4-knapsack" wide caption="Each row adds one item. A cell's value is the better of leaving the item (the cell above) or taking it (its value plus the cell one row up and its weight to the left). The bottom-right 55 is the best you can pack into 10 kilos: the stove and the camera. Walking back up the table shows which items were taken." />
+
+Three ideas carry this stop:
+
+1. **Two numbers make the state.** best[*i*][*c*] is the best value using only the first *i* items with capacity *c*. Adding item *i* gives two choices: skip it, or take it and lose its weight from the capacity.
+2. **The loop direction decides "once" or "many".** With a one-row table, going through capacities from high to low lets each item be used at most once (0/1 knapsack). Going low to high lets it be used again and again (unbounded knapsack).
+3. **Many problems are knapsacks in disguise.** Subset sum is a knapsack where you only care whether a total is reachable. Splitting a list into two equal halves is subset sum with target = total / 2. Placing + and − signs to reach a target is counting subsets with a particular sum.
+
+## <span class="sec-tag">The idea</span>One table, four questions
+
+```text
+0/1 knapsack:   best[c] = max(best[c], best[c − w] + v)      for c from capacity down to w
+unbounded:      best[c] = max(best[c], best[c − w] + v)      for c from w up to capacity
+subset sum:     can[s]  = can[s] or can[s − x]               for s from target down to x
+count subsets:  ways[s] += ways[s − x]                       for s from target down to x
+```
+
+### Why greedy fails
+
+The tent is worth 6 per kilo, more than anything else, so greedy packs it first. That leaves 4 kilos, which takes the book (15), for 51. But the stove and the camera together weigh exactly 10 and are worth 55. Value per kilo is the right greedy rule only when you can take *fractions* of items, as in the greedy stop.
+
+### The direction trick
+
+In the one-row version, `best[c − w]` must still mean "without this item" for the 0/1 problem. Going downwards, `best[c − w]` hasn't been updated yet in this pass, so it really is the old value. Going upwards, it may already include the item, which is exactly what you want when items can repeat.
+
+### Partition and signs
+
+A list can be split into two groups with equal sums only if the total is even and some subset adds to half of it. For signs: if the numbers with a + add up to *P* and the rest to *N*, then *P* − *N* = target and *P* + *N* = total, so *P* = (total + target) / 2. Count the subsets with sum *P*. If total + target is odd or the target is bigger than the total, the answer is 0.
+
+### Bounded items
+
+If you have up to *k* copies of an item, split it into packs of 1, 2, 4, … copies (plus whatever is left), and treat each pack as a 0/1 item. Any number from 0 to *k* can be made from those packs, and there are only about log *k* of them.
+
+<Callout kind="core" title="Pseudo-polynomial">
+O(items × capacity) sounds fast, but the capacity is a number, not a count. With a capacity of 10⁹ the table is far too big. Knapsack is NP-hard in general; the DP only works because the capacity in practice is small.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Subset sums, one number at a time
+
+<Viz kind="subset-sum" args="12 3 5 7 2" caption="Each new number x makes every sum s possible when s − x was already possible. Going from the target downwards means a sum made in this pass can't be extended again by the same number. Try 11 3 5 7 2 to see a target that can't be reached." />
+
+## <span class="sec-tag">The code</span>Packing, then counting
+
+<Code title="1. The 0/1 knapsack, greedy, and the unbounded version">
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    const char *name[] = {"tent", "stove", "camera", "book", "snacks"};
+    int w[] = {6, 5, 5, 3, 2}, v[] = {36, 28, 27, 15, 9}, n = 5, cap = 10, best[6][11] = {{0}};
+    for (int i = 1; i <= n; i++)
+        for (int c = 0; c <= cap; c++) {
+            best[i][c] = best[i - 1][c];                              // leave item i-1
+            if (w[i - 1] <= c && best[i - 1][c - w[i - 1]] + v[i - 1] > best[i][c])
+                best[i][c] = best[i - 1][c - w[i - 1]] + v[i - 1];    // take it
+        }
+    int took[5], k = 0;
+    for (int i = n, c = cap; i >= 1; i--)                              // a change means item i-1 was taken
+        if (best[i][c] != best[i - 1][c]) { took[k++] = i - 1; c -= w[i - 1]; }
+    printf("0/1 knapsack, capacity %d: value %d with", cap, best[n][cap]);
+    while (k) printf(" %s", name[took[--k]]);
+    printf("\n");
+
+    int order[] = {0, 1, 2, 3, 4};                                     // greedy: best value per kilo first
+    for (int i = 0; i < n; i++)
+        for (int j = i + 1; j < n; j++)
+            if (v[order[j]] * w[order[i]] > v[order[i]] * w[order[j]]) { int t = order[i]; order[i] = order[j]; order[j] = t; }
+    int left = cap, value = 0;
+    printf("greedy by value per kilo:");
+    for (int i = 0; i < n; i++)
+        if (w[order[i]] <= left) { left -= w[order[i]]; value += v[order[i]]; printf(" %s", name[order[i]]); }
+    printf(" = %d\n", value);
+
+    int once[11] = {0}, many[11] = {0};
+    for (int i = 0; i < n; i++) {
+        for (int c = cap; c >= w[i]; c--) if (once[c - w[i]] + v[i] > once[c]) once[c] = once[c - w[i]] + v[i];
+        for (int c = w[i]; c <= cap; c++) if (many[c - w[i]] + v[i] > many[c]) many[c] = many[c - w[i]] + v[i];
+    }
+    printf("one row, capacity downwards (each item once): %d\n", once[cap]);
+    printf("one row, capacity upwards (items can repeat): %d\n", many[cap]);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <string>
+#include <vector>
+using namespace std;
+
+struct Item { string name; int w, v; };
+
+int main() {
+    vector<Item> items{{"tent", 6, 36}, {"stove", 5, 28}, {"camera", 5, 27}, {"book", 3, 15}, {"snacks", 2, 9}};
+    int n = items.size(), cap = 10;
+    vector<vector<int>> best(n + 1, vector<int>(cap + 1));
+    for (int i = 1; i <= n; i++)
+        for (int c = 0; c <= cap; c++) {
+            best[i][c] = best[i - 1][c];
+            const Item& it = items[i - 1];
+            if (it.w <= c) best[i][c] = max(best[i][c], best[i - 1][c - it.w] + it.v);
+        }
+    vector<string> took;
+    for (int i = n, c = cap; i >= 1; i--)
+        if (best[i][c] != best[i - 1][c]) { took.push_back(items[i - 1].name); c -= items[i - 1].w; }
+    reverse(took.begin(), took.end());
+    printf("0/1 knapsack, capacity %d: value %d with", cap, best[n][cap]);
+    for (auto& s : took) printf(" %s", s.c_str());
+    printf("\n");
+
+    vector<Item> order = items;
+    stable_sort(order.begin(), order.end(), [](const Item& a, const Item& b) { return a.v * b.w > b.v * a.w; });
+    int left = cap, value = 0;
+    printf("greedy by value per kilo:");
+    for (auto& it : order)
+        if (it.w <= left) { left -= it.w; value += it.v; printf(" %s", it.name.c_str()); }
+    printf(" = %d\n", value);
+
+    vector<int> once(cap + 1), many(cap + 1);
+    for (auto& it : items) {
+        for (int c = cap; c >= it.w; c--) once[c] = max(once[c], once[c - it.w] + it.v);
+        for (int c = it.w; c <= cap; c++) many[c] = max(many[c], many[c - it.w] + it.v);
+    }
+    printf("one row, capacity downwards (each item once): %d\n", once[cap]);
+    printf("one row, capacity upwards (items can repeat): %d\n", many[cap]);
+}
+```
+
+```python
+items = [("tent", 6, 36), ("stove", 5, 28), ("camera", 5, 27), ("book", 3, 15), ("snacks", 2, 9)]
+n, cap = len(items), 10
+best = [[0] * (cap + 1) for _ in range(n + 1)]
+for i in range(1, n + 1):
+    _, w, v = items[i - 1]
+    for c in range(cap + 1):
+        best[i][c] = best[i - 1][c]                           # leave item i-1
+        if w <= c:
+            best[i][c] = max(best[i][c], best[i - 1][c - w] + v)   # take it
+took, c = [], cap
+for i in range(n, 0, -1):                                     # a change means item i-1 was taken
+    if best[i][c] != best[i - 1][c]:
+        took.append(items[i - 1][0])
+        c -= items[i - 1][1]
+print(f"0/1 knapsack, capacity {cap}: value {best[n][cap]} with", *reversed(took))
+
+left, value, chosen = cap, 0, []
+for name, w, v in sorted(items, key=lambda t: -t[2] / t[1]):   # best value per kilo first
+    if w <= left:
+        left -= w
+        value += v
+        chosen.append(name)
+print("greedy by value per kilo:", *chosen, "=", value)
+
+once, many = [0] * (cap + 1), [0] * (cap + 1)
+for _, w, v in items:
+    for c in range(cap, w - 1, -1):
+        once[c] = max(once[c], once[c - w] + v)
+    for c in range(w, cap + 1):
+        many[c] = max(many[c], many[c - w] + v)
+print(f"one row, capacity downwards (each item once): {once[cap]}")
+print(f"one row, capacity upwards (items can repeat): {many[cap]}")
+```
+
+```text
+0/1 knapsack, capacity 10: value 55 with stove camera
+greedy by value per kilo: tent book = 51
+one row, capacity downwards (each item once): 55
+one row, capacity upwards (items can repeat): 56
+```
+
+</Code>
+
+The one-row table matches the full table's 55 when it goes downwards. Going upwards it finds 56, two stoves, which is right only if you own two stoves.
+
+<Code title="2. Subset sum, equal halves and plus-minus signs">
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+int subset_sum(const int *a, int n, int target, char *can) {   // can[] gets every reachable sum up to target
+    memset(can, 0, target + 1);
+    can[0] = 1;
+    for (int i = 0; i < n; i++)
+        for (int s = target; s >= a[i]; s--) if (can[s - a[i]]) can[s] = 1;
+    return can[target];
+}
+
+long long sign_ways(const int *a, int n, int target) {
+    int total = 0;
+    for (int i = 0; i < n; i++) total += a[i];
+    if ((total + target) % 2 || target > total || -target > total) return 0;
+    int p = (total + target) / 2;
+    long long ways[1000] = {1};
+    for (int i = 0; i < n; i++)
+        for (int s = p; s >= a[i]; s--) ways[s] += ways[s - a[i]];
+    return ways[p];
+}
+
+int main(void) {
+    int a[] = {3, 34, 4, 12, 5, 2};
+    char can[100];
+    int targets[] = {9, 30, 13, 38};
+    for (int i = 0; i < 4; i++) printf("can %d be made from 3 34 4 12 5 2? %s\n", targets[i], subset_sum(a, 6, targets[i], can) ? "yes" : "no");
+    subset_sum(a, 6, 60, can);
+    int count = 0;
+    for (int s = 0; s <= 60; s++) count += can[s];
+    printf("%d of the sums 0..60 are reachable; not:", count);
+    for (int s = 0; s <= 60; s++) if (!can[s]) printf(" %d", s);
+    printf("\n");
+
+    int p1[] = {1, 5, 11, 5}, p2[] = {1, 2, 3, 5};
+    printf("1 5 11 5 splits into equal halves: %s\n", subset_sum(p1, 4, 11, can) ? "yes" : "no");
+    printf("1 2 3 5 splits into equal halves: %s\n", subset_sum(p2, 4, 11 / 2, can) && 11 % 2 == 0 ? "yes" : "no");
+
+    int ones[] = {1, 1, 1, 1, 1}, ten[10], thirty[30];
+    for (int i = 0; i < 30; i++) { thirty[i] = i + 1; if (i < 10) ten[i] = i + 1; }
+    printf("signs on 1 1 1 1 1 making 3: %lld ways\n", sign_ways(ones, 5, 3));
+    printf("signs on 1..10 making 5: %lld ways\n", sign_ways(ten, 10, 5));
+    printf("signs on 1..30 making 15: %lld ways\n", sign_ways(thirty, 30, 15));
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <numeric>
+#include <vector>
+using namespace std;
+
+vector<bool> sums(const vector<int>& a, int target) {
+    vector<bool> can(target + 1);
+    can[0] = true;
+    for (int x : a)
+        for (int s = target; s >= x; s--) if (can[s - x]) can[s] = true;
+    return can;
+}
+
+bool halves(const vector<int>& a) {
+    int total = accumulate(a.begin(), a.end(), 0);
+    return total % 2 == 0 && sums(a, total / 2)[total / 2];
+}
+
+long long sign_ways(const vector<int>& a, int target) {
+    int total = accumulate(a.begin(), a.end(), 0);
+    if ((total + target) % 2 || target > total || -target > total) return 0;
+    int p = (total + target) / 2;
+    vector<long long> ways(p + 1);
+    ways[0] = 1;
+    for (int x : a)
+        for (int s = p; s >= x; s--) ways[s] += ways[s - x];
+    return ways[p];
+}
+
+int main() {
+    vector<int> a{3, 34, 4, 12, 5, 2};
+    for (int t : {9, 30, 13, 38}) printf("can %d be made from 3 34 4 12 5 2? %s\n", t, sums(a, t)[t] ? "yes" : "no");
+    auto can = sums(a, 60);
+    int count = 0;
+    for (int s = 0; s <= 60; s++) count += can[s];
+    printf("%d of the sums 0..60 are reachable; not:", count);
+    for (int s = 0; s <= 60; s++) if (!can[s]) printf(" %d", s);
+    printf("\n");
+    printf("1 5 11 5 splits into equal halves: %s\n", halves({1, 5, 11, 5}) ? "yes" : "no");
+    printf("1 2 3 5 splits into equal halves: %s\n", halves({1, 2, 3, 5}) ? "yes" : "no");
+    vector<int> ten(10), thirty(30);
+    iota(ten.begin(), ten.end(), 1);
+    iota(thirty.begin(), thirty.end(), 1);
+    printf("signs on 1 1 1 1 1 making 3: %lld ways\n", sign_ways({1, 1, 1, 1, 1}, 3));
+    printf("signs on 1..10 making 5: %lld ways\n", sign_ways(ten, 5));
+    printf("signs on 1..30 making 15: %lld ways\n", sign_ways(thirty, 15));
+}
+```
+
+```python
+def sums(a, target):
+    can = [True] + [False] * target
+    for x in a:
+        for s in range(target, x - 1, -1):    # downwards: each number used once
+            if can[s - x]:
+                can[s] = True
+    return can
+
+
+def halves(a):
+    total = sum(a)
+    return total % 2 == 0 and sums(a, total // 2)[total // 2]
+
+
+def sign_ways(a, target):
+    total = sum(a)
+    if (total + target) % 2 or abs(target) > total:
+        return 0
+    p = (total + target) // 2                 # the numbers that get a plus sign add up to p
+    ways = [1] + [0] * p
+    for x in a:
+        for s in range(p, x - 1, -1):
+            ways[s] += ways[s - x]
+    return ways[p]
+
+
+a = [3, 34, 4, 12, 5, 2]
+for t in (9, 30, 13, 38):
+    print(f"can {t} be made from 3 34 4 12 5 2? {'yes' if sums(a, t)[t] else 'no'}")
+can = sums(a, 60)
+print(f"{sum(can)} of the sums 0..60 are reachable; not:", *[s for s in range(61) if not can[s]])
+print(f"1 5 11 5 splits into equal halves: {'yes' if halves([1, 5, 11, 5]) else 'no'}")
+print(f"1 2 3 5 splits into equal halves: {'yes' if halves([1, 2, 3, 5]) else 'no'}")
+print(f"signs on 1 1 1 1 1 making 3: {sign_ways([1, 1, 1, 1, 1], 3)} ways")
+print(f"signs on 1..10 making 5: {sign_ways(list(range(1, 11)), 5)} ways")
+print(f"signs on 1..30 making 15: {sign_ways(list(range(1, 31)), 15)} ways")
+```
+
+```text
+can 9 be made from 3 34 4 12 5 2? yes
+can 30 be made from 3 34 4 12 5 2? no
+can 13 be made from 3 34 4 12 5 2? no
+can 38 be made from 3 34 4 12 5 2? yes
+48 of the sums 0..60 are reachable; not: 1 13 25 27 28 29 30 31 32 33 35 47 59
+1 5 11 5 splits into equal halves: yes
+1 2 3 5 splits into equal halves: no
+signs on 1 1 1 1 1 making 3: 5 ways
+signs on 1..10 making 5: 39 ways
+signs on 1..30 making 15: 8582963 ways
+```
+
+</Code>
+
+Trying every sign pattern on 30 numbers would mean 2³⁰, about a billion, patterns; the table needs 30 passes over 240 sums.
+
+## <span class="sec-tag">Costs at a glance</span>Items times capacity
+
+| Problem | Time | Memory (one row) |
+|---|---|---|
+| 0/1 or unbounded knapsack | O(*n* × capacity) | O(capacity) |
+| Subset sum, equal halves | O(*n* × target) | O(target) |
+| Counting sign patterns | O(*n* × (total + target) / 2) | the same |
+| Bounded items, up to *k* copies | O(*n* log *k* × capacity) | O(capacity) |
+| Trying every subset | O(2ⁿ) | O(*n*) |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="Pack the bag">
+
+`items` is a list of `(weight, value)` pairs and `cap` is the capacity. Write `best_value(items, cap)` returning the largest total value of a set of items (each used at most once) whose weights add up to at most `cap`.
+
+```python
+def best_value(items, cap):
+    total = 0
+    for w, v in sorted(items, key=lambda t: -t[1] / t[0]):
+        if w <= cap:
+            cap -= w
+            total += v
+    return total
+```
+
+```python
+best_value([(6, 36), (5, 28), (5, 27), (3, 15), (2, 9)], 10) ==> 55
+best_value([(1, 1), (3, 4), (4, 5), (5, 7)], 7) ==> 9
+best_value([(10, 5)], 5) ==> 0
+best_value([], 10) ==> 0
+best_value([(5, 10), (4, 40), (6, 30), (3, 50)], 10) ==> 90
+best_value([(i % 17 + 1, (i * 37) % 101 + 1) for i in range(200)], 500) ==> 6081
+```
+
+<details>
+<summary>Solution</summary>
+
+One row, capacity going downwards, so each item is used at most once. The starter is the value-per-kilo greedy, which misses combinations that fill the bag better.
+
+<Code title="Pack the bag: solution">
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    int w[] = {6, 5, 5, 3, 2}, v[] = {36, 28, 27, 15, 9}, n = 5, cap = 10, best[11] = {0};
+    for (int i = 0; i < n; i++)
+        for (int c = cap; c >= w[i]; c--)
+            if (best[c - w[i]] + v[i] > best[c]) best[c] = best[c - w[i]] + v[i];
+    printf("%d\n", best[cap]);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <utility>
+#include <vector>
+using namespace std;
+
+int best_value(const vector<pair<int, int>>& items, int cap) {
+    vector<int> best(cap + 1);
+    for (auto [w, v] : items)
+        for (int c = cap; c >= w; c--) best[c] = max(best[c], best[c - w] + v);
+    return best[cap];
+}
+
+int main() { printf("%d\n", best_value({{6, 36}, {5, 28}, {5, 27}, {3, 15}, {2, 9}}, 10)); }
+```
+
+```python
+def best_value(items, cap):
+    best = [0] * (cap + 1)
+    for w, v in items:
+        for c in range(cap, w - 1, -1):
+            best[c] = max(best[c], best[c - w] + v)
+    return best[cap]
+
+
+print(best_value([(6, 36), (5, 28), (5, 27), (3, 15), (2, 9)], 10))
+```
+
+```text
+55
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="Two equal halves">
+
+Write `can_split(nums)` returning `True` if the positive integers in `nums` can be divided into two groups with the same sum, and `False` otherwise.
+
+```python
+def can_split(nums):
+    return sum(nums) % 2 == 0
+```
+
+```python
+can_split([1, 5, 11, 5]) ==> True
+can_split([1, 2, 3, 5]) ==> False
+can_split([2, 2, 3, 5]) ==> False
+can_split([1, 1]) ==> True
+can_split([100]) ==> False
+can_split([3, 3, 3, 4, 5]) ==> True
+can_split(list(range(1, 201))) ==> True
+can_split([2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2, 2]) ==> False
+```
+
+<details>
+<summary>Solution</summary>
+
+An even total is needed but not enough: some subset must add up to exactly half of it. Run subset sum with target total / 2.
+
+<Code title="Two equal halves: solution">
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    int a[] = {3, 3, 3, 4, 5}, n = 5, total = 0;
+    for (int i = 0; i < n; i++) total += a[i];
+    char can[1000] = {1};
+    if (total % 2 == 0)
+        for (int i = 0; i < n; i++)
+            for (int s = total / 2; s >= a[i]; s--) if (can[s - a[i]]) can[s] = 1;
+    printf("%s\n", total % 2 == 0 && can[total / 2] ? "True" : "False");
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <numeric>
+#include <vector>
+using namespace std;
+
+bool can_split(const vector<int>& a) {
+    int total = accumulate(a.begin(), a.end(), 0);
+    if (total % 2) return false;
+    vector<bool> can(total / 2 + 1);
+    can[0] = true;
+    for (int x : a)
+        for (int s = total / 2; s >= x; s--) if (can[s - x]) can[s] = true;
+    return can[total / 2];
+}
+
+int main() { printf("%s\n", can_split({3, 3, 3, 4, 5}) ? "True" : "False"); }
+```
+
+```python
+def can_split(nums):
+    total = sum(nums)
+    if total % 2:
+        return False
+    half = total // 2
+    can = [True] + [False] * half
+    for x in nums:
+        for s in range(half, x - 1, -1):
+            if can[s - x]:
+                can[s] = True
+    return can[half]
+
+
+print(can_split([3, 3, 3, 4, 5]))
+```
+
+```text
+True
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Plus or minus">
+
+Put a `+` or a `−` in front of every number in `nums` (non-negative integers). Write `sign_ways(nums, target)` returning how many of the sign patterns make the total equal `target`. A zero counts twice, once with each sign.
+
+```python
+def sign_ways(nums, target):
+    ways = [1] + [0] * max(target, 0)
+    if target < 0:
+        return 0
+    for x in nums:
+        for s in range(target, x - 1, -1):
+            ways[s] += ways[s - x]
+    return ways[target]
+```
+
+```python
+sign_ways([1, 1, 1, 1, 1], 3) ==> 5
+sign_ways([1], 1) ==> 1
+sign_ways([1], 2) ==> 0
+sign_ways(list(range(1, 11)), 5) ==> 39
+sign_ways([0, 0, 1], 1) ==> 4
+sign_ways([2, 3], -1) ==> 1
+sign_ways(list(range(1, 31)), 15) ==> 8582963
+```
+
+<details>
+<summary>Solution</summary>
+
+The plus numbers add up to *P* = (total + target) / 2, so count the subsets with sum *P* (0 if that isn't a whole number or the target is out of reach). The starter counts subsets that add up to the target itself, as if the unused numbers didn't need a sign.
+
+<Code title="Plus or minus: solution">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+int main(void) {
+    int a[30], n = 30, target = 15, total = 0;
+    for (int i = 0; i < n; i++) { a[i] = i + 1; total += a[i]; }
+    long long ways[1000] = {1};
+    if ((total + target) % 2 || abs(target) > total) { printf("0\n"); return 0; }
+    int p = (total + target) / 2;
+    for (int i = 0; i < n; i++)
+        for (int s = p; s >= a[i]; s--) ways[s] += ways[s - a[i]];
+    printf("%lld\n", ways[p]);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <cstdlib>
+#include <numeric>
+#include <vector>
+using namespace std;
+
+long long sign_ways(const vector<int>& a, int target) {
+    int total = accumulate(a.begin(), a.end(), 0);
+    if ((total + target) % 2 || abs(target) > total) return 0;
+    int p = (total + target) / 2;
+    vector<long long> ways(p + 1);
+    ways[0] = 1;
+    for (int x : a)
+        for (int s = p; s >= x; s--) ways[s] += ways[s - x];
+    return ways[p];
+}
+
+int main() {
+    vector<int> a(30);
+    iota(a.begin(), a.end(), 1);
+    printf("%lld\n", sign_ways(a, 15));
+}
+```
+
+```python
+def sign_ways(nums, target):
+    total = sum(nums)
+    if (total + target) % 2 or abs(target) > total:
+        return 0
+    p = (total + target) // 2
+    ways = [1] + [0] * p
+    for x in nums:
+        for s in range(p, x - 1, -1):
+            ways[s] += ways[s - x]
+    return ways[p]
+
+
+print(sign_ways(list(range(1, 31)), 15))
+```
+
+```text
+8582963
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'In a one-row 0/1 knapsack, the capacity loop must go', o:['upwards','downwards','either way','in random order'], a:1, w:'Downwards keeps best[c − w] from this item\'s own pass out of it.'},
+{q:'Going upwards through the capacities solves', o:['0/1 knapsack','unbounded knapsack','fractional knapsack','nothing useful'], a:1, w:'An item can be added again on top of itself.'},
+{q:'A list can be split into two equal-sum halves when', o:['its total is even','some subset adds up to half the total','it has an even length','its largest number is at most half the total'], a:1, w:'An even total alone is not enough, as 2 2 3 5 shows.'},
+{q:'Signs on numbers with total 15 must make 3. The plus numbers must add up to', o:['3','6','9','12'], a:2, w:'(15 + 3) / 2 = 9.'},
+{q:'Why is knapsack DP called pseudo-polynomial?', o:['It uses floating point','Its time depends on the capacity\'s value, not just the input size','It only works for small n','It is randomised'], a:1, w:'A capacity of 10⁹ makes the table huge though the input is short.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Fractional or not.** When is packing by value per kilo exactly right?
+
+<details>
+<summary>Answer</summary>
+
+When you may take part of an item (flour, fuel, not a tent). Then fill with the best value per kilo first and cut the last item to fit; that's the fractional knapsack from the greedy stop.
+
+</details>
+
+**2. Two limits.** Each item has a weight and a volume, and the bag limits both. What changes?
+
+<details>
+<summary>Answer</summary>
+
+The state gets a third dimension: best[*w*][*vol*], filled with both loops going downwards for each item. The cost is O(*n* × weight limit × volume limit).
+
+</details>
+
+**3. Packs for bounded items.** You have 13 copies of an item. Into which packs do you split it, and why does that work?
+
+<details>
+<summary>Answer</summary>
+
+Packs of 1, 2, 4 and 6 copies (1 + 2 + 4 = 7, and 13 − 7 = 6 left over). Any count from 0 to 13 is a sum of some of these packs, so treating each pack as a single 0/1 item allows every choice of copies, with 4 items instead of 13.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+The next stop moves DP onto strings. Comparing two strings letter by letter gives a table with one string along each side: the longest common subsequence, the edit distance between two words and even regular-expression matching all live in it.
