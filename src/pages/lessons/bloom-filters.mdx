@@ -1,0 +1,943 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Bloom filters and sketches"
+module: j8
+meta: about 50 minutes · 2 programs · 3 challenges · 5 quiz questions
+lede: "Sometimes an exact answer costs too much memory: a set of a billion URLs, the count of every search term in a day, the number of distinct visitors to a site. Probabilistic structures trade a small, known chance of error for memory that is tiny or even fixed. A Bloom filter answers 'have I seen this?' with no false negatives and about 1% false positives at under 10 bits per item. A count-min sketch estimates how often each item appeared and never underestimates. HyperLogLog estimates how many distinct items a stream held, to within a few percent, using a few kilobytes."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>Bits that can only say "maybe" or "no"
+
+<Fig name="j8-bloom" wide caption="Every item sets k bits chosen by k hash functions. A lookup checks the same k bits: if any is 0 the item was certainly never added; if all are 1 it probably was, but those bits may have been set by other items." />
+
+Three ideas carry this stop:
+
+1. **Hash into a small table and accept collisions.** All three structures here hash each item to a few cells of a fixed-size table and never store the item itself. Collisions are what make them small, and what makes them approximate.
+2. **Errors go one way.** A Bloom filter can say "maybe" for an item that was never added, but never "no" for one that was. A count-min sketch can overcount, never undercount. Knowing which way an answer can be wrong is what makes it usable.
+3. **The error is a formula you choose.** For a Bloom filter with *m* bits, *n* items and *k* hashes the false positive rate is about (1 − e^(−kn/m))^k. Pick *m*/*n* and *k* for the rate you can live with, before you build it.
+
+## <span class="sec-tag">The idea</span>Three sketches
+
+### Bloom filter
+
+```text
+add(x):            for i in 0 .. k−1:   bit[h_i(x)] = 1
+might_contain(x):  all of bit[h_i(x)] are 1
+```
+
+The *k* hash functions don't need to be separate: from one 64-bit hash, take two halves *h*₁ and *h*₂ and use *h*₁ + *i*·*h*₂ (mod *m*). The best *k* is (*m*/*n*) ln 2, which leaves about half the bits set; then the false positive rate is about 0.6185^(*m*/*n*): 9.6 bits per item gives 1%, 14.4 bits gives 0.1%. Items can't be removed, because clearing a bit might erase other items; a **counting Bloom filter** keeps a small counter instead of each bit, so removal decrements them.
+
+### Count-min sketch
+
+A grid of *d* rows × *w* counters, with a different hash per row. Adding *x* increments one counter in each row; the estimate for *x* is the minimum of its *d* counters. Every counter holds *x*'s true count plus whatever else hashed there, so the minimum is never too small, and with *w* = e/ε and *d* = ln(1/δ) it is at most ε·*N* too large (out of *N* items in total) with probability 1 − δ. It is good at frequent items and poor at rare ones, whose true counts are small next to that error.
+
+### HyperLogLog
+
+Hash every item to 64 random-looking bits. Use the first *b* bits to pick one of *m* = 2ᵇ registers, and in that register keep the largest "rank" seen: the position of the first 1 bit in the rest of the hash. A rank of *r* turns up about once in 2ʳ distinct items, so large ranks mean many distinct items. Duplicates hash the same way and change nothing. The estimate combines the registers with a harmonic mean: *E* = α·*m*²/Σ2^(−register), with α ≈ 0.7213/(1 + 1.079/*m*), and switches to counting empty registers (*m* ln(*m*/empty)) when *E* is small. Its typical error is 1.04/√*m*: about 3% with 1 024 registers (1 KB) and 0.8% with 16 384.
+
+<Callout kind="core" title="Where you meet them">
+Databases such as Cassandra, HBase and RocksDB keep a Bloom filter per file on disk, so a lookup skips files that can't hold the key without reading them. Redis has `PFADD` and `PFCOUNT` (HyperLogLog, 12 KB per counter), and many analytics systems count distinct users the same way. Count-min sketches find heavy hitters in network traffic and query logs.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Adding, asking, and a false positive
+
+<Viz kind="bloom" args="5 17 42 ; 17 23 29" caption="Adding 5, 17 and 42 sets 9 of the 24 bits. 17 is found, 23 finds a 0 and is certainly absent, and 29 finds all three of its bits set by the others: a false positive. Try adding eight numbers to see how quickly the filter fills." />
+
+## <span class="sec-tag">The code</span>A Bloom filter, then counting and distinct items
+
+All three programs hash with the same 64-bit mixing function (SplitMix64), written out in full, so every count below is identical across the languages.
+
+<Code title="1. A Bloom filter and its false positive rate">
+
+```c
+#include <math.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+uint64_t mix(uint64_t z) {
+    z += 0x9E3779B97F4A7C15ULL;
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
+    return z ^ (z >> 31);
+}
+
+void positions(uint64_t x, int m, int k, int out[]) {      // k positions from one hash
+    uint64_t h = mix(x), h1 = h & 0xFFFFFFFFULL, h2 = (h >> 32) | 1;
+    for (int i = 0; i < k; i++) out[i] = (int)((h1 + i * h2) % (uint64_t)m);
+}
+
+typedef struct { int m, k; unsigned char* bits; } Bloom;
+
+Bloom bloom_new(int m, int k) { Bloom b = {m, k, calloc(m, 1)}; return b; }
+void bloom_add(Bloom* b, uint64_t x) { int p[16]; positions(x, b->m, b->k, p); for (int i = 0; i < b->k; i++) b->bits[p[i]] = 1; }
+int bloom_has(const Bloom* b, uint64_t x) { int p[16]; positions(x, b->m, b->k, p); for (int i = 0; i < b->k; i++) if (!b->bits[p[i]]) return 0; return 1; }
+
+int main(void) {
+    int a[3], c[3];
+    positions(42, 64, 3, a); positions(7, 64, 3, c);
+    printf("m = 64, k = 3: 42 sets bits %d %d %d, 7 sets bits %d %d %d\n", a[0], a[1], a[2], c[0], c[1], c[2]);
+
+    int m = 95851, n = 10000;
+    Bloom b = bloom_new(m, 7);
+    for (long long i = 0; i < n; i++) bloom_add(&b, i * 7919 + 1);
+    int found = 0, set = 0, fp = 0;
+    for (long long i = 0; i < n; i++) found += bloom_has(&b, i * 7919 + 1);
+    for (int i = 0; i < m; i++) set += b.bits[i];
+    printf("%d numbers in %d bits (%.1f per number), k = 7: %d found, %d bits set\n", n, m, (double)m / n, found, set);
+    for (long long i = 0; i < 100000; i++) fp += bloom_has(&b, i * 7919 + 2);
+    printf("100000 numbers never added: %d false positives (%.2f%%; the formula predicts %.2f%%)\n", fp, 100.0 * fp / 100000, 100 * pow(1 - exp(-7.0 * n / m), 7));
+    free(b.bits);
+
+    printf("false positives among 20000, by k:");
+    for (int k = 1; k <= 10; k++) {
+        Bloom t = bloom_new(m, k);
+        for (long long i = 0; i < n; i++) bloom_add(&t, i * 7919 + 1);
+        int f = 0;
+        for (long long i = 0; i < 20000; i++) f += bloom_has(&t, i * 7919 + 2);
+        printf(" k=%d %d", k, f);
+        free(t.bits);
+    }
+    printf("\n");
+    return 0;
+}
+```
+
+```cpp
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+uint64_t mix(uint64_t z) {
+    z += 0x9E3779B97F4A7C15ULL;
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
+    return z ^ (z >> 31);
+}
+
+vector<int> positions(uint64_t x, int m, int k) {
+    uint64_t h = mix(x), h1 = h & 0xFFFFFFFFULL, h2 = (h >> 32) | 1;
+    vector<int> out(k);
+    for (int i = 0; i < k; i++) out[i] = (h1 + i * h2) % m;
+    return out;
+}
+
+struct Bloom {
+    int m, k;
+    vector<char> bits;
+    Bloom(int m, int k) : m(m), k(k), bits(m) {}
+    void add(uint64_t x) { for (int p : positions(x, m, k)) bits[p] = 1; }
+    bool has(uint64_t x) const { for (int p : positions(x, m, k)) if (!bits[p]) return false; return true; }
+};
+
+int main() {
+    auto a = positions(42, 64, 3), c = positions(7, 64, 3);
+    printf("m = 64, k = 3: 42 sets bits %d %d %d, 7 sets bits %d %d %d\n", a[0], a[1], a[2], c[0], c[1], c[2]);
+
+    int m = 95851, n = 10000;
+    Bloom b(m, 7);
+    for (long long i = 0; i < n; i++) b.add(i * 7919 + 1);
+    int found = 0, set = 0, fp = 0;
+    for (long long i = 0; i < n; i++) found += b.has(i * 7919 + 1);
+    for (char bit : b.bits) set += bit;
+    printf("%d numbers in %d bits (%.1f per number), k = 7: %d found, %d bits set\n", n, m, (double)m / n, found, set);
+    for (long long i = 0; i < 100000; i++) fp += b.has(i * 7919 + 2);
+    printf("100000 numbers never added: %d false positives (%.2f%%; the formula predicts %.2f%%)\n", fp, 100.0 * fp / 100000, 100 * pow(1 - exp(-7.0 * n / m), 7));
+
+    printf("false positives among 20000, by k:");
+    for (int k = 1; k <= 10; k++) {
+        Bloom t(m, k);
+        for (long long i = 0; i < n; i++) t.add(i * 7919 + 1);
+        int f = 0;
+        for (long long i = 0; i < 20000; i++) f += t.has(i * 7919 + 2);
+        printf(" k=%d %d", k, f);
+    }
+    printf("\n");
+}
+```
+
+```python
+import math
+
+MASK = (1 << 64) - 1
+
+def mix(z):                                 # SplitMix64: 64 well-scrambled bits
+    z = (z + 0x9E3779B97F4A7C15) & MASK
+    z = ((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9) & MASK
+    z = ((z ^ (z >> 27)) * 0x94D049BB133111EB) & MASK
+    return z ^ (z >> 31)
+
+def positions(x, m, k):                     # k positions from one hash
+    h = mix(x)
+    h1, h2 = h & 0xFFFFFFFF, (h >> 32) | 1
+    return [(h1 + i * h2) % m for i in range(k)]
+
+
+class Bloom:
+    def __init__(self, m, k):
+        self.m, self.k, self.bits = m, k, bytearray(m)
+
+    def add(self, x):
+        for p in positions(x, self.m, self.k):
+            self.bits[p] = 1
+
+    def has(self, x):
+        return all(self.bits[p] for p in positions(x, self.m, self.k))
+
+
+a, c = positions(42, 64, 3), positions(7, 64, 3)
+print("m = 64, k = 3: 42 sets bits", *a, end="")
+print(", 7 sets bits", *c)
+
+m, n = 95851, 10000
+b = Bloom(m, 7)
+for i in range(n):
+    b.add(i * 7919 + 1)
+found = sum(b.has(i * 7919 + 1) for i in range(n))
+print(f"{n} numbers in {m} bits ({m / n:.1f} per number), k = 7: {found} found, {sum(b.bits)} bits set")
+fp = sum(b.has(i * 7919 + 2) for i in range(100000))
+print(f"100000 numbers never added: {fp} false positives ({100 * fp / 100000:.2f}%; the formula predicts {100 * (1 - math.exp(-7 * n / m)) ** 7:.2f}%)")
+
+row = []
+for k in range(1, 11):
+    t = Bloom(m, k)
+    for i in range(n):
+        t.add(i * 7919 + 1)
+    row.append(f"k={k} {sum(t.has(i * 7919 + 2) for i in range(20000))}")
+print("false positives among 20000, by k:", *row)
+```
+
+```text
+m = 64, k = 3: 42 sets bits 21 60 35, 7 sets bits 23 60 33
+10000 numbers in 95851 bits (9.6 per number), k = 7: 10000 found, 49645 bits set
+100000 numbers never added: 1019 false positives (1.02%; the formula predicts 1.00%)
+false positives among 20000, by k: k=1 1938 k=2 703 k=3 361 k=4 262 k=5 202 k=6 183 k=7 182 k=8 217 k=9 226 k=10 265
+```
+
+</Code>
+
+The table bottoms out at *k* = 6 or 7, as the formula (*m*/*n*) ln 2 ≈ 6.6 says. With one hash too many bits are needed per item to keep collisions rare; with ten, every item sets so many bits that the filter fills up. The filter takes 95 851 bits, about 12 KB. For 10 000 small numbers a hash set isn't much bigger, but the filter needs the same 9.6 bits per item whatever the items are, so for long keys such as URLs or file names the saving is a hundredfold or more.
+
+<Code title="2. Count-min and HyperLogLog on a stream">
+
+```c
+#include <math.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+uint64_t mix(uint64_t z) {
+    z += 0x9E3779B97F4A7C15ULL;
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
+    return z ^ (z >> 31);
+}
+static uint64_t rs = 12345;
+long long rnd(long long n) { rs = rs * 6364136223846793005ULL + 1442695040888963407ULL; return (long long)((rs >> 33) % (uint64_t)n); }
+
+#define W 1000
+#define D 4
+static int table[D][W];
+int col(uint64_t item, int r) { return (int)(mix(item + (uint64_t)r * 1000003) % W); }
+void cm_add(uint64_t item) { for (int r = 0; r < D; r++) table[r][col(item, r)]++; }
+int cm_estimate(uint64_t item) { int best = table[0][col(item, 0)]; for (int r = 1; r < D; r++) { int v = table[r][col(item, r)]; if (v < best) best = v; } return best; }
+
+typedef struct { int b, m; unsigned char* reg; } HLL;
+HLL hll_new(int b) { HLL h = {b, 1 << b, calloc(1 << b, 1)}; return h; }
+void hll_add(HLL* h, uint64_t item) {
+    uint64_t x = mix(item), w = x << h->b;
+    int j = (int)(x >> (64 - h->b));
+    int rank = w ? __builtin_clzll(w) + 1 : 64 - h->b + 1;     // position of the first 1 bit
+    if (rank > h->reg[j]) h->reg[j] = rank;
+}
+double hll_estimate(const HLL* h) {
+    double m = h->m, alpha = 0.7213 / (1 + 1.079 / m), sum = 0;
+    int zeros = 0;
+    for (int j = 0; j < h->m; j++) { sum += ldexp(1.0, -h->reg[j]); zeros += h->reg[j] == 0; }
+    double e = alpha * m * m / sum;
+    if (e <= 2.5 * m && zeros) e = m * log(m / zeros);       // small counts: count the empty registers
+    return e;
+}
+
+int main(void) {
+    static int truth[5000];
+    HLL h = hll_new(10);
+    for (int i = 0; i < 200000; i++) {
+        int lim = (int)rnd(5000) + 1;
+        int v = (int)rnd(lim);                                 // small values are much more common
+        truth[v]++; cm_add(v); hll_add(&h, v);
+    }
+    int distinct = 0;
+    for (int v = 0; v < 5000; v++) distinct += truth[v] > 0;
+    printf("a stream of 200000 items, %d of them distinct\n", distinct);
+    printf("count-min, %d rows of %d counters:", D, W);
+    int show[7] = {0, 1, 2, 10, 100, 1000, 4000};
+    for (int i = 0; i < 7; i++) printf(" %d: %d~%d", show[i], truth[show[i]], cm_estimate(show[i]));
+    printf("\n");
+    int worst = 0, exact = 0, under = 0;
+    long long total = 0;
+    for (int v = 0; v < 5000; v++) {
+        if (!truth[v]) continue;
+        int e = cm_estimate(v) - truth[v];
+        if (e > worst) worst = e;
+        if (e == 0) exact++;
+        if (e < 0) under++;
+        total += e;
+    }
+    printf("over all %d items: %d too low, at most %d too high, %.1f too high on average, exact for %d\n", distinct, under, worst, (double)total / distinct, exact);
+    printf("HyperLogLog with 1024 registers: %.0f distinct (true %d)\n", hll_estimate(&h), distinct);
+
+    HLL small = hll_new(10), big = hll_new(14);
+    for (long long i = 0; i < 1000000; i++) { hll_add(&small, i * 7919 + 1); hll_add(&big, i * 7919 + 1); }
+    printf("1000000 distinct numbers: 1024 registers say %.0f, 16384 registers say %.0f\n", hll_estimate(&small), hll_estimate(&big));
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <map>
+#include <vector>
+using namespace std;
+
+uint64_t mix(uint64_t z) {
+    z += 0x9E3779B97F4A7C15ULL;
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
+    return z ^ (z >> 31);
+}
+uint64_t rs = 12345;
+long long rnd(long long n) { rs = rs * 6364136223846793005ULL + 1442695040888963407ULL; return (long long)((rs >> 33) % (uint64_t)n); }
+
+struct CountMin {
+    int w, d;
+    vector<vector<int>> t;
+    CountMin(int w, int d) : w(w), d(d), t(d, vector<int>(w)) {}
+    int col(uint64_t item, int r) const { return mix(item + (uint64_t)r * 1000003) % w; }
+    void add(uint64_t item) { for (int r = 0; r < d; r++) t[r][col(item, r)]++; }
+    int estimate(uint64_t item) const { int best = t[0][col(item, 0)]; for (int r = 1; r < d; r++) best = min(best, t[r][col(item, r)]); return best; }
+};
+
+struct HLL {
+    int b, m;
+    vector<int> reg;
+    HLL(int b) : b(b), m(1 << b), reg(m) {}
+    void add(uint64_t item) {
+        uint64_t x = mix(item), w = x << b;
+        int j = x >> (64 - b);
+        int rank = w ? countl_zero(w) + 1 : 64 - b + 1;
+        reg[j] = max(reg[j], rank);
+    }
+    double estimate() const {
+        double mm = m, alpha = 0.7213 / (1 + 1.079 / mm), sum = 0;
+        int zeros = 0;
+        for (int r : reg) { sum += ldexp(1.0, -r); zeros += r == 0; }
+        double e = alpha * mm * mm / sum;
+        if (e <= 2.5 * mm && zeros) e = mm * log(mm / zeros);
+        return e;
+    }
+};
+
+int main() {
+    map<int, int> truth;
+    CountMin cm(1000, 4);
+    HLL h(10);
+    for (int i = 0; i < 200000; i++) {
+        int lim = rnd(5000) + 1;
+        int v = rnd(lim);
+        truth[v]++; cm.add(v); h.add(v);
+    }
+    int distinct = truth.size();
+    printf("a stream of 200000 items, %d of them distinct\n", distinct);
+    printf("count-min, 4 rows of 1000 counters:");
+    for (int v : {0, 1, 2, 10, 100, 1000, 4000}) printf(" %d: %d~%d", v, truth.count(v) ? truth[v] : 0, cm.estimate(v));
+    printf("\n");
+    int worst = 0, exact = 0, under = 0;
+    long long total = 0;
+    for (auto [v, c] : truth) {
+        int e = cm.estimate(v) - c;
+        worst = max(worst, e); exact += e == 0; under += e < 0; total += e;
+    }
+    printf("over all %d items: %d too low, at most %d too high, %.1f too high on average, exact for %d\n", distinct, under, worst, (double)total / distinct, exact);
+    printf("HyperLogLog with 1024 registers: %.0f distinct (true %d)\n", h.estimate(), distinct);
+
+    HLL small(10), big(14);
+    for (long long i = 0; i < 1000000; i++) { small.add(i * 7919 + 1); big.add(i * 7919 + 1); }
+    printf("1000000 distinct numbers: 1024 registers say %.0f, 16384 registers say %.0f\n", small.estimate(), big.estimate());
+}
+```
+
+```python
+import math
+
+MASK = (1 << 64) - 1
+
+def mix(z):
+    z = (z + 0x9E3779B97F4A7C15) & MASK
+    z = ((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9) & MASK
+    z = ((z ^ (z >> 27)) * 0x94D049BB133111EB) & MASK
+    return z ^ (z >> 31)
+
+x = 12345
+def rnd(n):
+    global x
+    x = (x * 6364136223846793005 + 1442695040888963407) & MASK
+    return (x >> 33) % n
+
+
+class CountMin:
+    def __init__(self, w, d):
+        self.w, self.d = w, d
+        self.t = [[0] * w for _ in range(d)]
+
+    def col(self, item, r):
+        return mix(item + r * 1000003) % self.w
+
+    def add(self, item):
+        for r in range(self.d):
+            self.t[r][self.col(item, r)] += 1
+
+    def estimate(self, item):
+        return min(self.t[r][self.col(item, r)] for r in range(self.d))
+
+
+class HLL:
+    def __init__(self, b):
+        self.b, self.m = b, 1 << b
+        self.reg = [0] * self.m
+
+    def add(self, item):
+        h = mix(item)
+        j, w = h >> (64 - self.b), (h << self.b) & MASK
+        rank = 64 - w.bit_length() + 1 if w else 64 - self.b + 1   # position of the first 1 bit
+        if rank > self.reg[j]:
+            self.reg[j] = rank
+
+    def estimate(self):
+        m = self.m
+        alpha = 0.7213 / (1 + 1.079 / m)
+        e = alpha * m * m / sum(2.0 ** -r for r in self.reg)
+        zeros = self.reg.count(0)
+        if e <= 2.5 * m and zeros:          # small counts: count the empty registers
+            e = m * math.log(m / zeros)
+        return e
+
+
+truth, cm, h = {}, CountMin(1000, 4), HLL(10)
+for _ in range(200000):
+    lim = rnd(5000) + 1
+    v = rnd(lim)                            # small values are much more common
+    truth[v] = truth.get(v, 0) + 1
+    cm.add(v)
+    h.add(v)
+distinct = len(truth)
+print(f"a stream of 200000 items, {distinct} of them distinct")
+print("count-min, 4 rows of 1000 counters:", *[f"{v}: {truth.get(v, 0)}~{cm.estimate(v)}" for v in [0, 1, 2, 10, 100, 1000, 4000]])
+errs = [cm.estimate(v) - c for v, c in truth.items()]
+print(f"over all {distinct} items: {sum(e < 0 for e in errs)} too low, at most {max(errs)} too high, {sum(errs) / distinct:.1f} too high on average, exact for {errs.count(0)}")
+print(f"HyperLogLog with 1024 registers: {h.estimate():.0f} distinct (true {distinct})")
+
+small, big = HLL(10), HLL(14)
+for i in range(1000000):
+    small.add(i * 7919 + 1)
+    big.add(i * 7919 + 1)
+print(f"1000000 distinct numbers: 1024 registers say {small.estimate():.0f}, 16384 registers say {big.estimate():.0f}")
+```
+
+```text
+a stream of 200000 items, 4874 of them distinct
+count-min, 4 rows of 1000 counters: 0: 348~391 1: 314~480 2: 290~389 10: 270~300 100: 150~258 1000: 72~77 4000: 5~206
+over all 4874 items: 0 too low, at most 354 too high, 84.1 too high on average, exact for 138
+HyperLogLog with 1024 registers: 5009 distinct (true 4874)
+1000000 distinct numbers: 1024 registers say 1005012, 16384 registers say 999530
+```
+
+</Code>
+
+The pairs read "true~estimate". The sketch holds 4 000 counters for 4 874 different items and is never too low; it does well on the common items and badly on rare ones (item 4000 appeared 5 times and is estimated at 206), which is exactly what its guarantee promises. HyperLogLog is within 3% with 1 KB of registers, and within 0.05% here with 16 KB.
+
+## <span class="sec-tag">Costs at a glance</span>Memory you choose up front
+
+| Structure | Answers | Memory | Error |
+|---|---|---|---|
+| Hash set | membership, exactly | the items themselves | none |
+| Bloom filter | membership | about 1.44 log₂(1/ε) bits per item | false positives at rate ε, no false negatives |
+| Counting Bloom filter | membership, with deletes | 4 bits per counter instead of 1 | the same |
+| Count-min sketch | how often | *w* × *d* counters, fixed | never low; at most ε·*N* high with probability 1 − δ |
+| HyperLogLog | how many distinct | *m* small registers, fixed | about 1.04/√*m* |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="Maybe or no">
+
+Write `bloom_answers(m, k, adds, queries)`: put every number in `adds` into a Bloom filter of `m` bits with `k` positions per number, computed by `positions` below, then return `True` or `False` for each number in `queries`. The starter gets the answers wrong because it uses only one of the `k` positions.
+
+```python
+MASK = (1 << 64) - 1
+
+def mix(z):
+    z = (z + 0x9E3779B97F4A7C15) & MASK
+    z = ((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9) & MASK
+    z = ((z ^ (z >> 27)) * 0x94D049BB133111EB) & MASK
+    return z ^ (z >> 31)
+
+def positions(x, m, k):
+    h = mix(x)
+    h1, h2 = h & 0xFFFFFFFF, (h >> 32) | 1
+    return [(h1 + i * h2) % m for i in range(k)]
+
+def bloom_answers(m, k, adds, queries):
+    bits = [0] * m
+    for x in adds:
+        bits[positions(x, m, k)[0]] = 1
+    return [bits[positions(q, m, k)[0]] == 1 for q in queries]
+```
+
+```python
+bloom_answers(64, 3, [42, 7, 100], [42, 7, 100, 8, 43, 1000]) ==> [True, True, True, False, False, False]
+bloom_answers(10, 2, [], [1, 2]) ==> [False, False]
+r = bloom_answers(95851, 7, [i * 7919 + 1 for i in range(10000)], [i * 7919 + 2 for i in range(100000)] + [i * 7919 + 1 for i in range(0, 10000, 10)])
+sum(r) ==> 2019
+r[-3:] ==> [True, True, True]
+```
+
+<details>
+<summary>Solution</summary>
+
+Set all `k` bits for each added number, and say "maybe" only when all `k` bits of a query are set. Of the 2 019 yeses, 1 000 are the real members at the end and 1 019 are false positives, about 1% of the 100 000 outsiders.
+
+<Code title="Maybe or no: solution">
+
+```c
+#include <stdint.h>
+#include <stdio.h>
+
+uint64_t mix(uint64_t z) {
+    z += 0x9E3779B97F4A7C15ULL;
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
+    return z ^ (z >> 31);
+}
+
+int main(void) {
+    int m = 64, k = 3;
+    unsigned char bits[64] = {0};
+    uint64_t adds[3] = {42, 7, 100}, queries[6] = {42, 7, 100, 8, 43, 1000};
+    for (int a = 0; a < 3; a++) {
+        uint64_t h = mix(adds[a]), h1 = h & 0xFFFFFFFFULL, h2 = (h >> 32) | 1;
+        for (int i = 0; i < k; i++) bits[(h1 + i * h2) % m] = 1;
+    }
+    for (int q = 0; q < 6; q++) {
+        uint64_t h = mix(queries[q]), h1 = h & 0xFFFFFFFFULL, h2 = (h >> 32) | 1;
+        int all = 1;
+        for (int i = 0; i < k; i++) if (!bits[(h1 + i * h2) % m]) all = 0;
+        printf("%s%s", all ? "True" : "False", q < 5 ? " " : "\n");
+    }
+    return 0;
+}
+```
+
+```cpp
+#include <cstdint>
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+uint64_t mix(uint64_t z) {
+    z += 0x9E3779B97F4A7C15ULL;
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
+    return z ^ (z >> 31);
+}
+
+vector<bool> bloom_answers(int m, int k, const vector<uint64_t>& adds, const vector<uint64_t>& queries) {
+    vector<char> bits(m);
+    auto pos = [&](uint64_t x, int i) { uint64_t h = mix(x); return ((h & 0xFFFFFFFFULL) + i * ((h >> 32) | 1)) % m; };
+    for (auto x : adds) for (int i = 0; i < k; i++) bits[pos(x, i)] = 1;
+    vector<bool> out;
+    for (auto q : queries) {
+        bool all = true;
+        for (int i = 0; i < k; i++) all = all && bits[pos(q, i)];
+        out.push_back(all);
+    }
+    return out;
+}
+
+int main() {
+    auto r = bloom_answers(64, 3, {42, 7, 100}, {42, 7, 100, 8, 43, 1000});
+    for (size_t i = 0; i < r.size(); i++) printf("%s%s", r[i] ? "True" : "False", i + 1 < r.size() ? " " : "\n");
+}
+```
+
+```python
+MASK = (1 << 64) - 1
+
+def mix(z):
+    z = (z + 0x9E3779B97F4A7C15) & MASK
+    z = ((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9) & MASK
+    z = ((z ^ (z >> 27)) * 0x94D049BB133111EB) & MASK
+    return z ^ (z >> 31)
+
+def positions(x, m, k):
+    h = mix(x)
+    h1, h2 = h & 0xFFFFFFFF, (h >> 32) | 1
+    return [(h1 + i * h2) % m for i in range(k)]
+
+def bloom_answers(m, k, adds, queries):
+    bits = bytearray(m)
+    for x in adds:
+        for p in positions(x, m, k):
+            bits[p] = 1
+    return [all(bits[p] for p in positions(q, m, k)) for q in queries]
+
+
+print(*bloom_answers(64, 3, [42, 7, 100], [42, 7, 100, 8, 43, 1000]))
+```
+
+```text
+True True True False False False
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="Counting in little space">
+
+Write `count_min(width, depth, stream, queries)`: build a count-min sketch with `depth` rows of `width` counters, where row `r` puts item `x` in column `mix(x + r * 1000003) % width`, add every item of `stream`, and return the estimate (the minimum over the rows) for each item in `queries`. The starter uses only the first row.
+
+```python
+MASK = (1 << 64) - 1
+
+def mix(z):
+    z = (z + 0x9E3779B97F4A7C15) & MASK
+    z = ((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9) & MASK
+    z = ((z ^ (z >> 27)) * 0x94D049BB133111EB) & MASK
+    return z ^ (z >> 31)
+
+def count_min(width, depth, stream, queries):
+    row = [0] * width
+    for x in stream:
+        row[mix(x) % width] += 1
+    return [row[mix(q) % width] for q in queries]
+```
+
+```python
+count_min(4, 2, [1, 2, 3, 1, 1, 5, 9, 2], [1, 2, 3, 4, 5, 9]) ==> [4, 2, 1, 2, 3, 1]
+count_min(4, 1, [1, 2, 3, 1, 1, 5, 9, 2], [1, 2, 3, 4, 5, 9]) ==> [4, 3, 4, 3, 3, 1]
+r = count_min(500, 4, [(i * i) % 997 for i in range(100000)], list(range(997)))
+sum(r) ==> 137457
+r[:5] ==> [101, 201, 200, 400, 201]
+max(r) ==> 603
+```
+
+<details>
+<summary>Solution</summary>
+
+Keep `depth` rows and add 1 to one counter per row. Every counter that `x` touches holds at least `x`'s true count, so the minimum over the rows is the tightest of these upper bounds. With one row the 997 query answers add up to 310 741; with four rows, to 137 457, much closer to the true total of 100 000.
+
+<Code title="Counting in little space: solution">
+
+```c
+#include <stdint.h>
+#include <stdio.h>
+
+uint64_t mix(uint64_t z) {
+    z += 0x9E3779B97F4A7C15ULL;
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
+    return z ^ (z >> 31);
+}
+
+int main(void) {
+    int width = 4, depth = 2, t[2][4] = {{0}};
+    uint64_t stream[8] = {1, 2, 3, 1, 1, 5, 9, 2}, queries[6] = {1, 2, 3, 4, 5, 9};
+    for (int i = 0; i < 8; i++)
+        for (int r = 0; r < depth; r++) t[r][mix(stream[i] + (uint64_t)r * 1000003) % width]++;
+    for (int q = 0; q < 6; q++) {
+        int best = -1;
+        for (int r = 0; r < depth; r++) {
+            int v = t[r][mix(queries[q] + (uint64_t)r * 1000003) % width];
+            if (best < 0 || v < best) best = v;
+        }
+        printf("%d%s", best, q < 5 ? " " : "\n");
+    }
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <climits>
+#include <cstdint>
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+uint64_t mix(uint64_t z) {
+    z += 0x9E3779B97F4A7C15ULL;
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
+    return z ^ (z >> 31);
+}
+
+vector<int> count_min(int width, int depth, const vector<uint64_t>& stream, const vector<uint64_t>& queries) {
+    vector<vector<int>> t(depth, vector<int>(width));
+    for (auto x : stream)
+        for (int r = 0; r < depth; r++) t[r][mix(x + (uint64_t)r * 1000003) % width]++;
+    vector<int> out;
+    for (auto q : queries) {
+        int best = INT_MAX;
+        for (int r = 0; r < depth; r++) best = min(best, t[r][mix(q + (uint64_t)r * 1000003) % width]);
+        out.push_back(best);
+    }
+    return out;
+}
+
+int main() {
+    auto r = count_min(4, 2, {1, 2, 3, 1, 1, 5, 9, 2}, {1, 2, 3, 4, 5, 9});
+    for (size_t i = 0; i < r.size(); i++) printf("%d%s", r[i], i + 1 < r.size() ? " " : "\n");
+}
+```
+
+```python
+MASK = (1 << 64) - 1
+
+def mix(z):
+    z = (z + 0x9E3779B97F4A7C15) & MASK
+    z = ((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9) & MASK
+    z = ((z ^ (z >> 27)) * 0x94D049BB133111EB) & MASK
+    return z ^ (z >> 31)
+
+def count_min(width, depth, stream, queries):
+    t = [[0] * width for _ in range(depth)]
+    for x in stream:
+        for r in range(depth):
+            t[r][mix(x + r * 1000003) % width] += 1
+    return [min(t[r][mix(q + r * 1000003) % width] for r in range(depth)) for q in queries]
+
+
+print(*count_min(4, 2, [1, 2, 3, 1, 1, 5, 9, 2], [1, 2, 3, 4, 5, 9]))
+```
+
+```text
+4 2 1 2 3 1
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="How many different?">
+
+Write `hll(items, b)`: a HyperLogLog with 2ᵇ registers, returning its estimate rounded to the nearest whole number. For each item take `h = mix(item)`; the register is the top `b` bits of `h`; the rank is the position of the first 1 bit in the remaining `64 − b` bits (1 if the very first of them is 1), or `64 − b + 1` if they are all 0; each register keeps the largest rank it has seen. The estimate is `alpha * m * m / sum(2 ** -reg)` with `m = 2 ** b` and `alpha = 0.7213 / (1 + 1.079 / m)`; if that is at most `2.5 * m` and some registers are still 0, use `m * log(m / zeros)` instead. The starter keeps a single register.
+
+```python
+import math
+
+MASK = (1 << 64) - 1
+
+def mix(z):
+    z = (z + 0x9E3779B97F4A7C15) & MASK
+    z = ((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9) & MASK
+    z = ((z ^ (z >> 27)) * 0x94D049BB133111EB) & MASK
+    return z ^ (z >> 31)
+
+def hll(items, b):
+    best = 0
+    for item in items:
+        h = mix(item)
+        rank = 65 - h.bit_length() if h else 65
+        best = max(best, rank)
+    return round(2 ** best / 0.77351)
+```
+
+```python
+hll([5] * 1000, 6) ==> 1
+hll(list(range(100)), 6) ==> 81
+hll([i * 7919 + 1 for i in range(200000)], 10) ==> 197319
+hll([i % 30000 for i in range(300000)], 12) ==> 30296
+```
+
+<details>
+<summary>Solution</summary>
+
+Split each hash into a register number (top `b` bits) and the rest, record the rank of the rest, and combine the registers with the harmonic mean, falling back to linear counting while many registers are still empty. The true answers are 1, 100, 200 000 and 30 000. The typical error is 1.04/√*m*: 13% for 64 registers, so 81 for 100 is a somewhat unlucky draw, and 3% and 1.6% for 1 024 and 4 096 registers, where the estimates land 1.3% and 1% away.
+
+<Code title="How many different?: solution">
+
+```c
+#include <math.h>
+#include <stdint.h>
+#include <stdio.h>
+
+uint64_t mix(uint64_t z) {
+    z += 0x9E3779B97F4A7C15ULL;
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
+    return z ^ (z >> 31);
+}
+
+long long hll(const uint64_t* items, int n, int b) {
+    static int reg[1 << 16];
+    int m = 1 << b, zeros = 0;
+    for (int j = 0; j < m; j++) reg[j] = 0;
+    for (int i = 0; i < n; i++) {
+        uint64_t h = mix(items[i]), w = h << b;
+        int j = (int)(h >> (64 - b)), rank = w ? __builtin_clzll(w) + 1 : 64 - b + 1;
+        if (rank > reg[j]) reg[j] = rank;
+    }
+    double sum = 0, mm = m, alpha = 0.7213 / (1 + 1.079 / mm);
+    for (int j = 0; j < m; j++) { sum += ldexp(1.0, -reg[j]); zeros += reg[j] == 0; }
+    double e = alpha * mm * mm / sum;
+    if (e <= 2.5 * mm && zeros) e = mm * log(mm / zeros);
+    return llround(e);
+}
+
+int main(void) {
+    static uint64_t a[1000], c[100];
+    for (int i = 0; i < 1000; i++) a[i] = 5;
+    for (int i = 0; i < 100; i++) c[i] = i;
+    printf("%lld %lld\n", hll(a, 1000, 6), hll(c, 100, 6));
+    return 0;
+}
+```
+
+```cpp
+#include <bit>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+uint64_t mix(uint64_t z) {
+    z += 0x9E3779B97F4A7C15ULL;
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
+    return z ^ (z >> 31);
+}
+
+long long hll(const vector<uint64_t>& items, int b) {
+    int m = 1 << b;
+    vector<int> reg(m);
+    for (auto item : items) {
+        uint64_t h = mix(item), w = h << b;
+        int j = h >> (64 - b), rank = w ? countl_zero(w) + 1 : 64 - b + 1;
+        reg[j] = max(reg[j], rank);
+    }
+    double sum = 0, mm = m, alpha = 0.7213 / (1 + 1.079 / mm);
+    int zeros = 0;
+    for (int r : reg) { sum += ldexp(1.0, -r); zeros += r == 0; }
+    double e = alpha * mm * mm / sum;
+    if (e <= 2.5 * mm && zeros) e = mm * log(mm / zeros);
+    return llround(e);
+}
+
+int main() {
+    vector<uint64_t> c(100);
+    for (int i = 0; i < 100; i++) c[i] = i;
+    printf("%lld %lld\n", hll(vector<uint64_t>(1000, 5), 6), hll(c, 6));
+}
+```
+
+```python
+import math
+
+MASK = (1 << 64) - 1
+
+def mix(z):
+    z = (z + 0x9E3779B97F4A7C15) & MASK
+    z = ((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9) & MASK
+    z = ((z ^ (z >> 27)) * 0x94D049BB133111EB) & MASK
+    return z ^ (z >> 31)
+
+def hll(items, b):
+    m = 1 << b
+    reg = [0] * m
+    for item in items:
+        h = mix(item)
+        j, w = h >> (64 - b), (h << b) & MASK
+        rank = 64 - w.bit_length() + 1 if w else 64 - b + 1
+        if rank > reg[j]:
+            reg[j] = rank
+    alpha = 0.7213 / (1 + 1.079 / m)
+    e = alpha * m * m / sum(2.0 ** -r for r in reg)
+    zeros = reg.count(0)
+    if e <= 2.5 * m and zeros:
+        e = m * math.log(m / zeros)
+    return round(e)
+
+
+print(hll([5] * 1000, 6), hll(list(range(100)), 6))
+```
+
+```text
+1 81
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'A Bloom filter says "no" for an item. That means', o:['it was probably not added','it was certainly not added','it was added and removed','nothing'], a:1, w:'Added items always have all their bits set.'},
+{q:'Why can\'t a plain Bloom filter delete?', o:['Bits are read-only','Clearing a bit could remove other items that share it','Deleting is O(n)','It can, by setting all k bits to 0'], a:1, w:'A counting Bloom filter fixes this with counters.'},
+{q:'With m/n = 9.6 bits per item, the best number of hash functions is about', o:['1','3','7','20'], a:2, w:'(m/n) ln 2 ≈ 6.6.'},
+{q:'A count-min sketch\'s estimate is', o:['always exact','never below the true count','never above the true count','an average of the rows'], a:1, w:'Each counter holds the true count plus collisions; take the minimum.'},
+{q:'HyperLogLog\'s typical error with m registers is about', o:['1/m','1.04/√m','log m','m/1000'], a:1, w:'Four times the registers halves the error.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Sizing a filter.** You expect 1 million items and can accept 0.1% false positives. How many bits and how many hash functions?
+
+<details>
+<summary>Answer</summary>
+
+Bits per item = log₂(1/ε) / ln 2 ≈ 9.97 / 0.693 ≈ 14.4, so about 14.4 million bits, 1.8 MB. *k* = 14.4 × ln 2 ≈ 10 hash functions.
+
+</details>
+
+**2. Merging.** Two servers each kept a HyperLogLog (same *b*, same hash) over their own visitors. How do you count the distinct visitors across both?
+
+<details>
+<summary>Answer</summary>
+
+Take the register-by-register maximum and estimate from the result. The merged registers are exactly what one HyperLogLog would hold after seeing both streams, so visitors seen by both servers are not counted twice. Bloom filters merge the same way with a bitwise OR, and count-min sketches by adding the counters.
+
+</details>
+
+**3. Exact after all.** A Bloom filter in front of a database says "maybe" for a key. What happens next, and why is this design worth it?
+
+<details>
+<summary>Answer</summary>
+
+You do the real lookup, which settles it. The filter only saves work: every "no" skips a disk read, and only about ε of the absent keys pay for a wasted one. With most lookups for keys that aren't there, that removes nearly all of the useless reads for a few bits per key of memory.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+That completes the range-queries line. The next line is about strings: finding a pattern in a text in linear time, first with the Knuth–Morris–Pratt failure function.

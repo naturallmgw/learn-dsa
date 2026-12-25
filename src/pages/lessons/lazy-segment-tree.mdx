@@ -1,0 +1,1126 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Lazy propagation"
+module: j4
+meta: about 55 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "A plain segment tree updates one element at a time. To add 5 to every element from l to r, it would have to touch every leaf in the range, which is O(n) for a long range. Lazy propagation fixes that: update the O(log n) nodes that cover the range, and leave each of them a note saying what its children still owe. The note is passed down only when a later operation needs to look inside. This stop builds range add with range sum, then range assign, and a switchboard of lights that can be flipped and counted by range."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>Leave a note, pay it later
+
+<Fig name="j4-lazy" wide caption="Adding 10 to positions 2..5 updates only the two nodes that exactly cover the range: their sums grow by 10 times their length, and each keeps a note that its children are owed +10. Their ancestors are recomputed on the way back up. The leaves underneath stay out of date until some later operation needs to look inside, at which point the note is pushed down one level." />
+
+Three ideas carry this stop:
+
+1. **A tag says what the children still owe.** A node that is fully covered by an update gets the update applied to its own value and a tag for its subtree. Its children are left alone.
+2. **Push before you look inside.** Whenever a query or update needs a node's children, first apply the node's tag to both children (and to their tags), then clear it. After that, the children are correct as far as anyone can tell.
+3. **Tags must combine.** Two adds combine into one add. An assign replaces everything below. Flips cancel in pairs. The node's summary must also be updatable from the tag alone: sum grows by *v* × length; a flipped count becomes length − count.
+
+## <span class="sec-tag">The idea</span>Apply, push, recurse
+
+```text
+apply(node, lo, hi, v):        sum[node] += v × (hi − lo + 1);   tag[node] += v
+push(node, lo, hi):            if tag[node] ≠ 0: apply(left child, …, tag[node]); apply(right child, …, tag[node]); tag[node] = 0
+
+update(node, lo, hi, l, r, v):
+    if [lo, hi] is outside [l, r]:  return
+    if [lo, hi] is inside [l, r]:   apply(node, lo, hi, v); return
+    push(node, lo, hi)
+    update(left child, lo, mid, …);  update(right child, mid + 1, hi, …)
+    sum[node] = sum[left] + sum[right]
+
+query(node, lo, hi, l, r):      the same shape: outside → 0, inside → sum[node], else push and recurse
+```
+
+### Range assign
+
+For "set every element of *l* … *r* to *v*", the tag is the value to assign (or none). Applying it sets the sum to *v* × length and replaces any tag already there, because an assign wipes out earlier updates. If you need both add and assign, keep two tags and define how they compose: an assign clears the pending add; an add on top of an assign just changes the assigned value.
+
+### Flip and count
+
+For a row of lights where an operation flips every light in *l* … *r* and a query counts how many are on, each node stores its count of lit lights and a flip flag. Applying a flip sets count = length − count and toggles the flag; two flips cancel.
+
+### Why it stays O(log n)
+
+The covering nodes of a range are the same O(log *n*) nodes as in a query, and every node on the way to them gets one push. No operation visits more than about 4 log₂ *n* nodes.
+
+<Callout kind="core" title="Getting the details right">
+Most lazy-tree bugs are a forgotten push before recursing, or a tag applied to a node without updating its stored value at the same time. Make `apply` do both, and call `push` at exactly one place in each function.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>A range add and a query
+
+<Viz kind="lazy" args="2 5 10 3 6" caption="The update tags the nodes that fit inside the range (orange) and recomputes their ancestors. The query then needs to look inside one of the tagged nodes, so the note is pushed down to its children first. Try 0 7 1 0 7, which only touches the root." />
+
+## <span class="sec-tag">The code</span>Adds, assigns and flips
+
+<Code title="1. Range add and range sum">
+
+```c
+#include <stdio.h>
+
+#define MAXN 100000
+static long long sum_[4 * MAXN], tag[4 * MAXN], a[MAXN];
+
+void build(int node, int lo, int hi) {
+    tag[node] = 0;
+    if (lo == hi) { sum_[node] = a[lo]; return; }
+    int mid = (lo + hi) / 2;
+    build(2 * node, lo, mid); build(2 * node + 1, mid + 1, hi);
+    sum_[node] = sum_[2 * node] + sum_[2 * node + 1];
+}
+
+void apply(int node, int lo, int hi, long long v) { sum_[node] += v * (hi - lo + 1); tag[node] += v; }
+
+void push(int node, int lo, int hi) {                    // pass the note to both children
+    if (!tag[node]) return;
+    int mid = (lo + hi) / 2;
+    apply(2 * node, lo, mid, tag[node]); apply(2 * node + 1, mid + 1, hi, tag[node]);
+    tag[node] = 0;
+}
+
+void add(int node, int lo, int hi, int l, int r, long long v) {
+    if (r < lo || hi < l) return;
+    if (l <= lo && hi <= r) { apply(node, lo, hi, v); return; }
+    push(node, lo, hi);
+    int mid = (lo + hi) / 2;
+    add(2 * node, lo, mid, l, r, v); add(2 * node + 1, mid + 1, hi, l, r, v);
+    sum_[node] = sum_[2 * node] + sum_[2 * node + 1];
+}
+
+long long query(int node, int lo, int hi, int l, int r) {
+    if (r < lo || hi < l) return 0;
+    if (l <= lo && hi <= r) return sum_[node];
+    push(node, lo, hi);
+    int mid = (lo + hi) / 2;
+    return query(2 * node, lo, mid, l, r) + query(2 * node + 1, mid + 1, hi, l, r);
+}
+
+int main(void) {
+    for (int i = 0; i < 8; i++) a[i] = i + 1;
+    build(1, 0, 7);
+    printf("1..8: sum %lld", query(1, 0, 7, 0, 7));
+    add(1, 0, 7, 2, 5, 10);
+    printf("; add 10 to 2..5: sum %lld, sum of 4..7 = %lld", query(1, 0, 7, 0, 7), query(1, 0, 7, 4, 7));
+    add(1, 0, 7, 0, 3, -1);
+    printf("; add -1 to 0..3: sum of 1..2 = %lld\n", query(1, 0, 7, 1, 2));
+
+    int n = 100000, queries = 0;
+    for (long long i = 0; i < n; i++) a[i] = i * 37 % 100;
+    build(1, 0, n - 1);
+    long long total = 0;
+    for (long long i = 0; i < 100000; i++) {
+        if (i % 2 == 0) {
+            int l = (int)(i * 7919 % (n / 2));
+            add(1, 0, n - 1, l, l + n / 2, i % 9 - 4);
+        } else {
+            int l = (int)(i * 104729 % (n / 3));
+            total += query(1, 0, n - 1, l, l + 2 * n / 3 - 1);
+            queries++;
+        }
+    }
+    printf("100000 numbers, 50000 range adds and %d range sums: the sums add up to %lld\n", queries, total);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+struct LazyAdd {
+    int n;
+    vector<long long> sum, tag;
+    LazyAdd(const vector<long long>& a) : n(a.size()), sum(4 * n), tag(4 * n) { build(1, 0, n - 1, a); }
+    void build(int node, int lo, int hi, const vector<long long>& a) {
+        if (lo == hi) { sum[node] = a[lo]; return; }
+        int mid = (lo + hi) / 2;
+        build(2 * node, lo, mid, a); build(2 * node + 1, mid + 1, hi, a);
+        sum[node] = sum[2 * node] + sum[2 * node + 1];
+    }
+    void apply(int node, int lo, int hi, long long v) { sum[node] += v * (hi - lo + 1); tag[node] += v; }
+    void push(int node, int lo, int hi) {
+        if (!tag[node]) return;
+        int mid = (lo + hi) / 2;
+        apply(2 * node, lo, mid, tag[node]); apply(2 * node + 1, mid + 1, hi, tag[node]);
+        tag[node] = 0;
+    }
+    void add(int l, int r, long long v, int node, int lo, int hi) {
+        if (r < lo || hi < l) return;
+        if (l <= lo && hi <= r) { apply(node, lo, hi, v); return; }
+        push(node, lo, hi);
+        int mid = (lo + hi) / 2;
+        add(l, r, v, 2 * node, lo, mid); add(l, r, v, 2 * node + 1, mid + 1, hi);
+        sum[node] = sum[2 * node] + sum[2 * node + 1];
+    }
+    long long query(int l, int r, int node, int lo, int hi) {
+        if (r < lo || hi < l) return 0;
+        if (l <= lo && hi <= r) return sum[node];
+        push(node, lo, hi);
+        int mid = (lo + hi) / 2;
+        return query(l, r, 2 * node, lo, mid) + query(l, r, 2 * node + 1, mid + 1, hi);
+    }
+    void add(int l, int r, long long v) { add(l, r, v, 1, 0, n - 1); }
+    long long query(int l, int r) { return query(l, r, 1, 0, n - 1); }
+};
+
+int main() {
+    LazyAdd t({1, 2, 3, 4, 5, 6, 7, 8});
+    printf("1..8: sum %lld", t.query(0, 7));
+    t.add(2, 5, 10);
+    printf("; add 10 to 2..5: sum %lld, sum of 4..7 = %lld", t.query(0, 7), t.query(4, 7));
+    t.add(0, 3, -1);
+    printf("; add -1 to 0..3: sum of 1..2 = %lld\n", t.query(1, 2));
+
+    int n = 100000, queries = 0;
+    vector<long long> a(n);
+    for (long long i = 0; i < n; i++) a[i] = i * 37 % 100;
+    LazyAdd big(a);
+    long long total = 0;
+    for (long long i = 0; i < 100000; i++) {
+        if (i % 2 == 0) { int l = i * 7919 % (n / 2); big.add(l, l + n / 2, i % 9 - 4); }
+        else { int l = i * 104729 % (n / 3); total += big.query(l, l + 2 * n / 3 - 1); queries++; }
+    }
+    printf("100000 numbers, 50000 range adds and %d range sums: the sums add up to %lld\n", queries, total);
+}
+```
+
+```python
+class LazyAdd:
+    def __init__(self, a):
+        self.n = len(a)
+        self.sum = [0] * (4 * self.n)
+        self.tag = [0] * (4 * self.n)
+        self._build(1, 0, self.n - 1, a)
+
+    def _build(self, node, lo, hi, a):
+        if lo == hi:
+            self.sum[node] = a[lo]
+            return
+        mid = (lo + hi) // 2
+        self._build(2 * node, lo, mid, a)
+        self._build(2 * node + 1, mid + 1, hi, a)
+        self.sum[node] = self.sum[2 * node] + self.sum[2 * node + 1]
+
+    def _apply(self, node, lo, hi, v):
+        self.sum[node] += v * (hi - lo + 1)
+        self.tag[node] += v
+
+    def _push(self, node, lo, hi):        # pass the note to both children
+        if self.tag[node]:
+            mid = (lo + hi) // 2
+            self._apply(2 * node, lo, mid, self.tag[node])
+            self._apply(2 * node + 1, mid + 1, hi, self.tag[node])
+            self.tag[node] = 0
+
+    def add(self, l, r, v, node=1, lo=0, hi=None):
+        if hi is None:
+            hi = self.n - 1
+        if r < lo or hi < l:
+            return
+        if l <= lo and hi <= r:
+            self._apply(node, lo, hi, v)
+            return
+        self._push(node, lo, hi)
+        mid = (lo + hi) // 2
+        self.add(l, r, v, 2 * node, lo, mid)
+        self.add(l, r, v, 2 * node + 1, mid + 1, hi)
+        self.sum[node] = self.sum[2 * node] + self.sum[2 * node + 1]
+
+    def query(self, l, r, node=1, lo=0, hi=None):
+        if hi is None:
+            hi = self.n - 1
+        if r < lo or hi < l:
+            return 0
+        if l <= lo and hi <= r:
+            return self.sum[node]
+        self._push(node, lo, hi)
+        mid = (lo + hi) // 2
+        return self.query(l, r, 2 * node, lo, mid) + self.query(l, r, 2 * node + 1, mid + 1, hi)
+
+
+t = LazyAdd([1, 2, 3, 4, 5, 6, 7, 8])
+first = t.query(0, 7)
+t.add(2, 5, 10)
+second, part = t.query(0, 7), t.query(4, 7)
+t.add(0, 3, -1)
+print(f"1..8: sum {first}; add 10 to 2..5: sum {second}, sum of 4..7 = {part}; add -1 to 0..3: sum of 1..2 = {t.query(1, 2)}")
+
+n = 100000
+big = LazyAdd([i * 37 % 100 for i in range(n)])
+total = queries = 0
+for i in range(100000):
+    if i % 2 == 0:
+        l = i * 7919 % (n // 2)
+        big.add(l, l + n // 2, i % 9 - 4)
+    else:
+        l = i * 104729 % (n // 3)
+        total += big.query(l, l + 2 * n // 3 - 1)
+        queries += 1
+print(f"100000 numbers, 50000 range adds and {queries} range sums: the sums add up to {total}")
+```
+
+```text
+1..8: sum 36; add 10 to 2..5: sum 76, sum of 4..7 = 46; add -1 to 0..3: sum of 1..2 = 13
+100000 numbers, 50000 range adds and 50000 range sums: the sums add up to 157654001809
+```
+
+</Code>
+
+Each range add here covers 50 001 positions; without lazy tags, the 50 000 updates would touch 2.5 billion leaves.
+
+<Code title="2. Range assign, and lights that flip">
+
+```c
+#include <stdio.h>
+
+#define N 8
+static long long sm[4 * N], val[4 * N];
+static int has[4 * N], cnt[4 * 5], flip[4 * 5];
+
+void apply_set(int node, int lo, int hi, long long v) { sm[node] = v * (hi - lo + 1); val[node] = v; has[node] = 1; }
+void push_set(int node, int lo, int hi) {
+    if (!has[node]) return;
+    int mid = (lo + hi) / 2;
+    apply_set(2 * node, lo, mid, val[node]); apply_set(2 * node + 1, mid + 1, hi, val[node]);
+    has[node] = 0;
+}
+void assign(int node, int lo, int hi, int l, int r, long long v) {
+    if (r < lo || hi < l) return;
+    if (l <= lo && hi <= r) { apply_set(node, lo, hi, v); return; }
+    push_set(node, lo, hi);
+    int mid = (lo + hi) / 2;
+    assign(2 * node, lo, mid, l, r, v); assign(2 * node + 1, mid + 1, hi, l, r, v);
+    sm[node] = sm[2 * node] + sm[2 * node + 1];
+}
+long long qsum(int node, int lo, int hi, int l, int r) {
+    if (r < lo || hi < l) return 0;
+    if (l <= lo && hi <= r) return sm[node];
+    push_set(node, lo, hi);
+    int mid = (lo + hi) / 2;
+    return qsum(2 * node, lo, mid, l, r) + qsum(2 * node + 1, mid + 1, hi, l, r);
+}
+
+void apply_flip(int node, int lo, int hi) { cnt[node] = (hi - lo + 1) - cnt[node]; flip[node] ^= 1; }
+void push_flip(int node, int lo, int hi) {
+    if (!flip[node]) return;
+    int mid = (lo + hi) / 2;
+    apply_flip(2 * node, lo, mid); apply_flip(2 * node + 1, mid + 1, hi);
+    flip[node] = 0;
+}
+void flip_range(int node, int lo, int hi, int l, int r) {
+    if (r < lo || hi < l) return;
+    if (l <= lo && hi <= r) { apply_flip(node, lo, hi); return; }
+    push_flip(node, lo, hi);
+    int mid = (lo + hi) / 2;
+    flip_range(2 * node, lo, mid, l, r); flip_range(2 * node + 1, mid + 1, hi, l, r);
+    cnt[node] = cnt[2 * node] + cnt[2 * node + 1];
+}
+int count_on(int node, int lo, int hi, int l, int r) {
+    if (r < lo || hi < l) return 0;
+    if (l <= lo && hi <= r) return cnt[node];
+    push_flip(node, lo, hi);
+    int mid = (lo + hi) / 2;
+    return count_on(2 * node, lo, mid, l, r) + count_on(2 * node + 1, mid + 1, hi, l, r);
+}
+
+int main(void) {
+    for (int i = 0; i < N; i++) assign(1, 0, N - 1, i, i, i + 1);   // start from 1..8
+    printf("1..8: sum %lld", qsum(1, 0, N - 1, 0, 7));
+    assign(1, 0, N - 1, 2, 5, 0);
+    printf("; set 2..5 to 0: sum %lld", qsum(1, 0, N - 1, 0, 7));
+    assign(1, 0, N - 1, 4, 7, 10);
+    printf("; set 4..7 to 10: sum of 3..5 = %lld, total %lld\n", qsum(1, 0, N - 1, 3, 5), qsum(1, 0, N - 1, 0, 7));
+
+    flip_range(1, 0, 4, 1, 3);
+    printf("5 lights off, flip 1..3: %d on", count_on(1, 0, 4, 0, 4));
+    flip_range(1, 0, 4, 2, 4);
+    printf("; flip 2..4: %d on, %d of them in 2..3\n", count_on(1, 0, 4, 0, 4), count_on(1, 0, 4, 2, 3));
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <optional>
+#include <vector>
+using namespace std;
+
+struct LazyAssign {
+    int n;
+    vector<long long> sum;
+    vector<optional<long long>> tag;
+    LazyAssign(const vector<long long>& a) : n(a.size()), sum(4 * n), tag(4 * n) { for (int i = 0; i < n; i++) assign(i, i, a[i]); }
+    void apply(int node, int lo, int hi, long long v) { sum[node] = v * (hi - lo + 1); tag[node] = v; }
+    void push(int node, int lo, int hi) {
+        if (!tag[node]) return;
+        int mid = (lo + hi) / 2;
+        apply(2 * node, lo, mid, *tag[node]); apply(2 * node + 1, mid + 1, hi, *tag[node]);
+        tag[node].reset();
+    }
+    void assign(int l, int r, long long v, int node, int lo, int hi) {
+        if (r < lo || hi < l) return;
+        if (l <= lo && hi <= r) { apply(node, lo, hi, v); return; }
+        push(node, lo, hi);
+        int mid = (lo + hi) / 2;
+        assign(l, r, v, 2 * node, lo, mid); assign(l, r, v, 2 * node + 1, mid + 1, hi);
+        sum[node] = sum[2 * node] + sum[2 * node + 1];
+    }
+    long long query(int l, int r, int node, int lo, int hi) {
+        if (r < lo || hi < l) return 0;
+        if (l <= lo && hi <= r) return sum[node];
+        push(node, lo, hi);
+        int mid = (lo + hi) / 2;
+        return query(l, r, 2 * node, lo, mid) + query(l, r, 2 * node + 1, mid + 1, hi);
+    }
+    void assign(int l, int r, long long v) { assign(l, r, v, 1, 0, n - 1); }
+    long long query(int l, int r) { return query(l, r, 1, 0, n - 1); }
+};
+
+struct Lights {
+    int n;
+    vector<int> cnt;
+    vector<bool> flip;
+    Lights(int n) : n(n), cnt(4 * n), flip(4 * n) {}
+    void apply(int node, int lo, int hi) { cnt[node] = (hi - lo + 1) - cnt[node]; flip[node] = !flip[node]; }
+    void push(int node, int lo, int hi) {
+        if (!flip[node]) return;
+        int mid = (lo + hi) / 2;
+        apply(2 * node, lo, mid); apply(2 * node + 1, mid + 1, hi);
+        flip[node] = false;
+    }
+    void toggle(int l, int r, int node, int lo, int hi) {
+        if (r < lo || hi < l) return;
+        if (l <= lo && hi <= r) { apply(node, lo, hi); return; }
+        push(node, lo, hi);
+        int mid = (lo + hi) / 2;
+        toggle(l, r, 2 * node, lo, mid); toggle(l, r, 2 * node + 1, mid + 1, hi);
+        cnt[node] = cnt[2 * node] + cnt[2 * node + 1];
+    }
+    int count(int l, int r, int node, int lo, int hi) {
+        if (r < lo || hi < l) return 0;
+        if (l <= lo && hi <= r) return cnt[node];
+        push(node, lo, hi);
+        int mid = (lo + hi) / 2;
+        return count(l, r, 2 * node, lo, mid) + count(l, r, 2 * node + 1, mid + 1, hi);
+    }
+    void toggle(int l, int r) { toggle(l, r, 1, 0, n - 1); }
+    int count(int l, int r) { return count(l, r, 1, 0, n - 1); }
+};
+
+int main() {
+    LazyAssign t({1, 2, 3, 4, 5, 6, 7, 8});
+    printf("1..8: sum %lld", t.query(0, 7));
+    t.assign(2, 5, 0);
+    printf("; set 2..5 to 0: sum %lld", t.query(0, 7));
+    t.assign(4, 7, 10);
+    printf("; set 4..7 to 10: sum of 3..5 = %lld, total %lld\n", t.query(3, 5), t.query(0, 7));
+    Lights L(5);
+    L.toggle(1, 3);
+    printf("5 lights off, flip 1..3: %d on", L.count(0, 4));
+    L.toggle(2, 4);
+    printf("; flip 2..4: %d on, %d of them in 2..3\n", L.count(0, 4), L.count(2, 3));
+}
+```
+
+```python
+class LazyAssign:
+    def __init__(self, a):
+        self.n = len(a)
+        self.sum = [0] * (4 * self.n)
+        self.tag = [None] * (4 * self.n)  # None: nothing owed
+        for i, v in enumerate(a):
+            self.assign(i, i, v)
+
+    def _apply(self, node, lo, hi, v):
+        self.sum[node] = v * (hi - lo + 1)
+        self.tag[node] = v                # an assign replaces any older note
+
+    def _push(self, node, lo, hi):
+        if self.tag[node] is not None:
+            mid = (lo + hi) // 2
+            self._apply(2 * node, lo, mid, self.tag[node])
+            self._apply(2 * node + 1, mid + 1, hi, self.tag[node])
+            self.tag[node] = None
+
+    def assign(self, l, r, v, node=1, lo=0, hi=None):
+        if hi is None:
+            hi = self.n - 1
+        if r < lo or hi < l:
+            return
+        if l <= lo and hi <= r:
+            self._apply(node, lo, hi, v)
+            return
+        self._push(node, lo, hi)
+        mid = (lo + hi) // 2
+        self.assign(l, r, v, 2 * node, lo, mid)
+        self.assign(l, r, v, 2 * node + 1, mid + 1, hi)
+        self.sum[node] = self.sum[2 * node] + self.sum[2 * node + 1]
+
+    def query(self, l, r, node=1, lo=0, hi=None):
+        if hi is None:
+            hi = self.n - 1
+        if r < lo or hi < l:
+            return 0
+        if l <= lo and hi <= r:
+            return self.sum[node]
+        self._push(node, lo, hi)
+        mid = (lo + hi) // 2
+        return self.query(l, r, 2 * node, lo, mid) + self.query(l, r, 2 * node + 1, mid + 1, hi)
+
+
+class Lights:
+    def __init__(self, n):
+        self.n, self.cnt, self.flip = n, [0] * (4 * n), [False] * (4 * n)
+
+    def _apply(self, node, lo, hi):
+        self.cnt[node] = (hi - lo + 1) - self.cnt[node]
+        self.flip[node] = not self.flip[node]   # two flips cancel
+
+    def _push(self, node, lo, hi):
+        if self.flip[node]:
+            mid = (lo + hi) // 2
+            self._apply(2 * node, lo, mid)
+            self._apply(2 * node + 1, mid + 1, hi)
+            self.flip[node] = False
+
+    def toggle(self, l, r, node=1, lo=0, hi=None):
+        if hi is None:
+            hi = self.n - 1
+        if r < lo or hi < l:
+            return
+        if l <= lo and hi <= r:
+            self._apply(node, lo, hi)
+            return
+        self._push(node, lo, hi)
+        mid = (lo + hi) // 2
+        self.toggle(l, r, 2 * node, lo, mid)
+        self.toggle(l, r, 2 * node + 1, mid + 1, hi)
+        self.cnt[node] = self.cnt[2 * node] + self.cnt[2 * node + 1]
+
+    def count(self, l, r, node=1, lo=0, hi=None):
+        if hi is None:
+            hi = self.n - 1
+        if r < lo or hi < l:
+            return 0
+        if l <= lo and hi <= r:
+            return self.cnt[node]
+        self._push(node, lo, hi)
+        mid = (lo + hi) // 2
+        return self.count(l, r, 2 * node, lo, mid) + self.count(l, r, 2 * node + 1, mid + 1, hi)
+
+
+t = LazyAssign([1, 2, 3, 4, 5, 6, 7, 8])
+a = t.query(0, 7)
+t.assign(2, 5, 0)
+b = t.query(0, 7)
+t.assign(4, 7, 10)
+print(f"1..8: sum {a}; set 2..5 to 0: sum {b}; set 4..7 to 10: sum of 3..5 = {t.query(3, 5)}, total {t.query(0, 7)}")
+L = Lights(5)
+L.toggle(1, 3)
+on = L.count(0, 4)
+L.toggle(2, 4)
+print(f"5 lights off, flip 1..3: {on} on; flip 2..4: {L.count(0, 4)} on, {L.count(2, 3)} of them in 2..3")
+```
+
+```text
+1..8: sum 36; set 2..5 to 0: sum 18; set 4..7 to 10: sum of 3..5 = 20, total 43
+5 lights off, flip 1..3: 3 on; flip 2..4: 2 on, 0 of them in 2..3
+```
+
+</Code>
+
+After the two flips, lights 1 and 4 are on: light 1 was flipped once, lights 2 and 3 twice (off again), and light 4 once.
+
+## <span class="sec-tag">Costs at a glance</span>Log n for ranges too
+
+| Operation | Plain segment tree | With lazy tags |
+|---|---|---|
+| Point update | O(log *n*) | O(log *n*) |
+| Range update (add, assign, flip) | O(*n*) | O(log *n*) |
+| Range query | O(log *n*) | O(log *n*) |
+| Memory | 2*n* to 4*n* | twice that (values + tags) |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="Range adds and range sums">
+
+`ops` holds `("add", l, r, v)` (add `v` to every element of `a[l..r]`) and `("sum", l, r)`. Write `add_and_sum(a, ops)` returning the answers to the sum operations. It must handle 60 000 numbers and 60 000 operations over long ranges.
+
+```python
+def add_and_sum(a, ops):
+    a = list(a)
+    out = []
+    for op in ops:
+        if op[0] == "add":
+            for i in range(op[1], op[2] + 1):
+                a[i] += op[3]
+        else:
+            out.append(sum(a[op[1]:op[2] + 1]))
+    return out
+```
+
+```python
+add_and_sum([1, 2, 3, 4, 5, 6, 7, 8], [("sum", 0, 7), ("add", 2, 5, 10), ("sum", 0, 7), ("sum", 4, 7), ("add", 0, 3, -1), ("sum", 1, 2)]) ==> [36, 76, 46, 13]
+add_and_sum([0], [("add", 0, 0, 5), ("sum", 0, 0)]) ==> [5]
+a = [(i * 37) % 100 for i in range(60000)]
+ops = [("add", (i * 7919) % 30000, (i * 7919) % 30000 + 30000, i % 9 - 4) if i % 2 == 0 else ("sum", (i * 104729) % 20000, (i * 104729) % 20000 + 39999) for i in range(60000)]
+r = add_and_sum(a, ops)
+len(r) ==> 30000
+sum(r) ==> 56590319695
+```
+
+<details>
+<summary>Solution</summary>
+
+A lazy segment tree with an add tag: a covered node's sum grows by *v* × length and its tag by *v*; push before recursing. The starter adds to all 30 000 elements of every range one by one.
+
+<Code title="Range adds and range sums: solution">
+
+```c
+#include <stdio.h>
+
+static long long s[32], tg[32];
+void ap(int nd, int lo, int hi, long long v) { s[nd] += v * (hi - lo + 1); tg[nd] += v; }
+void push(int nd, int lo, int hi) { if (tg[nd]) { int m = (lo + hi) / 2; ap(2 * nd, lo, m, tg[nd]); ap(2 * nd + 1, m + 1, hi, tg[nd]); tg[nd] = 0; } }
+void add(int nd, int lo, int hi, int l, int r, long long v) {
+    if (r < lo || hi < l) return;
+    if (l <= lo && hi <= r) { ap(nd, lo, hi, v); return; }
+    push(nd, lo, hi);
+    int m = (lo + hi) / 2;
+    add(2 * nd, lo, m, l, r, v); add(2 * nd + 1, m + 1, hi, l, r, v);
+    s[nd] = s[2 * nd] + s[2 * nd + 1];
+}
+long long qs(int nd, int lo, int hi, int l, int r) {
+    if (r < lo || hi < l) return 0;
+    if (l <= lo && hi <= r) return s[nd];
+    push(nd, lo, hi);
+    int m = (lo + hi) / 2;
+    return qs(2 * nd, lo, m, l, r) + qs(2 * nd + 1, m + 1, hi, l, r);
+}
+
+int main(void) {
+    for (int i = 0; i < 8; i++) add(1, 0, 7, i, i, i + 1);
+    printf("%lld ", qs(1, 0, 7, 0, 7));
+    add(1, 0, 7, 2, 5, 10);
+    printf("%lld %lld ", qs(1, 0, 7, 0, 7), qs(1, 0, 7, 4, 7));
+    add(1, 0, 7, 0, 3, -1);
+    printf("%lld\n", qs(1, 0, 7, 1, 2));
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <tuple>
+#include <string>
+#include <vector>
+using namespace std;
+
+struct T {
+    int n;
+    vector<long long> s, tg;
+    T(int n) : n(n), s(4 * n), tg(4 * n) {}
+    void ap(int nd, int lo, int hi, long long v) { s[nd] += v * (hi - lo + 1); tg[nd] += v; }
+    void push(int nd, int lo, int hi) { if (tg[nd]) { int m = (lo + hi) / 2; ap(2 * nd, lo, m, tg[nd]); ap(2 * nd + 1, m + 1, hi, tg[nd]); tg[nd] = 0; } }
+    void add(int l, int r, long long v, int nd, int lo, int hi) {
+        if (r < lo || hi < l) return;
+        if (l <= lo && hi <= r) { ap(nd, lo, hi, v); return; }
+        push(nd, lo, hi);
+        int m = (lo + hi) / 2;
+        add(l, r, v, 2 * nd, lo, m); add(l, r, v, 2 * nd + 1, m + 1, hi);
+        s[nd] = s[2 * nd] + s[2 * nd + 1];
+    }
+    long long q(int l, int r, int nd, int lo, int hi) {
+        if (r < lo || hi < l) return 0;
+        if (l <= lo && hi <= r) return s[nd];
+        push(nd, lo, hi);
+        int m = (lo + hi) / 2;
+        return q(l, r, 2 * nd, lo, m) + q(l, r, 2 * nd + 1, m + 1, hi);
+    }
+};
+
+vector<long long> add_and_sum(const vector<long long>& a, const vector<tuple<string, int, int, long long>>& ops) {
+    int n = a.size();
+    T t(n);
+    for (int i = 0; i < n; i++) t.add(i, i, a[i], 1, 0, n - 1);
+    vector<long long> out;
+    for (auto& [kind, l, r, v] : ops) {
+        if (kind == "add") t.add(l, r, v, 1, 0, n - 1);
+        else out.push_back(t.q(l, r, 1, 0, n - 1));
+    }
+    return out;
+}
+
+int main() {
+    auto r = add_and_sum({1, 2, 3, 4, 5, 6, 7, 8}, {{"sum", 0, 7, 0}, {"add", 2, 5, 10}, {"sum", 0, 7, 0}, {"sum", 4, 7, 0}, {"add", 0, 3, -1}, {"sum", 1, 2, 0}});
+    for (size_t i = 0; i < r.size(); i++) printf("%lld%s", r[i], i + 1 < r.size() ? " " : "\n");
+}
+```
+
+```python
+def add_and_sum(a, ops):
+    n = len(a)
+    s, tg = [0] * (4 * n), [0] * (4 * n)
+
+    def ap(nd, lo, hi, v):
+        s[nd] += v * (hi - lo + 1)
+        tg[nd] += v
+
+    def push(nd, lo, hi):
+        if tg[nd]:
+            m = (lo + hi) // 2
+            ap(2 * nd, lo, m, tg[nd])
+            ap(2 * nd + 1, m + 1, hi, tg[nd])
+            tg[nd] = 0
+
+    def build(nd, lo, hi):
+        if lo == hi:
+            s[nd] = a[lo]
+            return
+        m = (lo + hi) // 2
+        build(2 * nd, lo, m)
+        build(2 * nd + 1, m + 1, hi)
+        s[nd] = s[2 * nd] + s[2 * nd + 1]
+
+    def add(l, r, v, nd, lo, hi):
+        if r < lo or hi < l:
+            return
+        if l <= lo and hi <= r:
+            ap(nd, lo, hi, v)
+            return
+        push(nd, lo, hi)
+        m = (lo + hi) // 2
+        add(l, r, v, 2 * nd, lo, m)
+        add(l, r, v, 2 * nd + 1, m + 1, hi)
+        s[nd] = s[2 * nd] + s[2 * nd + 1]
+
+    def q(l, r, nd, lo, hi):
+        if r < lo or hi < l:
+            return 0
+        if l <= lo and hi <= r:
+            return s[nd]
+        push(nd, lo, hi)
+        m = (lo + hi) // 2
+        return q(l, r, 2 * nd, lo, m) + q(l, r, 2 * nd + 1, m + 1, hi)
+
+    build(1, 0, n - 1)
+    out = []
+    for op in ops:
+        if op[0] == "add":
+            add(op[1], op[2], op[3], 1, 0, n - 1)
+        else:
+            out.append(q(op[1], op[2], 1, 0, n - 1))
+    return out
+
+
+print(*add_and_sum([1, 2, 3, 4, 5, 6, 7, 8], [("sum", 0, 7), ("add", 2, 5, 10), ("sum", 0, 7), ("sum", 4, 7), ("add", 0, 3, -1), ("sum", 1, 2)]))
+```
+
+```text
+36 76 46 13
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="Paint a range">
+
+`ops` holds `("assign", l, r, v)` (set every element of `a[l..r]` to `v`) and `("sum", l, r)`. Write `assign_and_sum(a, ops)` returning the answers to the sum operations. It must handle 60 000 numbers and 60 000 operations over long ranges.
+
+```python
+def assign_and_sum(a, ops):
+    a = list(a)
+    out = []
+    for op in ops:
+        if op[0] == "assign":
+            for i in range(op[1], op[2] + 1):
+                a[i] = op[3]
+        else:
+            out.append(sum(a[op[1]:op[2] + 1]))
+    return out
+```
+
+```python
+assign_and_sum([1, 2, 3, 4, 5, 6, 7, 8], [("sum", 0, 7), ("assign", 2, 5, 0), ("sum", 0, 7), ("assign", 4, 7, 10), ("sum", 3, 5), ("sum", 0, 7)]) ==> [36, 18, 20, 43]
+assign_and_sum([3, 3], [("assign", 0, 1, 0), ("assign", 1, 1, 7), ("sum", 0, 1)]) ==> [7]
+a = [(i * 37) % 100 for i in range(60000)]
+ops = [("assign", (i * 7919) % 30000, (i * 7919) % 30000 + 30000, i % 9) if i % 2 == 0 else ("sum", (i * 104729) % 20000, (i * 104729) % 20000 + 39999) for i in range(60000)]
+r = assign_and_sum(a, ops)
+len(r) ==> 30000
+sum(r) ==> 4803532479
+```
+
+<details>
+<summary>Solution</summary>
+
+The tag is the value to assign, or none. Applying it sets the node's sum to *v* × length and replaces any older tag; push copies it to both children before recursing. The starter writes every element of every range.
+
+<Code title="Paint a range: solution">
+
+```c
+#include <stdio.h>
+
+static long long s[32], val[32];
+static int has[32];
+void ap(int nd, int lo, int hi, long long v) { s[nd] = v * (hi - lo + 1); val[nd] = v; has[nd] = 1; }
+void push(int nd, int lo, int hi) { if (has[nd]) { int m = (lo + hi) / 2; ap(2 * nd, lo, m, val[nd]); ap(2 * nd + 1, m + 1, hi, val[nd]); has[nd] = 0; } }
+void set_range(int nd, int lo, int hi, int l, int r, long long v) {
+    if (r < lo || hi < l) return;
+    if (l <= lo && hi <= r) { ap(nd, lo, hi, v); return; }
+    push(nd, lo, hi);
+    int m = (lo + hi) / 2;
+    set_range(2 * nd, lo, m, l, r, v); set_range(2 * nd + 1, m + 1, hi, l, r, v);
+    s[nd] = s[2 * nd] + s[2 * nd + 1];
+}
+long long qs(int nd, int lo, int hi, int l, int r) {
+    if (r < lo || hi < l) return 0;
+    if (l <= lo && hi <= r) return s[nd];
+    push(nd, lo, hi);
+    int m = (lo + hi) / 2;
+    return qs(2 * nd, lo, m, l, r) + qs(2 * nd + 1, m + 1, hi, l, r);
+}
+
+int main(void) {
+    for (int i = 0; i < 8; i++) set_range(1, 0, 7, i, i, i + 1);
+    printf("%lld ", qs(1, 0, 7, 0, 7));
+    set_range(1, 0, 7, 2, 5, 0);
+    printf("%lld ", qs(1, 0, 7, 0, 7));
+    set_range(1, 0, 7, 4, 7, 10);
+    printf("%lld %lld\n", qs(1, 0, 7, 3, 5), qs(1, 0, 7, 0, 7));
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <optional>
+#include <string>
+#include <tuple>
+#include <vector>
+using namespace std;
+
+vector<long long> assign_and_sum(const vector<long long>& a, const vector<tuple<string, int, int, long long>>& ops) {
+    int n = a.size();
+    vector<long long> s(4 * n);
+    vector<optional<long long>> tag(4 * n);
+    auto ap = [&](int nd, int lo, int hi, long long v) { s[nd] = v * (hi - lo + 1); tag[nd] = v; };
+    auto push = [&](int nd, int lo, int hi) {
+        if (!tag[nd]) return;
+        int m = (lo + hi) / 2;
+        ap(2 * nd, lo, m, *tag[nd]); ap(2 * nd + 1, m + 1, hi, *tag[nd]);
+        tag[nd].reset();
+    };
+    auto set_range = [&](auto&& self, int l, int r, long long v, int nd, int lo, int hi) -> void {
+        if (r < lo || hi < l) return;
+        if (l <= lo && hi <= r) { ap(nd, lo, hi, v); return; }
+        push(nd, lo, hi);
+        int m = (lo + hi) / 2;
+        self(self, l, r, v, 2 * nd, lo, m); self(self, l, r, v, 2 * nd + 1, m + 1, hi);
+        s[nd] = s[2 * nd] + s[2 * nd + 1];
+    };
+    auto q = [&](auto&& self, int l, int r, int nd, int lo, int hi) -> long long {
+        if (r < lo || hi < l) return 0;
+        if (l <= lo && hi <= r) return s[nd];
+        push(nd, lo, hi);
+        int m = (lo + hi) / 2;
+        return self(self, l, r, 2 * nd, lo, m) + self(self, l, r, 2 * nd + 1, m + 1, hi);
+    };
+    for (int i = 0; i < n; i++) set_range(set_range, i, i, a[i], 1, 0, n - 1);
+    vector<long long> out;
+    for (auto& [kind, l, r, v] : ops) {
+        if (kind == "assign") set_range(set_range, l, r, v, 1, 0, n - 1);
+        else out.push_back(q(q, l, r, 1, 0, n - 1));
+    }
+    return out;
+}
+
+int main() {
+    auto r = assign_and_sum({1, 2, 3, 4, 5, 6, 7, 8}, {{"sum", 0, 7, 0}, {"assign", 2, 5, 0}, {"sum", 0, 7, 0}, {"assign", 4, 7, 10}, {"sum", 3, 5, 0}, {"sum", 0, 7, 0}});
+    for (size_t i = 0; i < r.size(); i++) printf("%lld%s", r[i], i + 1 < r.size() ? " " : "\n");
+}
+```
+
+```python
+def assign_and_sum(a, ops):
+    n = len(a)
+    s, tag = [0] * (4 * n), [None] * (4 * n)
+
+    def ap(nd, lo, hi, v):
+        s[nd] = v * (hi - lo + 1)
+        tag[nd] = v
+
+    def push(nd, lo, hi):
+        if tag[nd] is not None:
+            m = (lo + hi) // 2
+            ap(2 * nd, lo, m, tag[nd])
+            ap(2 * nd + 1, m + 1, hi, tag[nd])
+            tag[nd] = None
+
+    def build(nd, lo, hi):
+        if lo == hi:
+            s[nd] = a[lo]
+            return
+        m = (lo + hi) // 2
+        build(2 * nd, lo, m)
+        build(2 * nd + 1, m + 1, hi)
+        s[nd] = s[2 * nd] + s[2 * nd + 1]
+
+    def assign(l, r, v, nd, lo, hi):
+        if r < lo or hi < l:
+            return
+        if l <= lo and hi <= r:
+            ap(nd, lo, hi, v)
+            return
+        push(nd, lo, hi)
+        m = (lo + hi) // 2
+        assign(l, r, v, 2 * nd, lo, m)
+        assign(l, r, v, 2 * nd + 1, m + 1, hi)
+        s[nd] = s[2 * nd] + s[2 * nd + 1]
+
+    def q(l, r, nd, lo, hi):
+        if r < lo or hi < l:
+            return 0
+        if l <= lo and hi <= r:
+            return s[nd]
+        push(nd, lo, hi)
+        m = (lo + hi) // 2
+        return q(l, r, 2 * nd, lo, m) + q(l, r, 2 * nd + 1, m + 1, hi)
+
+    build(1, 0, n - 1)
+    out = []
+    for op in ops:
+        if op[0] == "assign":
+            assign(op[1], op[2], op[3], 1, 0, n - 1)
+        else:
+            out.append(q(op[1], op[2], 1, 0, n - 1))
+    return out
+
+
+print(*assign_and_sum([1, 2, 3, 4, 5, 6, 7, 8], [("sum", 0, 7), ("assign", 2, 5, 0), ("sum", 0, 7), ("assign", 4, 7, 10), ("sum", 3, 5), ("sum", 0, 7)]))
+```
+
+```text
+36 18 20 43
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="The light switch board">
+
+`n` lights start off. `ops` holds `("flip", l, r)` (switch every light from `l` to `r`) and `("count", l, r)` (how many of those lights are on). Write `lights(n, ops)` returning the answers to the count operations. It must handle 60 000 lights and 60 000 operations over long ranges.
+
+```python
+def lights(n, ops):
+    on = [False] * n
+    out = []
+    for op in ops:
+        if op[0] == "flip":
+            for i in range(op[1], op[2] + 1):
+                on[i] = not on[i]
+        else:
+            out.append(sum(on[op[1]:op[2] + 1]))
+    return out
+```
+
+```python
+lights(5, [("flip", 1, 3), ("count", 0, 4), ("flip", 2, 4), ("count", 0, 4), ("count", 2, 3)]) ==> [3, 2, 0]
+lights(1, [("count", 0, 0), ("flip", 0, 0), ("count", 0, 0), ("flip", 0, 0), ("count", 0, 0)]) ==> [0, 1, 0]
+ops = [("flip", (i * 7919) % 30000, (i * 7919) % 30000 + 30000) if i % 2 == 0 else ("count", (i * 104729) % 20000, (i * 104729) % 20000 + 39999) for i in range(60000)]
+r = lights(60000, ops)
+len(r) ==> 30000
+sum(r) ==> 599310572
+```
+
+<details>
+<summary>Solution</summary>
+
+Each node keeps how many of its lights are on and a flip flag. Applying a flip sets the count to length − count and toggles the flag; push hands the flip to both children. The starter switches every light in every range one at a time.
+
+<Code title="The light switch board: solution">
+
+```c
+#include <stdio.h>
+
+static int c[32], f[32];
+void ap(int nd, int lo, int hi) { c[nd] = (hi - lo + 1) - c[nd]; f[nd] ^= 1; }
+void push(int nd, int lo, int hi) { if (f[nd]) { int m = (lo + hi) / 2; ap(2 * nd, lo, m); ap(2 * nd + 1, m + 1, hi); f[nd] = 0; } }
+void flip(int nd, int lo, int hi, int l, int r) {
+    if (r < lo || hi < l) return;
+    if (l <= lo && hi <= r) { ap(nd, lo, hi); return; }
+    push(nd, lo, hi);
+    int m = (lo + hi) / 2;
+    flip(2 * nd, lo, m, l, r); flip(2 * nd + 1, m + 1, hi, l, r);
+    c[nd] = c[2 * nd] + c[2 * nd + 1];
+}
+int count(int nd, int lo, int hi, int l, int r) {
+    if (r < lo || hi < l) return 0;
+    if (l <= lo && hi <= r) return c[nd];
+    push(nd, lo, hi);
+    int m = (lo + hi) / 2;
+    return count(2 * nd, lo, m, l, r) + count(2 * nd + 1, m + 1, hi, l, r);
+}
+
+int main(void) {
+    flip(1, 0, 4, 1, 3);
+    printf("%d ", count(1, 0, 4, 0, 4));
+    flip(1, 0, 4, 2, 4);
+    printf("%d %d\n", count(1, 0, 4, 0, 4), count(1, 0, 4, 2, 3));
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <string>
+#include <tuple>
+#include <vector>
+using namespace std;
+
+vector<int> lights(int n, const vector<tuple<string, int, int>>& ops) {
+    vector<int> c(4 * n), out;
+    vector<bool> f(4 * n);
+    auto ap = [&](int nd, int lo, int hi) { c[nd] = (hi - lo + 1) - c[nd]; f[nd] = !f[nd]; };
+    auto push = [&](int nd, int lo, int hi) { if (f[nd]) { int m = (lo + hi) / 2; ap(2 * nd, lo, m); ap(2 * nd + 1, m + 1, hi); f[nd] = false; } };
+    auto flip = [&](auto&& self, int l, int r, int nd, int lo, int hi) -> void {
+        if (r < lo || hi < l) return;
+        if (l <= lo && hi <= r) { ap(nd, lo, hi); return; }
+        push(nd, lo, hi);
+        int m = (lo + hi) / 2;
+        self(self, l, r, 2 * nd, lo, m); self(self, l, r, 2 * nd + 1, m + 1, hi);
+        c[nd] = c[2 * nd] + c[2 * nd + 1];
+    };
+    auto count = [&](auto&& self, int l, int r, int nd, int lo, int hi) -> int {
+        if (r < lo || hi < l) return 0;
+        if (l <= lo && hi <= r) return c[nd];
+        push(nd, lo, hi);
+        int m = (lo + hi) / 2;
+        return self(self, l, r, 2 * nd, lo, m) + self(self, l, r, 2 * nd + 1, m + 1, hi);
+    };
+    for (auto& [kind, l, r] : ops) {
+        if (kind == "flip") flip(flip, l, r, 1, 0, n - 1);
+        else out.push_back(count(count, l, r, 1, 0, n - 1));
+    }
+    return out;
+}
+
+int main() {
+    auto r = lights(5, {{"flip", 1, 3}, {"count", 0, 4}, {"flip", 2, 4}, {"count", 0, 4}, {"count", 2, 3}});
+    for (size_t i = 0; i < r.size(); i++) printf("%d%s", r[i], i + 1 < r.size() ? " " : "\n");
+}
+```
+
+```python
+def lights(n, ops):
+    c, f = [0] * (4 * n), [False] * (4 * n)
+
+    def ap(nd, lo, hi):
+        c[nd] = (hi - lo + 1) - c[nd]
+        f[nd] = not f[nd]
+
+    def push(nd, lo, hi):
+        if f[nd]:
+            m = (lo + hi) // 2
+            ap(2 * nd, lo, m)
+            ap(2 * nd + 1, m + 1, hi)
+            f[nd] = False
+
+    def flip(l, r, nd, lo, hi):
+        if r < lo or hi < l:
+            return
+        if l <= lo and hi <= r:
+            ap(nd, lo, hi)
+            return
+        push(nd, lo, hi)
+        m = (lo + hi) // 2
+        flip(l, r, 2 * nd, lo, m)
+        flip(l, r, 2 * nd + 1, m + 1, hi)
+        c[nd] = c[2 * nd] + c[2 * nd + 1]
+
+    def count(l, r, nd, lo, hi):
+        if r < lo or hi < l:
+            return 0
+        if l <= lo and hi <= r:
+            return c[nd]
+        push(nd, lo, hi)
+        m = (lo + hi) // 2
+        return count(l, r, 2 * nd, lo, m) + count(l, r, 2 * nd + 1, m + 1, hi)
+
+    out = []
+    for kind, l, r in ops:
+        if kind == "flip":
+            flip(l, r, 1, 0, n - 1)
+        else:
+            out.append(count(l, r, 1, 0, n - 1))
+    return out
+
+
+print(*lights(5, [("flip", 1, 3), ("count", 0, 4), ("flip", 2, 4), ("count", 0, 4), ("count", 2, 3)]))
+```
+
+```text
+3 2 0
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'A lazy tag on a node means', o:['the node is wrong','an update that the node\'s children have not received yet','the node is a leaf','the node can be deleted'], a:1, w:'The node itself is already correct.'},
+{q:'When must a node push its tag down?', o:['After every update','Before any operation looks at its children','Only at the end','Never'], a:1, w:'Otherwise the children would be read out of date.'},
+{q:'Adding v to a node covering 6 elements changes its sum by', o:['v','6v','v / 6','6 + v'], a:1, w:'Every element grows by v.'},
+{q:'Two pending assign tags on the same node combine into', o:['their sum','the newer one','the older one','both, applied in order'], a:1, w:'An assign wipes out whatever came before.'},
+{q:'A range flip on lights changes a node\'s count of lit lights to', o:['0','length − count','count + 1','count'], a:1, w:'Every light switches.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Add and assign together.** A tree must support both range add and range assign. How do two tags on one node compose?
+
+<details>
+<summary>Answer</summary>
+
+Keep (assign, add) with the meaning "first set to assign if present, then add". A new assign clears the add and sets the assign. A new add just increases the add. Applying the pair to a node's sum: if assign is set, sum = assign × length, then sum += add × length.
+
+</details>
+
+**2. Range add, range minimum.** How do the stored value and the tag change for minimums?
+
+<details>
+<summary>Answer</summary>
+
+Adding *v* to every element of a range adds *v* to its minimum, so `apply` does min += *v* and tag += *v*. No length is involved. Recomputing a parent takes the min of its children as usual.
+
+</details>
+
+**3. Without lazy tags.** If only range add and point query are needed, what is a simpler structure?
+
+<details>
+<summary>Answer</summary>
+
+A Fenwick tree over differences (the Fenwick stop), or a segment tree where each node just stores an addition and a point query sums the additions on the path from the leaf to the root. Neither needs pushing.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+The next stop leaves arrays for trees: binary lifting stores, for every node, its ancestors 1, 2, 4, 8, … levels up, which answers "k-th ancestor" and "lowest common ancestor" in O(log *n*), and gives distances between any two nodes.

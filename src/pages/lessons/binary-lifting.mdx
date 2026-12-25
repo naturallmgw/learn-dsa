@@ -1,0 +1,926 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Binary lifting and LCA"
+module: j5
+meta: about 50 minutes · 2 programs · 3 challenges · 5 quiz questions
+lede: "In a rooted tree, walking up from a node one parent at a time can take as many steps as the tree is deep, which for a long chain is close to n. Binary lifting stores, for every node, its ancestors 1, 2, 4, 8 … levels up. Then any k-th ancestor takes at most log₂ n jumps, and the lowest common ancestor (LCA) of two nodes, the deepest node above both, takes about 2 log₂ n. From the LCA come distances between any two nodes, and with one more table, the heaviest edge on the path."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>Jumps of 1, 2, 4, 8
+
+<Fig name="j5-lift" wide caption="Each row of the table holds one jump size for every node. The row for 2 levels is made from the row for 1 (go up one, then up one again), the row for 4 from the row for 2, and so on. Node 9 reaches its parent 6, its grandparent 3 and the root 0 in one jump each; any other distance up is a sum of those." />
+
+Three ideas carry this stop:
+
+1. **Doubling builds the table.** `up[0][v]` is the parent. `up[k][v] = up[k−1][up[k−1][v]]`: going up 2ᵏ levels is going up 2ᵏ⁻¹ twice. With log₂ *n* rows, building takes O(*n* log *n*).
+2. **Any k is a sum of powers of two.** To climb 13 = 8 + 4 + 1 levels, jump 8, then 4, then 1. One jump per set bit of *k*.
+3. **LCA in two phases.** Lift the deeper node until both are at the same depth. If they now coincide, that is the answer. Otherwise, from the largest jump down, jump both whenever their ancestors at that height differ; at the end their common parent is the LCA.
+
+## <span class="sec-tag">The idea</span>From LCA to everything else
+
+```text
+kth_ancestor(v, k):   if k > depth[v]: none
+                      for each bit j set in k:  v = up[j][v]
+lca(u, v):            make u the deeper one;  u = kth_ancestor(u, depth[u] − depth[v])
+                      if u == v: return u
+                      for j from LOG − 1 down to 0:
+                          if up[j][u] ≠ up[j][v]:  u = up[j][u];  v = up[j][v]
+                      return up[0][u]
+distance(u, v)  =  depth[u] + depth[v] − 2 · depth[lca(u, v)]
+```
+
+### Why the second phase works
+
+After lifting, *u* and *v* are at the same depth but different nodes. Their LCA is some number of levels above them. A jump that lands on the same node for both might overshoot the LCA, so it is refused; a jump that lands on different nodes is definitely still below the LCA, so it is taken. Taking every safe jump from large to small leaves them exactly one level below the LCA, the same way binary search finds a boundary.
+
+### Weights and path questions
+
+With edge weights, store `wdepth[v]`, the total weight from the root. The weighted distance is `wdepth[u] + wdepth[v] − 2 · wdepth[lca]`. For "the heaviest edge on the path", keep a second table `mx[k][v]` with the heaviest edge among the 2ᵏ edges above *v*, built by the same doubling: `mx[k][v] = max(mx[k−1][v], mx[k−1][up[k−1][v]])`. Every jump in the LCA search then also takes the max of the jumped-over edges.
+
+<Callout kind="core" title="Other ways to get the LCA">
+An Euler tour (writing each node down every time a DFS enters or returns to it) turns LCA into a range minimum over depths, which a sparse table answers in O(1) after O(*n* log *n*) work. Tarjan's offline algorithm answers a known batch of queries with union-find in near-linear time. Binary lifting is the most flexible: it also gives k-th ancestors and path maxima.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Lifting two nodes to their meeting point
+
+<Viz kind="lifting" args="13 7" caption="Node 13 sits at depth 6 and node 7 at depth 3, so 13 first climbs 3 = 2 + 1 levels. Then both jump together while their ancestors differ. Try 9 8, 12 3 and 4 4." />
+
+## <span class="sec-tag">The code</span>Ancestors, LCA and distances
+
+The trees here number the nodes so that every parent comes before its children (`parent[i] < i`), so depths can be filled in a single loop without a DFS. For a tree given as an edge list, one BFS from the root produces that order.
+
+<Code title="1. k-th ancestors, LCA and distances">
+
+```c
+#include <stdio.h>
+
+#define MAXN 100000
+#define LOG 17                       // 2^17 > 100000
+static int up[LOG][MAXN], depth[MAXN], parent[MAXN];
+static int n;
+
+void build(void) {
+    depth[0] = 0;
+    for (int i = 1; i < n; i++) depth[i] = depth[parent[i]] + 1;
+    for (int v = 0; v < n; v++) up[0][v] = parent[v] < 0 ? 0 : parent[v];
+    for (int k = 1; k < LOG; k++)
+        for (int v = 0; v < n; v++) up[k][v] = up[k - 1][up[k - 1][v]];
+}
+
+int kth(int v, int k) {                  // -1 if that is above the root
+    if (k > depth[v]) return -1;
+    for (int j = 0; k; j++, k >>= 1)
+        if (k & 1) v = up[j][v];
+    return v;
+}
+
+int lca(int u, int v) {
+    if (depth[u] < depth[v]) { int t = u; u = v; v = t; }
+    u = kth(u, depth[u] - depth[v]);
+    if (u == v) return u;
+    for (int k = LOG - 1; k >= 0; k--)
+        if (up[k][u] != up[k][v]) { u = up[k][u]; v = up[k][v]; }
+    return up[0][u];
+}
+
+int dist(int u, int v) { return depth[u] + depth[v] - 2 * depth[lca(u, v)]; }
+
+int main(void) {
+    int small[10] = {-1, 0, 0, 1, 1, 2, 3, 3, 5, 6};
+    n = 10;
+    for (int i = 0; i < n; i++) parent[i] = small[i];
+    build();
+    printf("depths:");
+    for (int i = 0; i < n; i++) printf(" %d", depth[i]);
+    printf("\n9: 1 up = %d, 3 up = %d, 4 up = %d, 5 up = %d (above the root)\n", kth(9, 1), kth(9, 3), kth(9, 4), kth(9, 5));
+    printf("LCA(9, 7) = %d, LCA(9, 4) = %d, LCA(8, 7) = %d, LCA(6, 3) = %d\n", lca(9, 7), lca(9, 4), lca(8, 7), lca(6, 3));
+    printf("distances: 9-7 = %d, 8-7 = %d, 4-5 = %d\n", dist(9, 7), dist(8, 7), dist(4, 5));
+
+    n = 100000;
+    parent[0] = -1;
+    for (long long i = 1; i < n; i++) { long long p = i - 1 - i * 7919 % 7; parent[i] = p < 0 ? 0 : (int)p; }
+    build();
+    int deepest = 0;
+    for (int i = 0; i < n; i++) if (depth[i] > deepest) deepest = depth[i];
+    long long dsum = 0, ksum = 0;
+    for (long long i = 0; i < 100000; i++) {
+        dsum += dist((int)(i * 104729 % n), (int)((i * 7919 + 13) % n));
+        ksum += kth((int)(i * 104729 % n), (int)(i * 31 % 20000));
+    }
+    printf("100000 nodes, deepest at depth %d: 100000 distances add up to %lld, 100000 ancestors to %lld\n", deepest, dsum, ksum);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+struct Lifting {
+    int n, LOG;
+    vector<int> depth;
+    vector<vector<int>> up;
+    Lifting(const vector<int>& parent) : n(parent.size()), LOG(1), depth(n) {
+        while ((1 << LOG) <= n) LOG++;
+        up.assign(LOG, vector<int>(n));
+        for (int i = 1; i < n; i++) depth[i] = depth[parent[i]] + 1;
+        for (int v = 0; v < n; v++) up[0][v] = max(parent[v], 0);
+        for (int k = 1; k < LOG; k++)
+            for (int v = 0; v < n; v++) up[k][v] = up[k - 1][up[k - 1][v]];
+    }
+    int kth(int v, int k) const {
+        if (k > depth[v]) return -1;
+        for (int j = 0; k; j++, k >>= 1)
+            if (k & 1) v = up[j][v];
+        return v;
+    }
+    int lca(int u, int v) const {
+        if (depth[u] < depth[v]) swap(u, v);
+        u = kth(u, depth[u] - depth[v]);
+        if (u == v) return u;
+        for (int k = LOG - 1; k >= 0; k--)
+            if (up[k][u] != up[k][v]) { u = up[k][u]; v = up[k][v]; }
+        return up[0][u];
+    }
+    int dist(int u, int v) const { return depth[u] + depth[v] - 2 * depth[lca(u, v)]; }
+};
+
+int main() {
+    Lifting t({-1, 0, 0, 1, 1, 2, 3, 3, 5, 6});
+    printf("depths:");
+    for (int d : t.depth) printf(" %d", d);
+    printf("\n9: 1 up = %d, 3 up = %d, 4 up = %d, 5 up = %d (above the root)\n", t.kth(9, 1), t.kth(9, 3), t.kth(9, 4), t.kth(9, 5));
+    printf("LCA(9, 7) = %d, LCA(9, 4) = %d, LCA(8, 7) = %d, LCA(6, 3) = %d\n", t.lca(9, 7), t.lca(9, 4), t.lca(8, 7), t.lca(6, 3));
+    printf("distances: 9-7 = %d, 8-7 = %d, 4-5 = %d\n", t.dist(9, 7), t.dist(8, 7), t.dist(4, 5));
+
+    int n = 100000;
+    vector<int> parent(n, -1);
+    for (long long i = 1; i < n; i++) parent[i] = max(0LL, i - 1 - i * 7919 % 7);
+    Lifting big(parent);
+    int deepest = *max_element(big.depth.begin(), big.depth.end());
+    long long dsum = 0, ksum = 0;
+    for (long long i = 0; i < 100000; i++) {
+        dsum += big.dist(i * 104729 % n, (i * 7919 + 13) % n);
+        ksum += big.kth(i * 104729 % n, i * 31 % 20000);
+    }
+    printf("100000 nodes, deepest at depth %d: 100000 distances add up to %lld, 100000 ancestors to %lld\n", deepest, dsum, ksum);
+}
+```
+
+```python
+class Lifting:
+    def __init__(self, parent):
+        n = len(parent)
+        self.LOG = max(1, n.bit_length())
+        self.depth = [0] * n
+        for i in range(1, n):                       # parents come before children
+            self.depth[i] = self.depth[parent[i]] + 1
+        self.up = [[max(p, 0) for p in parent]]
+        for k in range(1, self.LOG):
+            prev = self.up[-1]
+            self.up.append([prev[prev[v]] for v in range(n)])
+
+    def kth(self, v, k):
+        if k > self.depth[v]:
+            return -1
+        j = 0
+        while k:
+            if k & 1:
+                v = self.up[j][v]
+            k >>= 1
+            j += 1
+        return v
+
+    def lca(self, u, v):
+        if self.depth[u] < self.depth[v]:
+            u, v = v, u
+        u = self.kth(u, self.depth[u] - self.depth[v])
+        if u == v:
+            return u
+        for k in range(self.LOG - 1, -1, -1):
+            if self.up[k][u] != self.up[k][v]:
+                u, v = self.up[k][u], self.up[k][v]
+        return self.up[0][u]
+
+    def dist(self, u, v):
+        return self.depth[u] + self.depth[v] - 2 * self.depth[self.lca(u, v)]
+
+
+t = Lifting([-1, 0, 0, 1, 1, 2, 3, 3, 5, 6])
+print("depths:", *t.depth)
+print(f"9: 1 up = {t.kth(9, 1)}, 3 up = {t.kth(9, 3)}, 4 up = {t.kth(9, 4)}, 5 up = {t.kth(9, 5)} (above the root)")
+print(f"LCA(9, 7) = {t.lca(9, 7)}, LCA(9, 4) = {t.lca(9, 4)}, LCA(8, 7) = {t.lca(8, 7)}, LCA(6, 3) = {t.lca(6, 3)}")
+print(f"distances: 9-7 = {t.dist(9, 7)}, 8-7 = {t.dist(8, 7)}, 4-5 = {t.dist(4, 5)}")
+
+n = 100000
+big = Lifting([-1] + [max(0, i - 1 - i * 7919 % 7) for i in range(1, n)])
+dsum = sum(big.dist(i * 104729 % n, (i * 7919 + 13) % n) for i in range(100000))
+ksum = sum(big.kth(i * 104729 % n, i * 31 % 20000) for i in range(100000))
+print(f"100000 nodes, deepest at depth {max(big.depth)}: 100000 distances add up to {dsum}, 100000 ancestors to {ksum}")
+```
+
+```text
+depths: 0 1 1 2 2 2 3 3 3 4
+9: 1 up = 6, 3 up = 1, 4 up = 0, 5 up = -1 (above the root)
+LCA(9, 7) = 3, LCA(9, 4) = 1, LCA(8, 7) = 0, LCA(6, 3) = 3
+distances: 9-7 = 3, 8-7 = 6, 4-5 = 4
+100000 nodes, deepest at depth 28572: 100000 distances add up to 2167287278, 100000 ancestors to 2155823336
+```
+
+</Code>
+
+The big tree is shaped like a long, bushy chain about 28 000 levels deep. Walking up one parent at a time would cost thousands of steps per query; lifting needs at most 17 jumps for each phase.
+
+<Code title="2. Weighted distances and the heaviest edge on a path">
+
+```c
+#include <stdio.h>
+
+#define MAXN 100000
+#define LOG 17
+static int up[LOG][MAXN], mx[LOG][MAXN], depth[MAXN], parent[MAXN], w[MAXN];
+static long long wdepth[MAXN];
+static int n;
+
+void build(void) {
+    for (int i = 1; i < n; i++) { depth[i] = depth[parent[i]] + 1; wdepth[i] = wdepth[parent[i]] + w[i]; }
+    for (int v = 0; v < n; v++) { up[0][v] = parent[v] < 0 ? 0 : parent[v]; mx[0][v] = parent[v] < 0 ? 0 : w[v]; }
+    for (int k = 1; k < LOG; k++)
+        for (int v = 0; v < n; v++) {
+            int mid = up[k - 1][v];
+            up[k][v] = up[k - 1][mid];
+            mx[k][v] = mx[k - 1][v] > mx[k - 1][mid] ? mx[k - 1][v] : mx[k - 1][mid];
+        }
+}
+
+int imax(int a, int b) { return a > b ? a : b; }
+
+// returns the LCA; *heaviest gets the heaviest edge on the path
+int walk(int u, int v, int* heaviest) {
+    int best = 0;
+    if (depth[u] < depth[v]) { int t = u; u = v; v = t; }
+    for (int k = 0, diff = depth[u] - depth[v]; diff; k++, diff >>= 1)
+        if (diff & 1) { best = imax(best, mx[k][u]); u = up[k][u]; }
+    if (u != v) {
+        for (int k = LOG - 1; k >= 0; k--)
+            if (up[k][u] != up[k][v]) {
+                best = imax(best, imax(mx[k][u], mx[k][v]));
+                u = up[k][u]; v = up[k][v];
+            }
+        best = imax(best, imax(mx[0][u], mx[0][v]));
+        u = up[0][u];
+    }
+    *heaviest = best;
+    return u;
+}
+
+int main(void) {
+    int sp[10] = {-1, 0, 0, 1, 1, 2, 3, 3, 5, 6}, sw[10] = {0, 4, 2, 7, 1, 3, 5, 6, 8, 2};
+    n = 10;
+    for (int i = 0; i < n; i++) { parent[i] = sp[i]; w[i] = sw[i]; }
+    build();
+    printf("weighted depths:");
+    for (int i = 0; i < n; i++) printf(" %lld", wdepth[i]);
+    printf("\n");
+    int pairs[3][2] = {{9, 7}, {9, 8}, {4, 7}};
+    for (int q = 0; q < 3; q++) {
+        int h, a = pairs[q][0], b = pairs[q][1], c = walk(a, b, &h);
+        printf("%d-%d: length %lld, heaviest edge %d\n", a, b, wdepth[a] + wdepth[b] - 2 * wdepth[c], h);
+    }
+
+    n = 100000;
+    parent[0] = -1; w[0] = 0;
+    for (long long i = 1; i < n; i++) {
+        long long p = i - 1 - i * 7919 % 7;
+        parent[i] = p < 0 ? 0 : (int)p;
+        w[i] = (int)((n - i) / 50 + i * 37 % 7);
+    }
+    build();
+    long long lsum = 0, hsum = 0;
+    for (long long i = 0; i < 100000; i++) {
+        int h, a = (int)(i * 104729 % n), b = (int)((i * 7919 + 13) % n), c = walk(a, b, &h);
+        lsum += wdepth[a] + wdepth[b] - 2 * wdepth[c];
+        hsum += h;
+    }
+    printf("100000 nodes: weighted distances add up to %lld, heaviest edges to %lld\n", lsum, hsum);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <utility>
+#include <vector>
+using namespace std;
+
+struct Weighted {
+    int n, LOG;
+    vector<int> depth;
+    vector<long long> wdepth;
+    vector<vector<int>> up, mx;
+    Weighted(const vector<int>& parent, const vector<int>& w) : n(parent.size()), LOG(1), depth(n), wdepth(n) {
+        while ((1 << LOG) <= n) LOG++;
+        up.assign(LOG, vector<int>(n)); mx.assign(LOG, vector<int>(n));
+        for (int i = 1; i < n; i++) { depth[i] = depth[parent[i]] + 1; wdepth[i] = wdepth[parent[i]] + w[i]; }
+        for (int v = 0; v < n; v++) { up[0][v] = max(parent[v], 0); mx[0][v] = parent[v] < 0 ? 0 : w[v]; }
+        for (int k = 1; k < LOG; k++)
+            for (int v = 0; v < n; v++) {
+                int mid = up[k - 1][v];
+                up[k][v] = up[k - 1][mid];
+                mx[k][v] = max(mx[k - 1][v], mx[k - 1][mid]);
+            }
+    }
+    pair<int, int> walk(int u, int v) const {          // (LCA, heaviest edge on the path)
+        int best = 0;
+        if (depth[u] < depth[v]) swap(u, v);
+        for (int k = 0, diff = depth[u] - depth[v]; diff; k++, diff >>= 1)
+            if (diff & 1) { best = max(best, mx[k][u]); u = up[k][u]; }
+        if (u == v) return {u, best};
+        for (int k = LOG - 1; k >= 0; k--)
+            if (up[k][u] != up[k][v]) { best = max({best, mx[k][u], mx[k][v]}); u = up[k][u]; v = up[k][v]; }
+        return {up[0][u], max({best, mx[0][u], mx[0][v]})};
+    }
+    long long length(int u, int v) const { return wdepth[u] + wdepth[v] - 2 * wdepth[walk(u, v).first]; }
+};
+
+int main() {
+    Weighted t({-1, 0, 0, 1, 1, 2, 3, 3, 5, 6}, {0, 4, 2, 7, 1, 3, 5, 6, 8, 2});
+    printf("weighted depths:");
+    for (long long d : t.wdepth) printf(" %lld", d);
+    printf("\n");
+    for (auto [a, b] : vector<pair<int, int>>{{9, 7}, {9, 8}, {4, 7}})
+        printf("%d-%d: length %lld, heaviest edge %d\n", a, b, t.length(a, b), t.walk(a, b).second);
+
+    int n = 100000;
+    vector<int> parent(n, -1), w(n, 0);
+    for (long long i = 1; i < n; i++) { parent[i] = max(0LL, i - 1 - i * 7919 % 7); w[i] = (n - i) / 50 + i * 37 % 7; }
+    Weighted big(parent, w);
+    long long lsum = 0, hsum = 0;
+    for (long long i = 0; i < 100000; i++) {
+        int a = i * 104729 % n, b = (i * 7919 + 13) % n;
+        lsum += big.length(a, b);
+        hsum += big.walk(a, b).second;
+    }
+    printf("100000 nodes: weighted distances add up to %lld, heaviest edges to %lld\n", lsum, hsum);
+}
+```
+
+```python
+class Weighted:
+    def __init__(self, parent, w):
+        n = len(parent)
+        self.LOG = max(1, n.bit_length())
+        self.depth, self.wdepth = [0] * n, [0] * n
+        for i in range(1, n):
+            self.depth[i] = self.depth[parent[i]] + 1
+            self.wdepth[i] = self.wdepth[parent[i]] + w[i]
+        self.up = [[max(p, 0) for p in parent]]
+        self.mx = [[w[v] if parent[v] >= 0 else 0 for v in range(n)]]
+        for k in range(1, self.LOG):
+            pu, pm = self.up[-1], self.mx[-1]
+            self.up.append([pu[pu[v]] for v in range(n)])
+            self.mx.append([max(pm[v], pm[pu[v]]) for v in range(n)])   # heaviest of the 2^k edges above v
+
+    def walk(self, u, v):           # (LCA, heaviest edge on the path)
+        up, mx, best = self.up, self.mx, 0
+        if self.depth[u] < self.depth[v]:
+            u, v = v, u
+        diff, k = self.depth[u] - self.depth[v], 0
+        while diff:
+            if diff & 1:
+                best = max(best, mx[k][u])
+                u = up[k][u]
+            diff >>= 1
+            k += 1
+        if u == v:
+            return u, best
+        for k in range(self.LOG - 1, -1, -1):
+            if up[k][u] != up[k][v]:
+                best = max(best, mx[k][u], mx[k][v])
+                u, v = up[k][u], up[k][v]
+        return up[0][u], max(best, mx[0][u], mx[0][v])
+
+    def length(self, u, v):
+        return self.wdepth[u] + self.wdepth[v] - 2 * self.wdepth[self.walk(u, v)[0]]
+
+
+t = Weighted([-1, 0, 0, 1, 1, 2, 3, 3, 5, 6], [0, 4, 2, 7, 1, 3, 5, 6, 8, 2])
+print("weighted depths:", *t.wdepth)
+for a, b in [(9, 7), (9, 8), (4, 7)]:
+    print(f"{a}-{b}: length {t.length(a, b)}, heaviest edge {t.walk(a, b)[1]}")
+
+n = 100000
+parent = [-1] + [max(0, i - 1 - i * 7919 % 7) for i in range(1, n)]
+w = [0] + [(n - i) // 50 + i * 37 % 7 for i in range(1, n)]
+big = Weighted(parent, w)
+pairs = [(i * 104729 % n, (i * 7919 + 13) % n) for i in range(100000)]
+lsum = sum(big.length(a, b) for a, b in pairs)
+hsum = sum(big.walk(a, b)[1] for a, b in pairs)
+print(f"100000 nodes: weighted distances add up to {lsum}, heaviest edges to {hsum}")
+```
+
+```text
+weighted depths: 0 4 2 11 5 5 16 17 13 18
+9-7: length 13, heaviest edge 6
+9-8: length 31, heaviest edge 8
+4-7: length 14, heaviest edge 7
+100000 nodes: weighted distances add up to 2813689329450, heaviest edges to 182713100
+```
+
+</Code>
+
+Each node's edge weight here is larger near the root, so the heaviest edge on a path is the one closest to the LCA, which is a quick way to see that the walk reaches the right place.
+
+## <span class="sec-tag">Costs at a glance</span>Log n per question
+
+| Question | Walking up one parent at a time | Binary lifting |
+|---|---|---|
+| Build | nothing | O(*n* log *n*) time and memory |
+| k-th ancestor | O(*k*) | O(log *k*) |
+| LCA, distance | O(depth) | O(log *n*) |
+| Heaviest edge on a path | O(path length) | O(log *n*) with a second table |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="Ancestors far up">
+
+`parent[i]` is the parent of node `i` (the root has `-1`, and every parent comes before its children). `queries` is a list of `(v, k)`. Write `kth_ancestors(parent, queries)` returning the k-th ancestor of each `v`, or `-1` when that would be above the root. It must handle 60 000 nodes in a tree about 17 000 levels deep, and 60 000 queries.
+
+```python
+def kth_ancestors(parent, queries):
+    out = []
+    for v, k in queries:
+        while k > 0 and v != -1:
+            v = parent[v]
+            k -= 1
+        out.append(v)
+    return out
+```
+
+```python
+kth_ancestors([-1, 0, 0, 1, 1, 2, 3, 3, 5, 6], [(9, 1), (9, 3), (9, 4), (9, 5), (8, 0), (7, 2)]) ==> [6, 1, 0, -1, 8, 1]
+kth_ancestors([-1], [(0, 0), (0, 1)]) ==> [0, -1]
+P = [-1] + [max(0, i - 1 - (i * 7919) % 7) for i in range(1, 60000)]
+r = kth_ancestors(P, [((i * 104729) % 60000, (i * 31) % 12000) for i in range(60000)])
+sum(r) ==> 776122270
+r.count(-1) ==> 23515
+```
+
+<details>
+<summary>Solution</summary>
+
+Build `up[k][v]` by doubling, then answer each query with one jump per set bit of *k*, after checking *k* against the depth. The starter climbs one parent at a time, up to 12 000 steps per query.
+
+<Code title="Ancestors far up: solution">
+
+```c
+#include <stdio.h>
+
+#define LOG 4
+static int up[LOG][10], depth[10];
+
+int kth(int v, int k) {
+    if (k > depth[v]) return -1;
+    for (int j = 0; k; j++, k >>= 1)
+        if (k & 1) v = up[j][v];
+    return v;
+}
+
+int main(void) {
+    int parent[10] = {-1, 0, 0, 1, 1, 2, 3, 3, 5, 6}, n = 10;
+    for (int i = 1; i < n; i++) depth[i] = depth[parent[i]] + 1;
+    for (int v = 0; v < n; v++) up[0][v] = parent[v] < 0 ? 0 : parent[v];
+    for (int k = 1; k < LOG; k++)
+        for (int v = 0; v < n; v++) up[k][v] = up[k - 1][up[k - 1][v]];
+    int q[6][2] = {{9, 1}, {9, 3}, {9, 4}, {9, 5}, {8, 0}, {7, 2}};
+    for (int i = 0; i < 6; i++) printf("%d%s", kth(q[i][0], q[i][1]), i < 5 ? " " : "\n");
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <utility>
+#include <vector>
+using namespace std;
+
+vector<int> kth_ancestors(const vector<int>& parent, const vector<pair<int, int>>& queries) {
+    int n = parent.size(), LOG = 1;
+    while ((1 << LOG) <= n) LOG++;
+    vector<int> depth(n);
+    for (int i = 1; i < n; i++) depth[i] = depth[parent[i]] + 1;
+    vector<vector<int>> up(LOG, vector<int>(n));
+    for (int v = 0; v < n; v++) up[0][v] = max(parent[v], 0);
+    for (int k = 1; k < LOG; k++)
+        for (int v = 0; v < n; v++) up[k][v] = up[k - 1][up[k - 1][v]];
+    vector<int> out;
+    for (auto [v, k] : queries) {
+        if (k > depth[v]) { out.push_back(-1); continue; }
+        for (int j = 0; k; j++, k >>= 1)
+            if (k & 1) v = up[j][v];
+        out.push_back(v);
+    }
+    return out;
+}
+
+int main() {
+    auto r = kth_ancestors({-1, 0, 0, 1, 1, 2, 3, 3, 5, 6}, {{9, 1}, {9, 3}, {9, 4}, {9, 5}, {8, 0}, {7, 2}});
+    for (size_t i = 0; i < r.size(); i++) printf("%d%s", r[i], i + 1 < r.size() ? " " : "\n");
+}
+```
+
+```python
+def kth_ancestors(parent, queries):
+    n = len(parent)
+    LOG = max(1, n.bit_length())
+    depth = [0] * n
+    for i in range(1, n):
+        depth[i] = depth[parent[i]] + 1
+    up = [[max(p, 0) for p in parent]]
+    for _ in range(1, LOG):
+        prev = up[-1]
+        up.append([prev[prev[v]] for v in range(n)])
+    out = []
+    for v, k in queries:
+        if k > depth[v]:
+            out.append(-1)
+            continue
+        j = 0
+        while k:
+            if k & 1:
+                v = up[j][v]
+            k >>= 1
+            j += 1
+        out.append(v)
+    return out
+
+
+print(*kth_ancestors([-1, 0, 0, 1, 1, 2, 3, 3, 5, 6], [(9, 1), (9, 3), (9, 4), (9, 5), (8, 0), (7, 2)]))
+```
+
+```text
+6 1 0 -1 8 1
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="How far apart?">
+
+With `parent` as before, write `distances(parent, queries)` returning, for each pair `(u, v)`, the number of edges on the path between them. It must handle 60 000 nodes and 60 000 pairs.
+
+```python
+def distances(parent, queries):
+    depth = [0] * len(parent)
+    for i in range(1, len(parent)):
+        depth[i] = depth[parent[i]] + 1
+    out = []
+    for u, v in queries:
+        d = 0
+        while u != v:
+            if depth[u] < depth[v]:
+                u, v = v, u
+            u = parent[u]
+            d += 1
+        out.append(d)
+    return out
+```
+
+```python
+distances([-1, 0, 0, 1, 1, 2, 3, 3, 5, 6], [(9, 7), (8, 7), (4, 5), (6, 6), (9, 0)]) ==> [3, 6, 4, 0, 4]
+distances([-1, 0, 1, 2, 3], [(4, 0), (1, 3)]) ==> [4, 2]
+P = [-1] + [max(0, i - 1 - (i * 7919) % 7) for i in range(1, 60000)]
+r = distances(P, [((i * 104729) % 60000, (i * 7919 + 13) % 60000) for i in range(60000)])
+sum(r) ==> 780265884
+max(r) ==> 34144
+```
+
+<details>
+<summary>Solution</summary>
+
+Distance is `depth[u] + depth[v] − 2 · depth[lca]`, with the LCA from binary lifting. The starter walks both nodes all the way up to their meeting point, which here is often more than 10 000 steps.
+
+<Code title="How far apart?: solution">
+
+```c
+#include <stdio.h>
+
+#define LOG 4
+static int up[LOG][10], depth[10];
+
+int lca(int u, int v) {
+    if (depth[u] < depth[v]) { int t = u; u = v; v = t; }
+    for (int k = 0, d = depth[u] - depth[v]; d; k++, d >>= 1)
+        if (d & 1) u = up[k][u];
+    if (u == v) return u;
+    for (int k = LOG - 1; k >= 0; k--)
+        if (up[k][u] != up[k][v]) { u = up[k][u]; v = up[k][v]; }
+    return up[0][u];
+}
+
+int main(void) {
+    int parent[10] = {-1, 0, 0, 1, 1, 2, 3, 3, 5, 6}, n = 10;
+    for (int i = 1; i < n; i++) depth[i] = depth[parent[i]] + 1;
+    for (int v = 0; v < n; v++) up[0][v] = parent[v] < 0 ? 0 : parent[v];
+    for (int k = 1; k < LOG; k++)
+        for (int v = 0; v < n; v++) up[k][v] = up[k - 1][up[k - 1][v]];
+    int q[5][2] = {{9, 7}, {8, 7}, {4, 5}, {6, 6}, {9, 0}};
+    for (int i = 0; i < 5; i++) {
+        int a = q[i][0], b = q[i][1];
+        printf("%d%s", depth[a] + depth[b] - 2 * depth[lca(a, b)], i < 4 ? " " : "\n");
+    }
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <utility>
+#include <vector>
+using namespace std;
+
+vector<int> distances(const vector<int>& parent, const vector<pair<int, int>>& queries) {
+    int n = parent.size(), LOG = 1;
+    while ((1 << LOG) <= n) LOG++;
+    vector<int> depth(n);
+    for (int i = 1; i < n; i++) depth[i] = depth[parent[i]] + 1;
+    vector<vector<int>> up(LOG, vector<int>(n));
+    for (int v = 0; v < n; v++) up[0][v] = max(parent[v], 0);
+    for (int k = 1; k < LOG; k++)
+        for (int v = 0; v < n; v++) up[k][v] = up[k - 1][up[k - 1][v]];
+    vector<int> out;
+    for (auto [a, b] : queries) {
+        int u = a, v = b;
+        if (depth[u] < depth[v]) swap(u, v);
+        for (int k = 0, d = depth[u] - depth[v]; d; k++, d >>= 1)
+            if (d & 1) u = up[k][u];
+        if (u != v) {
+            for (int k = LOG - 1; k >= 0; k--)
+                if (up[k][u] != up[k][v]) { u = up[k][u]; v = up[k][v]; }
+            u = up[0][u];
+        }
+        out.push_back(depth[a] + depth[b] - 2 * depth[u]);
+    }
+    return out;
+}
+
+int main() {
+    auto r = distances({-1, 0, 0, 1, 1, 2, 3, 3, 5, 6}, {{9, 7}, {8, 7}, {4, 5}, {6, 6}, {9, 0}});
+    for (size_t i = 0; i < r.size(); i++) printf("%d%s", r[i], i + 1 < r.size() ? " " : "\n");
+}
+```
+
+```python
+def distances(parent, queries):
+    n = len(parent)
+    LOG = max(1, n.bit_length())
+    depth = [0] * n
+    for i in range(1, n):
+        depth[i] = depth[parent[i]] + 1
+    up = [[max(p, 0) for p in parent]]
+    for _ in range(1, LOG):
+        prev = up[-1]
+        up.append([prev[prev[v]] for v in range(n)])
+
+    def lca(u, v):
+        if depth[u] < depth[v]:
+            u, v = v, u
+        d, k = depth[u] - depth[v], 0
+        while d:
+            if d & 1:
+                u = up[k][u]
+            d >>= 1
+            k += 1
+        if u == v:
+            return u
+        for k in range(LOG - 1, -1, -1):
+            if up[k][u] != up[k][v]:
+                u, v = up[k][u], up[k][v]
+        return up[0][u]
+
+    return [depth[a] + depth[b] - 2 * depth[lca(a, b)] for a, b in queries]
+
+
+print(*distances([-1, 0, 0, 1, 1, 2, 3, 3, 5, 6], [(9, 7), (8, 7), (4, 5), (6, 6), (9, 0)]))
+```
+
+```text
+3 6 4 0 4
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="The weakest bridge">
+
+Each node `i > 0` hangs from its parent by an edge of weight `weight[i]` (`weight[0]` is unused). Write `heaviest_edge(parent, weight, queries)` returning, for each pair `(u, v)`, the largest edge weight on the path between them (0 when `u == v`). It must handle 60 000 nodes and 60 000 pairs.
+
+```python
+def heaviest_edge(parent, weight, queries):
+    depth = [0] * len(parent)
+    for i in range(1, len(parent)):
+        depth[i] = depth[parent[i]] + 1
+    out = []
+    for u, v in queries:
+        best = 0
+        while u != v:
+            if depth[u] < depth[v]:
+                u, v = v, u
+            best = max(best, weight[u])
+            u = parent[u]
+        out.append(best)
+    return out
+```
+
+```python
+heaviest_edge([-1, 0, 0, 1, 1, 2, 3, 3, 5, 6], [0, 4, 2, 7, 1, 3, 5, 6, 8, 2], [(9, 7), (9, 8), (4, 7), (9, 9)]) ==> [6, 8, 7, 0]
+heaviest_edge([-1, 0], [0, 5], [(1, 0)]) ==> [5]
+P = [-1] + [max(0, i - 1 - (i * 7919) % 7) for i in range(1, 60000)]
+W = [0] + [(60000 - i) // 50 + (i * 37) % 7 for i in range(1, 60000)]
+r = heaviest_edge(P, W, [((i * 104729) % 60000, (i * 7919 + 13) % 60000) for i in range(60000)])
+sum(r) ==> 65871975
+r[:5] ==> [1204, 1204, 1205, 919, 1204]
+```
+
+<details>
+<summary>Solution</summary>
+
+Next to `up[k][v]`, keep `mx[k][v]`, the heaviest of the 2ᵏ edges above *v*, built the same way. Every jump while lifting and while searching for the LCA folds in the `mx` value of the edges it skips; the last step adds the two edges into the LCA.
+
+<Code title="The weakest bridge: solution">
+
+```c
+#include <stdio.h>
+
+#define LOG 4
+static int up[LOG][10], mx[LOG][10], depth[10];
+int imax(int a, int b) { return a > b ? a : b; }
+
+int heaviest(int u, int v) {
+    int best = 0;
+    if (depth[u] < depth[v]) { int t = u; u = v; v = t; }
+    for (int k = 0, d = depth[u] - depth[v]; d; k++, d >>= 1)
+        if (d & 1) { best = imax(best, mx[k][u]); u = up[k][u]; }
+    if (u == v) return best;
+    for (int k = LOG - 1; k >= 0; k--)
+        if (up[k][u] != up[k][v]) { best = imax(best, imax(mx[k][u], mx[k][v])); u = up[k][u]; v = up[k][v]; }
+    return imax(best, imax(mx[0][u], mx[0][v]));
+}
+
+int main(void) {
+    int parent[10] = {-1, 0, 0, 1, 1, 2, 3, 3, 5, 6}, w[10] = {0, 4, 2, 7, 1, 3, 5, 6, 8, 2}, n = 10;
+    for (int i = 1; i < n; i++) depth[i] = depth[parent[i]] + 1;
+    for (int v = 0; v < n; v++) { up[0][v] = parent[v] < 0 ? 0 : parent[v]; mx[0][v] = parent[v] < 0 ? 0 : w[v]; }
+    for (int k = 1; k < LOG; k++)
+        for (int v = 0; v < n; v++) { up[k][v] = up[k - 1][up[k - 1][v]]; mx[k][v] = imax(mx[k - 1][v], mx[k - 1][up[k - 1][v]]); }
+    int q[4][2] = {{9, 7}, {9, 8}, {4, 7}, {9, 9}};
+    for (int i = 0; i < 4; i++) printf("%d%s", heaviest(q[i][0], q[i][1]), i < 3 ? " " : "\n");
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <utility>
+#include <vector>
+using namespace std;
+
+vector<int> heaviest_edge(const vector<int>& parent, const vector<int>& weight, const vector<pair<int, int>>& queries) {
+    int n = parent.size(), LOG = 1;
+    while ((1 << LOG) <= n) LOG++;
+    vector<int> depth(n);
+    for (int i = 1; i < n; i++) depth[i] = depth[parent[i]] + 1;
+    vector<vector<int>> up(LOG, vector<int>(n)), mx(LOG, vector<int>(n));
+    for (int v = 0; v < n; v++) { up[0][v] = max(parent[v], 0); mx[0][v] = parent[v] < 0 ? 0 : weight[v]; }
+    for (int k = 1; k < LOG; k++)
+        for (int v = 0; v < n; v++) { up[k][v] = up[k - 1][up[k - 1][v]]; mx[k][v] = max(mx[k - 1][v], mx[k - 1][up[k - 1][v]]); }
+    vector<int> out;
+    for (auto [u, v] : queries) {
+        int best = 0;
+        if (depth[u] < depth[v]) swap(u, v);
+        for (int k = 0, d = depth[u] - depth[v]; d; k++, d >>= 1)
+            if (d & 1) { best = max(best, mx[k][u]); u = up[k][u]; }
+        if (u != v) {
+            for (int k = LOG - 1; k >= 0; k--)
+                if (up[k][u] != up[k][v]) { best = max({best, mx[k][u], mx[k][v]}); u = up[k][u]; v = up[k][v]; }
+            best = max({best, mx[0][u], mx[0][v]});
+        }
+        out.push_back(best);
+    }
+    return out;
+}
+
+int main() {
+    auto r = heaviest_edge({-1, 0, 0, 1, 1, 2, 3, 3, 5, 6}, {0, 4, 2, 7, 1, 3, 5, 6, 8, 2}, {{9, 7}, {9, 8}, {4, 7}, {9, 9}});
+    for (size_t i = 0; i < r.size(); i++) printf("%d%s", r[i], i + 1 < r.size() ? " " : "\n");
+}
+```
+
+```python
+def heaviest_edge(parent, weight, queries):
+    n = len(parent)
+    LOG = max(1, n.bit_length())
+    depth = [0] * n
+    for i in range(1, n):
+        depth[i] = depth[parent[i]] + 1
+    up = [[max(p, 0) for p in parent]]
+    mx = [[weight[v] if parent[v] >= 0 else 0 for v in range(n)]]
+    for _ in range(1, LOG):
+        pu, pm = up[-1], mx[-1]
+        up.append([pu[pu[v]] for v in range(n)])
+        mx.append([max(pm[v], pm[pu[v]]) for v in range(n)])
+    out = []
+    for u, v in queries:
+        best = 0
+        if depth[u] < depth[v]:
+            u, v = v, u
+        d, k = depth[u] - depth[v], 0
+        while d:
+            if d & 1:
+                best = max(best, mx[k][u])
+                u = up[k][u]
+            d >>= 1
+            k += 1
+        if u != v:
+            for k in range(LOG - 1, -1, -1):
+                if up[k][u] != up[k][v]:
+                    best = max(best, mx[k][u], mx[k][v])
+                    u, v = up[k][u], up[k][v]
+            best = max(best, mx[0][u], mx[0][v])
+        out.append(best)
+    return out
+
+
+print(*heaviest_edge([-1, 0, 0, 1, 1, 2, 3, 3, 5, 6], [0, 4, 2, 7, 1, 3, 5, 6, 8, 2], [(9, 7), (9, 8), (4, 7), (9, 9)]))
+```
+
+```text
+6 8 7 0
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'up[3][v] is', o:['v\'s 3rd ancestor','v\'s 8th ancestor','v\'s depth','the 3rd child of v'], a:1, w:'Row k holds the ancestor 2^k levels up.'},
+{q:'How is up[k][v] computed?', o:['up[k−1][v] + 1','up[k−1][up[k−1][v]]','up[0][v] × 2','by a DFS from v'], a:1, w:'Going up 2^k levels is going up 2^(k−1) twice.'},
+{q:'To reach the 13th ancestor, which jumps are used?', o:['13 jumps of 1','8, 4 and 1','8 and 5','16 then back 3'], a:1, w:'13 is 1101 in binary.'},
+{q:'In the LCA search, both nodes jump by 2^k only when', o:['their ancestors 2^k up are the same','their ancestors 2^k up differ','k is even','they are at depth 2^k'], a:1, w:'Equal ancestors might be above the LCA, so that jump is refused.'},
+{q:'With depths du, dv and the LCA at depth dl, the distance is', o:['du + dv','du + dv − dl','du + dv − 2dl','|du − dv|'], a:2, w:'Both halves of the path stop at the LCA.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Memory.** How many integers does the table hold for a tree of 1 000 000 nodes?
+
+<details>
+<summary>Answer</summary>
+
+20 rows (2²⁰ ≈ 1 048 576 > 10⁶) of 10⁶ entries: 20 million integers, about 80 MB at 4 bytes each. That is the main cost of binary lifting; the Euler tour with a sparse table uses a similar amount, and offline Tarjan uses O(*n*).
+
+</details>
+
+**2. Climb to a value.** Every node has a value that grows from the root downwards. For a node *v* and a limit *x*, how do you find the highest ancestor of *v* whose value is still at least *x*, in O(log *n*)?
+
+<details>
+<summary>Answer</summary>
+
+From the largest jump down: if `up[k][v]` exists and its value is at least *x*, jump there. Values only shrink going up, so this is binary search along the path to the root, and it stops at the highest ancestor that qualifies (checking *v* itself first).
+
+</details>
+
+**3. A tree given by edges.** The input is an undirected edge list and a root, in any order. What do you do before building the table?
+
+<details>
+<summary>Answer</summary>
+
+A BFS (or an iterative DFS) from the root, which records each node's parent and depth. Building the table then visits nodes in BFS order, or simply fills row *k* for all nodes after row *k* − 1 is complete, which works in any order.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+The next stop is the treap: a binary search tree that also keeps heap order on random priorities, which keeps it balanced with high probability. Split and merge make it a sequence you can cut and join in O(log *n*), with k-th element, rank and range reversal on top.

@@ -1,0 +1,718 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Fenwick trees"
+module: j2
+meta: about 50 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "A Fenwick tree, or binary indexed tree, keeps running totals of an array that keeps changing. Updating one number and asking for the sum of a prefix both take O(log n), and the whole thing is an ordinary array plus two loops of three lines each. The secret is the lowest-set-bit trick: cell i stores the sum of a block whose length is i AND −i. This stop builds the tree, extends it to range updates, and uses it to count inversions in a list of 200 000 numbers in a fraction of a second."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>Blocks whose length is the lowest bit
+
+<Fig name="j2-fenwick" wide caption="Cell i of a Fenwick tree (counting from 1) holds the sum of the i AND −i numbers that end at position i: odd cells hold one number, cells 2 and 6 hold two, cell 4 holds four, cell 8 holds all eight. A prefix sum walks down by removing the lowest bit (orange); an update walks up by adding it (blue). Either walk visits at most log₂ n cells." />
+
+Three ideas carry this stop:
+
+1. **Every prefix splits into power-of-two blocks.** Writing 7 in binary, 111, splits the first 7 positions into blocks of 1, 2 and 4: exactly the cells 7, 6 and 4. Removing the lowest 1 bit each time walks through them.
+2. **An update climbs the cells that cover it.** Position 3 is inside the blocks of cells 3, 4 and 8. Adding the lowest bit each time finds them: 3 → 4 → 8.
+3. **Everything is sums of prefixes.** A range sum is prefix(*r*) − prefix(*l* − 1). A range update becomes two point updates on a difference array. Counting inversions becomes "how many earlier values are bigger", a prefix query on counts.
+
+## <span class="sec-tag">The idea</span>Two loops
+
+```text
+update(i, delta):            prefix(i):                      (1-based i)
+    while i ≤ n:                 s = 0
+        t[i] += delta            while i > 0:
+        i += i & −i                  s += t[i]
+                                     i −= i & −i
+                                 return s
+
+range sum l..r          = prefix(r) − prefix(l − 1)
+range add v on l..r     = update(l, v), update(r + 1, −v)    then a[i] = prefix(i)
+inversions              = Σ over elements x, left to right, of (elements seen so far) − (seen ones ≤ x)
+```
+
+### Building
+
+Calling `update` for every element builds the tree in O(*n* log *n*). There's also an O(*n*) way: put each value in its cell, then for each *i* add `t[i]` into `t[i + (i & −i)]`.
+
+### Range updates
+
+Keep the tree over the differences *d*[*i*] = *a*[*i*] − *a*[*i* − 1]. Adding *v* to positions *l* … *r* changes only *d*[*l*] (+*v*) and *d*[*r* + 1] (−*v*), and *a*[*i*] is the prefix sum of *d*. For range add and range sum together, keep two trees: one for *d*[*i*] and one for *d*[*i*] · *i*. Then prefix(*a*, *i*) = (*i* + 1) · Σ*d* − Σ(*d* · index).
+
+### Counting inversions
+
+An inversion is a pair *i* < *j* with *a*[*i*] > *a*[*j*]. Walk the list left to right with a tree of counts indexed by value: before inserting *x*, the number of earlier values greater than *x* is (how many came before) − prefix(*x*). Values are first replaced by their ranks (coordinate compression) so the tree has at most *n* cells.
+
+<Callout kind="core" title="Fenwick or segment tree?">
+A Fenwick tree is shorter, faster and uses *n* + 1 cells, but it needs an operation you can undo, like + (to get range sums from two prefixes). For range minimum with updates, or anything fancier, use a segment tree (the next stop).
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Walking down, then up
+
+<Viz kind="fenwick" args="7 | 5 3 7 9 6 4 1 2" caption="The query walks down from cell 7, removing the lowest bit each time, and adds the cells it lands on. The update walks up from the same position, adding the lowest bit, and changes every cell whose block contains it. Try 3 or 8 on the same numbers." />
+
+## <span class="sec-tag">The code</span>Prefix sums, then inversions
+
+<Code title="1. A Fenwick tree with point updates, range sums and range adds">
+
+```c
+#include <stdio.h>
+
+#define MAXN 200005
+typedef struct { int n; long long t[MAXN]; } Fenwick;
+
+void add(Fenwick *f, int i, long long v) { for (i++; i <= f->n; i += i & -i) f->t[i] += v; }       // 0-based outside
+long long prefix(Fenwick *f, int i) { long long s = 0; for (i++; i > 0; i -= i & -i) s += f->t[i]; return s; }
+long long range_sum(Fenwick *f, int l, int r) { return prefix(f, r) - (l ? prefix(f, l - 1) : 0); }
+
+static Fenwick f, d1, d2;
+
+int main(void) {
+    long long a[] = {5, 3, 7, 9, 6, 4, 1, 2};
+    f.n = 8;
+    for (int i = 0; i < 8; i++) add(&f, i, a[i]);
+    printf("cells t[1..8]:");
+    for (int i = 1; i <= 8; i++) printf(" %lld", f.t[i]);
+    printf("\nprefix sums:");
+    for (int i = 0; i < 8; i++) printf(" %lld", prefix(&f, i));
+    printf("\nsum of positions 2..5 = %lld\n", range_sum(&f, 2, 5));
+    add(&f, 3, 1);                                       // a[3]: 9 -> 10
+    printf("after a[3] += 1: total %lld, sum of 2..5 = %lld\n", prefix(&f, 7), range_sum(&f, 2, 5));
+
+    d1.n = d2.n = 11;                                    // range add + range sum: two trees
+    for (int i = 0; i < 10; i++) {                       // start from 1..10
+        long long v = i + 1;
+        add(&d1, i, v); add(&d1, i + 1, -v); add(&d2, i, v * i); add(&d2, i + 1, -v * (i + 1));
+    }
+    #define PRE(i) (prefix(&d1, i) * ((i) + 1) - prefix(&d2, i))
+    printf("1..10: total %lld", PRE(9));
+    int l = 2, r = 6; long long v = 100;                 // add 100 to positions 2..6
+    add(&d1, l, v); add(&d1, r + 1, -v); add(&d2, l, v * l); add(&d2, r + 1, -v * (r + 1));
+    printf(", after adding 100 to 2..6: total %lld, sum of 5..8 = %lld\n", PRE(9), PRE(8) - PRE(4));
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+struct Fenwick {
+    vector<long long> t;
+    Fenwick(int n) : t(n + 1) {}
+    void add(int i, long long v) { for (i++; i < (int)t.size(); i += i & -i) t[i] += v; }
+    long long prefix(int i) const { long long s = 0; for (i++; i > 0; i -= i & -i) s += t[i]; return s; }
+    long long range_sum(int l, int r) const { return prefix(r) - (l ? prefix(l - 1) : 0); }
+};
+
+struct RangeFenwick {                                    // range add, range sum
+    Fenwick d1, d2;
+    RangeFenwick(int n) : d1(n + 1), d2(n + 1) {}
+    void add(int l, int r, long long v) { d1.add(l, v); d1.add(r + 1, -v); d2.add(l, v * l); d2.add(r + 1, -v * (r + 1)); }
+    long long prefix(int i) const { return d1.prefix(i) * (i + 1) - d2.prefix(i); }
+    long long sum(int l, int r) const { return prefix(r) - (l ? prefix(l - 1) : 0); }
+};
+
+int main() {
+    vector<long long> a{5, 3, 7, 9, 6, 4, 1, 2};
+    Fenwick f(8);
+    for (int i = 0; i < 8; i++) f.add(i, a[i]);
+    printf("cells t[1..8]:");
+    for (int i = 1; i <= 8; i++) printf(" %lld", f.t[i]);
+    printf("\nprefix sums:");
+    for (int i = 0; i < 8; i++) printf(" %lld", f.prefix(i));
+    printf("\nsum of positions 2..5 = %lld\n", f.range_sum(2, 5));
+    f.add(3, 1);
+    printf("after a[3] += 1: total %lld, sum of 2..5 = %lld\n", f.prefix(7), f.range_sum(2, 5));
+
+    RangeFenwick rf(10);
+    for (int i = 0; i < 10; i++) rf.add(i, i, i + 1);
+    printf("1..10: total %lld", rf.sum(0, 9));
+    rf.add(2, 6, 100);
+    printf(", after adding 100 to 2..6: total %lld, sum of 5..8 = %lld\n", rf.sum(0, 9), rf.sum(5, 8));
+}
+```
+
+```python
+class Fenwick:
+    def __init__(self, n):
+        self.t = [0] * (n + 1)
+
+    def add(self, i, v):                  # 0-based outside, 1-based inside
+        i += 1
+        while i < len(self.t):
+            self.t[i] += v
+            i += i & -i
+
+    def prefix(self, i):
+        i += 1
+        s = 0
+        while i > 0:
+            s += self.t[i]
+            i -= i & -i
+        return s
+
+    def range_sum(self, l, r):
+        return self.prefix(r) - (self.prefix(l - 1) if l else 0)
+
+
+class RangeFenwick:                       # range add, range sum: two trees
+    def __init__(self, n):
+        self.d1, self.d2 = Fenwick(n + 1), Fenwick(n + 1)
+
+    def add(self, l, r, v):
+        self.d1.add(l, v)
+        self.d1.add(r + 1, -v)
+        self.d2.add(l, v * l)
+        self.d2.add(r + 1, -v * (r + 1))
+
+    def prefix(self, i):
+        return self.d1.prefix(i) * (i + 1) - self.d2.prefix(i)
+
+    def sum(self, l, r):
+        return self.prefix(r) - (self.prefix(l - 1) if l else 0)
+
+
+a = [5, 3, 7, 9, 6, 4, 1, 2]
+f = Fenwick(8)
+for i, v in enumerate(a):
+    f.add(i, v)
+print("cells t[1..8]:", *f.t[1:])
+print("prefix sums:", *[f.prefix(i) for i in range(8)])
+print(f"sum of positions 2..5 = {f.range_sum(2, 5)}")
+f.add(3, 1)                               # a[3]: 9 -> 10
+print(f"after a[3] += 1: total {f.prefix(7)}, sum of 2..5 = {f.range_sum(2, 5)}")
+
+rf = RangeFenwick(10)
+for i in range(10):
+    rf.add(i, i, i + 1)
+before = rf.sum(0, 9)
+rf.add(2, 6, 100)
+print(f"1..10: total {before}, after adding 100 to 2..6: total {rf.sum(0, 9)}, sum of 5..8 = {rf.sum(5, 8)}")
+```
+
+```text
+cells t[1..8]: 5 8 7 24 6 10 1 37
+prefix sums: 5 8 15 24 30 34 35 37
+sum of positions 2..5 = 26
+after a[3] += 1: total 38, sum of 2..5 = 27
+1..10: total 55, after adding 100 to 2..6: total 555, sum of 5..8 = 230
+```
+
+</Code>
+
+The cells match the picture: t[4] = 5 + 3 + 7 + 9 = 24, and t[8] holds all eight numbers. Adding 100 to five positions added 500 to the total, with four tree updates.
+
+<Code title="2. Counting inversions">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+#define N 200000
+static long long t[N + 1];
+static int a[N], sorted_[N], n_values;
+
+void add(int i) { for (i++; i <= n_values; i += i & -i) t[i]++; }
+long long prefix(int i) { long long s = 0; for (i++; i > 0; i -= i & -i) s += t[i]; return s; }
+int cmp(const void *x, const void *y) { int p = *(const int *)x, q = *(const int *)y; return (p > q) - (p < q); }
+int rank_of(int x) {                                     // position of x among the distinct values
+    int lo = 0, hi = n_values - 1;
+    while (lo < hi) { int mid = (lo + hi) / 2; if (sorted_[mid] < x) lo = mid + 1; else hi = mid; }
+    return lo;
+}
+
+long long inversions(const int *v, int n) {
+    for (int i = 0; i < n; i++) sorted_[i] = v[i];
+    qsort(sorted_, n, sizeof(int), cmp);
+    n_values = 0;
+    for (int i = 0; i < n; i++) if (!i || sorted_[i] != sorted_[i - 1]) sorted_[n_values++] = sorted_[i];
+    for (int i = 0; i <= n_values; i++) t[i] = 0;
+    long long count = 0;
+    for (int k = 0; k < n; k++) {
+        int r = rank_of(v[k]);
+        count += k - prefix(r);                          // earlier values bigger than v[k]
+        add(r);
+    }
+    return count;
+}
+
+int main(void) {
+    int s1[] = {8, 4, 2, 1}, s2[] = {3, 1, 2}, s3[] = {2, 2, 1};
+    printf("inversions: 8 4 2 1 -> %lld, 3 1 2 -> %lld, 2 2 1 -> %lld\n", inversions(s1, 4), inversions(s2, 3), inversions(s3, 3));
+    for (long long i = 0; i < N; i++) a[i] = (int)(i * 7919 % N);
+    printf("a shuffled 0..199999: %lld inversions (out of %lld pairs)\n", inversions(a, N), (long long)N * (N - 1) / 2);
+    for (long long i = 0; i < N; i++) a[i] = (int)((i * i * 31 + 7) % 1000);
+    printf("200000 values with many repeats: %lld inversions\n", inversions(a, N));
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+long long inversions(const vector<int>& v) {
+    vector<int> vals(v);
+    sort(vals.begin(), vals.end());
+    vals.erase(unique(vals.begin(), vals.end()), vals.end());
+    int m = vals.size();
+    vector<long long> t(m + 1);
+    long long count = 0;
+    for (size_t k = 0; k < v.size(); k++) {
+        int r = lower_bound(vals.begin(), vals.end(), v[k]) - vals.begin();
+        long long le = 0;
+        for (int i = r + 1; i > 0; i -= i & -i) le += t[i];
+        count += k - le;
+        for (int i = r + 1; i <= m; i += i & -i) t[i]++;
+    }
+    return count;
+}
+
+int main() {
+    printf("inversions: 8 4 2 1 -> %lld, 3 1 2 -> %lld, 2 2 1 -> %lld\n", inversions({8, 4, 2, 1}), inversions({3, 1, 2}), inversions({2, 2, 1}));
+    const int N = 200000;
+    vector<int> a(N);
+    for (long long i = 0; i < N; i++) a[i] = i * 7919 % N;
+    printf("a shuffled 0..199999: %lld inversions (out of %lld pairs)\n", inversions(a), (long long)N * (N - 1) / 2);
+    for (long long i = 0; i < N; i++) a[i] = (i * i * 31 + 7) % 1000;
+    printf("200000 values with many repeats: %lld inversions\n", inversions(a));
+}
+```
+
+```python
+from bisect import bisect_left
+
+
+def inversions(v):
+    vals = sorted(set(v))                 # coordinate compression
+    t = [0] * (len(vals) + 1)
+    count = 0
+    for k, x in enumerate(v):
+        r = bisect_left(vals, x) + 1
+        i, le = r, 0
+        while i > 0:                      # how many earlier values are <= x
+            le += t[i]
+            i -= i & -i
+        count += k - le                   # the rest are bigger
+        i = r
+        while i < len(t):
+            t[i] += 1
+            i += i & -i
+    return count
+
+
+print(f"inversions: 8 4 2 1 -> {inversions([8, 4, 2, 1])}, 3 1 2 -> {inversions([3, 1, 2])}, 2 2 1 -> {inversions([2, 2, 1])}")
+N = 200000
+a = [i * 7919 % N for i in range(N)]
+print(f"a shuffled 0..199999: {inversions(a)} inversions (out of {N * (N - 1) // 2} pairs)")
+a = [(i * i * 31 + 7) % 1000 for i in range(N)]
+print(f"200000 values with many repeats: {inversions(a)} inversions")
+```
+
+```text
+inversions: 8 4 2 1 -> 6, 3 1 2 -> 2, 2 2 1 -> 2
+a shuffled 0..199999: 9998693601 inversions (out of 19999900000 pairs)
+200000 values with many repeats: 9897903400 inversions
+```
+
+</Code>
+
+Comparing every pair of 200 000 numbers would take 20 billion comparisons; the tree needs about 200 000 × 2 × 18 cell visits. Equal values don't count as inversions, which is why the test asks for values ≤ *x*.
+
+## <span class="sec-tag">Costs at a glance</span>Logarithmic everything
+
+| Operation | Fenwick tree | Plain array | Prefix-sum array |
+|---|---|---|---|
+| Point update | O(log *n*) | O(1) | O(*n*) |
+| Prefix or range sum | O(log *n*) | O(*n*) | O(1) |
+| Range add, point query | O(log *n*) each | O(*n*) / O(1) | O(*n*) / O(1) |
+| Counting inversions | O(*n* log *n*) | O(*n*²) by pairs | |
+| Memory | *n* + 1 numbers | *n* | *n* + 1 |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="Counting inversions">
+
+Write `count_inversions(a)` returning the number of pairs *i* < *j* with `a[i] > a[j]`. Values may repeat and may be any integers. It must handle 200 000 numbers.
+
+```python
+def count_inversions(a):
+    return sum(1 for i in range(len(a)) for j in range(i + 1, len(a)) if a[i] > a[j])
+```
+
+```python
+count_inversions([8, 4, 2, 1]) ==> 6
+count_inversions([3, 1, 2]) ==> 2
+count_inversions([1, 2, 3]) ==> 0
+count_inversions([2, 2, 1]) ==> 2
+count_inversions([]) ==> 0
+count_inversions([-5, 10, -5, 0]) ==> 2
+count_inversions([i * 7919 % 200000 for i in range(200000)]) ==> 9998693601
+count_inversions([(i * i * 31 + 7) % 1000 for i in range(200000)]) ==> 9897903400
+```
+
+<details>
+<summary>Solution</summary>
+
+Compress the values to ranks, then scan left to right with a Fenwick tree of counts: each element adds the number of earlier elements bigger than it. (Merge sort can count inversions in O(*n* log *n*) too.) The starter checks every pair.
+
+<Code title="Counting inversions: solution">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+int cmp(const void *x, const void *y) { int p = *(const int *)x, q = *(const int *)y; return (p > q) - (p < q); }
+
+int main(void) {
+    int a[] = {-5, 10, -5, 0}, n = 4, vals[4], m = 0;
+    long long t[5] = {0}, count = 0;
+    for (int i = 0; i < n; i++) vals[i] = a[i];
+    qsort(vals, n, sizeof(int), cmp);
+    for (int i = 0; i < n; i++) if (!i || vals[i] != vals[i - 1]) vals[m++] = vals[i];
+    for (int k = 0; k < n; k++) {
+        int r = 0;
+        while (vals[r] != a[k]) r++;                     // small example: linear search for the rank
+        long long le = 0;
+        for (int i = r + 1; i > 0; i -= i & -i) le += t[i];
+        count += k - le;
+        for (int i = r + 1; i <= m; i += i & -i) t[i]++;
+    }
+    printf("%lld\n", count);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+long long count_inversions(const vector<int>& a) {
+    vector<int> vals(a);
+    sort(vals.begin(), vals.end());
+    vals.erase(unique(vals.begin(), vals.end()), vals.end());
+    vector<long long> t(vals.size() + 1);
+    long long count = 0;
+    for (size_t k = 0; k < a.size(); k++) {
+        int r = lower_bound(vals.begin(), vals.end(), a[k]) - vals.begin() + 1;
+        long long le = 0;
+        for (int i = r; i > 0; i -= i & -i) le += t[i];
+        count += k - le;
+        for (int i = r; i < (int)t.size(); i += i & -i) t[i]++;
+    }
+    return count;
+}
+
+int main() { printf("%lld\n", count_inversions({-5, 10, -5, 0})); }
+```
+
+```python
+from bisect import bisect_left
+
+
+def count_inversions(a):
+    vals = sorted(set(a))
+    t = [0] * (len(vals) + 1)
+    count = 0
+    for k, x in enumerate(a):
+        r = bisect_left(vals, x) + 1
+        i, le = r, 0
+        while i > 0:
+            le += t[i]
+            i -= i & -i
+        count += k - le
+        while r < len(t):
+            t[r] += 1
+            r += r & -r
+    return count
+
+
+print(count_inversions([-5, 10, -5, 0]))
+```
+
+```text
+2
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="Add to a range, read one value">
+
+An array of `n` zeros receives operations: `("add", l, r, v)` adds `v` to every position from `l` to `r`, and `("get", i)` asks for the current value at `i`. Write `range_adds(n, ops)` returning the answers to the get operations. It must handle 100 000 positions and 100 000 operations.
+
+```python
+def range_adds(n, ops):
+    a = [0] * n
+    out = []
+    for op in ops:
+        if op[0] == "add":
+            for i in range(op[1], op[2] + 1):
+                a[i] += op[3]
+        else:
+            out.append(a[op[1]])
+    return out
+```
+
+```python
+range_adds(5, [("add", 1, 3, 10), ("get", 0), ("get", 2), ("add", 0, 4, 1), ("get", 3), ("get", 4)]) ==> [0, 10, 11, 1]
+range_adds(1, [("get", 0), ("add", 0, 0, -3), ("get", 0)]) ==> [0, -3]
+ops = [("add", (i * 7919) % 50000, (i * 7919) % 50000 + 49999, i % 7 + 1) if i % 2 == 0 else ("get", (i * 104729) % 100000) for i in range(100000)]
+r = range_adds(100000, ops)
+len(r) ==> 50000
+sum(r) ==> 2499999935
+```
+
+<details>
+<summary>Solution</summary>
+
+Keep a Fenwick tree over the differences: an add on *l* … *r* is +*v* at *l* and −*v* at *r* + 1, and the value at *i* is the prefix sum up to *i*. Both are O(log *n*). The starter adds to all 50 000 positions of every range.
+
+<Code title="Add to a range, read one value: solution">
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    int n = 5;
+    long long t[7] = {0};
+    #define ADD(p, v) for (int i_ = (p) + 1; i_ <= n + 1; i_ += i_ & -i_) t[i_] += (v)
+    int ops[][4] = {{0, 1, 3, 10}, {1, 0}, {1, 2}, {0, 0, 4, 1}, {1, 3}, {1, 4}};   // 0 = add, 1 = get
+    for (int k = 0; k < 6; k++) {
+        if (ops[k][0] == 0) { ADD(ops[k][1], ops[k][3]); ADD(ops[k][2] + 1, -ops[k][3]); continue; }
+        long long s = 0;
+        for (int i = ops[k][1] + 1; i > 0; i -= i & -i) s += t[i];
+        printf("%lld ", s);
+    }
+    printf("\n");
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <tuple>
+#include <string>
+#include <vector>
+using namespace std;
+
+vector<long long> range_adds(int n, const vector<tuple<string, int, int, long long>>& ops) {
+    vector<long long> t(n + 2), out;
+    auto add = [&](int i, long long v) { for (i++; i <= n + 1; i += i & -i) t[i] += v; };
+    for (auto& [kind, a, b, v] : ops) {
+        if (kind == "add") { add(a, v); add(b + 1, -v); continue; }
+        long long s = 0;
+        for (int i = a + 1; i > 0; i -= i & -i) s += t[i];
+        out.push_back(s);
+    }
+    return out;
+}
+
+int main() {
+    auto r = range_adds(5, {{"add", 1, 3, 10}, {"get", 0, 0, 0}, {"get", 2, 0, 0}, {"add", 0, 4, 1}, {"get", 3, 0, 0}, {"get", 4, 0, 0}});
+    for (long long v : r) printf("%lld ", v);
+    printf("\n");
+}
+```
+
+```python
+def range_adds(n, ops):
+    t = [0] * (n + 2)
+
+    def add(i, v):
+        i += 1
+        while i <= n + 1:
+            t[i] += v
+            i += i & -i
+
+    out = []
+    for op in ops:
+        if op[0] == "add":
+            _, l, r, v = op
+            add(l, v)
+            add(r + 1, -v)
+        else:
+            i, s = op[1] + 1, 0
+            while i > 0:
+                s += t[i]
+                i -= i & -i
+            out.append(s)
+    return out
+
+
+print(*range_adds(5, [("add", 1, 3, 10), ("get", 0), ("get", 2), ("add", 0, 4, 1), ("get", 3), ("get", 4)]), "")
+```
+
+```text
+0 10 11 1 
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Smaller numbers after me">
+
+Write `smaller_after(a)` returning a list whose entry *i* is the number of later elements `a[j]` (with *j* > *i*) that are strictly smaller than `a[i]`. It must handle 100 000 numbers.
+
+```python
+def smaller_after(a):
+    return [sum(1 for y in a[i + 1:] if y < x) for i, x in enumerate(a)]
+```
+
+```python
+smaller_after([5, 2, 6, 1]) ==> [2, 1, 1, 0]
+smaller_after([1, 1]) ==> [0, 0]
+smaller_after([3, 2, 1]) ==> [2, 1, 0]
+smaller_after([7]) ==> [0]
+s = smaller_after([(i * 7919) % 100003 for i in range(100000)])
+sum(s) ==> 2500038684
+s[12345] ==> 50071
+max(s) ==> 99694
+```
+
+<details>
+<summary>Solution</summary>
+
+Scan from right to left with a Fenwick tree of counts over value ranks: before inserting `a[i]`, the prefix count of ranks below it is the answer for *i*. The starter compares each element with everything after it, 5 billion comparisons for 100 000 numbers.
+
+<Code title="Smaller numbers after me: solution">
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    int a[] = {5, 2, 6, 1}, n = 4, out[4];
+    long long t[8] = {0};                                // values 1..7 used directly as ranks
+    for (int k = n - 1; k >= 0; k--) {
+        long long s = 0;
+        for (int i = a[k] - 1; i > 0; i -= i & -i) s += t[i];
+        out[k] = (int)s;
+        for (int i = a[k]; i < 8; i += i & -i) t[i]++;
+    }
+    for (int k = 0; k < n; k++) printf("%d%s", out[k], k + 1 < n ? " " : "\n");
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+vector<int> smaller_after(const vector<int>& a) {
+    vector<int> vals(a);
+    sort(vals.begin(), vals.end());
+    vals.erase(unique(vals.begin(), vals.end()), vals.end());
+    vector<int> t(vals.size() + 1), out(a.size());
+    for (int k = a.size() - 1; k >= 0; k--) {
+        int r = lower_bound(vals.begin(), vals.end(), a[k]) - vals.begin();   // ranks below r are smaller
+        int s = 0;
+        for (int i = r; i > 0; i -= i & -i) s += t[i];
+        out[k] = s;
+        for (int i = r + 1; i < (int)t.size(); i += i & -i) t[i]++;
+    }
+    return out;
+}
+
+int main() {
+    auto r = smaller_after({5, 2, 6, 1});
+    for (size_t k = 0; k < r.size(); k++) printf("%d%s", r[k], k + 1 < r.size() ? " " : "\n");
+}
+```
+
+```python
+from bisect import bisect_left
+
+
+def smaller_after(a):
+    vals = sorted(set(a))
+    t = [0] * (len(vals) + 1)
+    out = [0] * len(a)
+    for k in range(len(a) - 1, -1, -1):
+        r = bisect_left(vals, a[k])       # ranks 1..r are strictly smaller
+        i, s = r, 0
+        while i > 0:
+            s += t[i]
+            i -= i & -i
+        out[k] = s
+        i = r + 1
+        while i < len(t):
+            t[i] += 1
+            i += i & -i
+    return out
+
+
+print(*smaller_after([5, 2, 6, 1]))
+```
+
+```text
+2 1 1 0
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'How many numbers does Fenwick cell 12 (binary 1100) cover?', o:['1','2','4','12'], a:2, w:'12 AND −12 = 4.'},
+{q:'Which cells does prefix(7) add, counting from 1?', o:['7, 6, 4','7, 8','1 to 7','4 and 7'], a:0, w:'7 → 6 → 4 → 0, removing the lowest bit.'},
+{q:'Which cells does an update at position 5 change in a tree of size 8?', o:['5 only','5, 6, 8','1 to 5','5 and 4'], a:1, w:'5 → 6 → 8, adding the lowest bit.'},
+{q:'How do you add v to every position from l to r with one Fenwick tree over differences?', o:['add v at every position','add v at l and −v at r + 1','add v at r only','it cannot be done'], a:1, w:'Then a[i] is the prefix sum of the differences.'},
+{q:'Counting inversions with a Fenwick tree takes', o:['O(n)','O(n log n)','O(n²)','O(log n)'], a:1, w:'One query and one update per element.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Finding the k-th one.** A Fenwick tree counts which of the values 1 … *n* are present. How do you find the *k*-th smallest present value in O(log *n*)?
+
+<details>
+<summary>Answer</summary>
+
+Binary lifting on the tree: start at position 0 and try steps of the largest power of two down to 1. If `pos + step ≤ n` and `t[pos + step] < k`, take the step and subtract `t[pos + step]` from *k*. The answer is `pos + 1`. Each cell visited is a whole block, so no prefix sums are recomputed.
+
+</details>
+
+**2. Two dimensions.** How do you extend a Fenwick tree to sums over rectangles of a grid with point updates?
+
+<details>
+<summary>Answer</summary>
+
+Nest the loops: `for (i = x; i ≤ n; i += i & −i) for (j = y; j ≤ m; j += j & −j) t[i][j] += v`, and the same with − for queries. A rectangle sum combines four prefix queries by inclusion-exclusion. Each operation costs O(log *n* × log *m*).
+
+</details>
+
+**3. Why 1-based?** Why does the Fenwick tree use positions starting at 1?
+
+<details>
+<summary>Answer</summary>
+
+Because 0 AND −0 = 0: the loops would never move from position 0. Starting at 1 makes every position have a lowest set bit. Code that takes 0-based positions just adds 1 on the way in, as the programs here do.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+The next stop is the segment tree: a little more code than a Fenwick tree, but it handles minimums, maximums and any operation that combines two halves, and it can find the *k*-th element or the first position meeting a condition.

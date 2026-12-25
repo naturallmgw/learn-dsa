@@ -1,0 +1,1239 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Treaps"
+module: j6
+meta: about 55 minutes · 2 programs · 3 challenges · 5 quiz questions
+lede: "A treap is a binary search tree in which every node also carries a random priority, and the tree is a heap on those priorities: each parent's priority beats its children's. That single rule makes the shape the same as if the keys had arrived in random order, so the tree is O(log n) deep on average, with no rotations to memorise. Two operations, split and merge, do everything else. With subtree sizes they answer k-th smallest and rank; with positions instead of keys, the same tree becomes a sequence you can cut, join and reverse in O(log n)."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>Two orders in one tree
+
+<Fig name="j6-treap" wide caption="Read left to right, the keys are sorted, as in any binary search tree. Read top to bottom, priorities only fall. For a given set of keys and priorities there is exactly one tree that satisfies both, and with random priorities it is the tree a random insertion order would build." />
+
+Three ideas carry this stop:
+
+1. **Split cuts by key.** `split(t, k)` returns two treaps: keys below *k* and keys from *k* up. It walks one path from the root, reattaching subtrees on the way back, so it costs the depth of the tree.
+2. **Merge joins two treaps** whose keys don't overlap (everything in the left is smaller). Whichever root has the higher priority stays on top; the other treap is merged into its inner side. Also one path.
+3. **Everything else is split and merge.** Insert: split at the key, merge left + new node + right. Erase: split out the keys equal to *x*, drop one, merge back. With a size in each node, the k-th smallest and the rank of a key follow one path down.
+
+## <span class="sec-tag">The idea</span>Split, merge, and sizes
+
+```text
+split(t, k):                               merge(a, b):          # all keys of a < all keys of b
+    if t is empty: return (empty, empty)       if a or b is empty: return the other
+    if t.key < k:                              if a.priority > b.priority:
+        (l, r) = split(t.right, k)                 a.right = merge(a.right, b);   return a
+        t.right = l;  return (t, r)            else:
+    else:                                          b.left = merge(a, b.left);     return b
+        (l, r) = split(t.left, k)
+        t.left = r;   return (l, t)        (after every change of children: size = 1 + size(left) + size(right))
+```
+
+### Implicit treaps: keys you never store
+
+Drop the keys and let the in-order position play their part: split by count (`split(t, k)` gives the first *k* elements and the rest), using the left subtree's size to decide which way to go. The result is a sequence with O(log *n*) cut, join, insert at a position and delete at a position. Add a "reversed" flag pushed down like a lazy tag (swap the children, flip the flag in both of them) and you get range reversal too. Any lazy update from the lazy-propagation stop (add, assign, sum) works the same way.
+
+### Why random priorities keep it shallow
+
+The root is the key with the highest priority, which is a uniformly random key. That splits the rest at a random point, just as a random pivot splits an array in quicksort, so the expected depth of any node is about 2 ln *n* ≈ 1.39 log₂ *n*, and the tallest path stays within a small multiple of log₂ *n* with high probability.
+
+<Callout kind="core" title="Treap or library?">
+C++'s `std::set` and Java's `TreeMap` are red-black trees, but neither tells you the rank of a key or the k-th element (GCC has an extension, `__gnu_pbds::tree`, that does). Python has no balanced tree in the standard library. A treap is the shortest balanced tree to write yourself, and the implicit treap has no library equivalent at all.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Inserting with split and merge
+
+<Viz kind="treap" args="50 30 70 20 40 60 80 35" caption="Each insert splits the treap at the new key, places the node between the two halves, and merges everything back. Try inserting 1 2 3 4 5 6 7 8 9 10, which would make a plain search tree into a straight line; the treap stays bushy." />
+
+## <span class="sec-tag">The code</span>An ordered set, and a sequence
+
+The priorities come from the same small random number generator in all three languages, so the trees, and the height printed below, are identical.
+
+<Code title="1. An ordered set with k-th smallest and rank">
+
+```c
+#include <stdio.h>
+
+#define MAXN 100010
+static int key_[MAXN], pri[MAXN], sz[MAXN], L[MAXN], R[MAXN], cnt = 0;   // node 0 means "empty"
+static unsigned long long rs = 12345;
+
+long long rnd(long long n) {
+    rs = rs * 6364136223846793005ULL + 1442695040888963407ULL;
+    return (long long)((rs >> 33) % (unsigned long long)n);
+}
+
+int make(int k) { cnt++; key_[cnt] = k; pri[cnt] = (int)rnd(1LL << 31); sz[cnt] = 1; L[cnt] = R[cnt] = 0; return cnt; }
+void upd(int t) { sz[t] = 1 + sz[L[t]] + sz[R[t]]; }
+
+void split(int t, int k, int* a, int* b) {          // *a: keys < k, *b: keys >= k
+    if (!t) { *a = *b = 0; return; }
+    if (key_[t] < k) { split(R[t], k, &R[t], b); *a = t; }
+    else { split(L[t], k, a, &L[t]); *b = t; }
+    upd(t);
+}
+
+int merge(int a, int b) {
+    if (!a || !b) return a ? a : b;
+    if (pri[a] > pri[b]) { R[a] = merge(R[a], b); upd(a); return a; }
+    L[b] = merge(a, L[b]); upd(b); return b;
+}
+
+int root = 0;
+void insert(int k) { int a, b; split(root, k, &a, &b); root = merge(merge(a, make(k)), b); }
+void erase(int k) {                                  // removes one copy of k, if there is one
+    int a, b, m, c;
+    split(root, k, &a, &b); split(b, k + 1, &m, &c);
+    if (m) m = merge(L[m], R[m]);
+    root = merge(merge(a, m), c);
+}
+int kth(int k) {                                     // 0-based
+    int t = root;
+    while (t) {
+        if (k < sz[L[t]]) t = L[t];
+        else if (k == sz[L[t]]) return key_[t];
+        else { k -= sz[L[t]] + 1; t = R[t]; }
+    }
+    return -1;
+}
+int rank_of(int k) {                                 // how many keys are < k
+    int t = root, r = 0;
+    while (t) {
+        if (key_[t] < k) { r += sz[L[t]] + 1; t = R[t]; }
+        else t = L[t];
+    }
+    return r;
+}
+int height(int t) { if (!t) return 0; int a = height(L[t]), b = height(R[t]); return 1 + (a > b ? a : b); }
+void show(int t) { if (t) { show(L[t]); printf(" %d", key_[t]); show(R[t]); } }
+
+int main(void) {
+    int ks[8] = {50, 30, 70, 20, 40, 60, 80, 35};
+    for (int i = 0; i < 8; i++) insert(ks[i]);
+    printf("keys in order:"); show(root); printf(" (%d of them)\n", sz[root]);
+    printf("0th = %d, 3rd = %d, 7th = %d; keys below 45: %d, below 20: %d, below 100: %d\n", kth(0), kth(3), kth(7), rank_of(45), rank_of(20), rank_of(100));
+    erase(30); erase(99);
+    printf("after removing 30 (and 99, which isn't there):"); show(root);
+    printf("; 1st = %d, keys below 45: %d\n", kth(1), rank_of(45));
+
+    root = 0;
+    for (int i = 0; i < 100000; i++) insert((int)rnd(1000000000));
+    long long s = 0, r = 0;
+    for (int i = 0; i < 50000; i++) s += kth((int)rnd(100000));
+    for (int i = 0; i < 50000; i++) r += rank_of((int)rnd(1000000000));
+    printf("100000 random keys: height %d; 50000 k-th lookups add up to %lld, 50000 ranks to %lld\n", height(root), s, r);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdint>
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+uint64_t rs = 12345;
+long long rnd(long long n) { rs = rs * 6364136223846793005ULL + 1442695040888963407ULL; return (long long)((rs >> 33) % (uint64_t)n); }
+
+struct Treap {
+    struct Node { int key, pri, size, left, right; };
+    vector<Node> t{{0, 0, 0, 0, 0}};                   // index 0 is the empty tree
+    int root = 0;
+    int size(int x) const { return t[x].size; }
+    int make(int k) { t.push_back({k, (int)rnd(1LL << 31), 1, 0, 0}); return t.size() - 1; }
+    void upd(int x) { t[x].size = 1 + size(t[x].left) + size(t[x].right); }
+    void split(int x, int k, int& a, int& b) {
+        if (!x) { a = b = 0; return; }
+        if (t[x].key < k) { split(t[x].right, k, t[x].right, b); a = x; }
+        else { split(t[x].left, k, a, t[x].left); b = x; }
+        upd(x);
+    }
+    int merge(int a, int b) {
+        if (!a || !b) return a ? a : b;
+        if (t[a].pri > t[b].pri) { int r = merge(t[a].right, b); t[a].right = r; upd(a); return a; }
+        int l = merge(a, t[b].left); t[b].left = l; upd(b); return b;
+    }
+    void insert(int k) { int a, b; split(root, k, a, b); int n = make(k); root = merge(merge(a, n), b); }
+    void erase(int k) {
+        int a, b, m, c;
+        split(root, k, a, b); split(b, k + 1, m, c);
+        if (m) m = merge(t[m].left, t[m].right);
+        root = merge(merge(a, m), c);
+    }
+    int kth(int k) const {
+        for (int x = root; x;) {
+            int ls = size(t[x].left);
+            if (k < ls) x = t[x].left;
+            else if (k == ls) return t[x].key;
+            else { k -= ls + 1; x = t[x].right; }
+        }
+        return -1;
+    }
+    int rank(int k) const {
+        int r = 0;
+        for (int x = root; x;) {
+            if (t[x].key < k) { r += size(t[x].left) + 1; x = t[x].right; }
+            else x = t[x].left;
+        }
+        return r;
+    }
+    int height(int x) const { return x ? 1 + max(height(t[x].left), height(t[x].right)) : 0; }
+    void show(int x) const { if (x) { show(t[x].left); printf(" %d", t[x].key); show(t[x].right); } }
+};
+
+int main() {
+    Treap T;
+    for (int k : {50, 30, 70, 20, 40, 60, 80, 35}) T.insert(k);
+    printf("keys in order:"); T.show(T.root); printf(" (%d of them)\n", T.size(T.root));
+    printf("0th = %d, 3rd = %d, 7th = %d; keys below 45: %d, below 20: %d, below 100: %d\n", T.kth(0), T.kth(3), T.kth(7), T.rank(45), T.rank(20), T.rank(100));
+    T.erase(30); T.erase(99);
+    printf("after removing 30 (and 99, which isn't there):"); T.show(T.root);
+    printf("; 1st = %d, keys below 45: %d\n", T.kth(1), T.rank(45));
+
+    Treap B;
+    for (int i = 0; i < 100000; i++) B.insert(rnd(1000000000));
+    long long s = 0, r = 0;
+    for (int i = 0; i < 50000; i++) s += B.kth(rnd(100000));
+    for (int i = 0; i < 50000; i++) r += B.rank(rnd(1000000000));
+    printf("100000 random keys: height %d; 50000 k-th lookups add up to %lld, 50000 ranks to %lld\n", B.height(B.root), s, r);
+}
+```
+
+```python
+import sys
+sys.setrecursionlimit(10000)
+
+x = 12345
+def rnd(n):
+    global x
+    x = (x * 6364136223846793005 + 1442695040888963407) & ((1 << 64) - 1)
+    return (x >> 33) % n
+
+
+class Node:
+    __slots__ = ("key", "pri", "size", "left", "right")
+    def __init__(self, key):
+        self.key, self.pri, self.size = key, rnd(1 << 31), 1
+        self.left = self.right = None
+
+def size(t):
+    return t.size if t else 0
+
+def upd(t):
+    t.size = 1 + size(t.left) + size(t.right)
+
+def split(t, k):                    # (keys < k, keys >= k)
+    if t is None:
+        return None, None
+    if t.key < k:
+        a, b = split(t.right, k)
+        t.right = a
+        upd(t)
+        return t, b
+    a, b = split(t.left, k)
+    t.left = b
+    upd(t)
+    return a, t
+
+def merge(a, b):                    # every key of a < every key of b
+    if a is None or b is None:
+        return a or b
+    if a.pri > b.pri:
+        a.right = merge(a.right, b)
+        upd(a)
+        return a
+    b.left = merge(a, b.left)
+    upd(b)
+    return b
+
+
+class Treap:
+    def __init__(self):
+        self.root = None
+
+    def insert(self, k):
+        a, b = split(self.root, k)
+        self.root = merge(merge(a, Node(k)), b)
+
+    def erase(self, k):             # removes one copy of k, if there is one
+        a, b = split(self.root, k)
+        m, c = split(b, k + 1)
+        if m:
+            m = merge(m.left, m.right)
+        self.root = merge(merge(a, m), c)
+
+    def kth(self, k):               # 0-based
+        t = self.root
+        while t:
+            ls = size(t.left)
+            if k < ls:
+                t = t.left
+            elif k == ls:
+                return t.key
+            else:
+                k -= ls + 1
+                t = t.right
+        return -1
+
+    def rank(self, k):              # how many keys are < k
+        t, r = self.root, 0
+        while t:
+            if t.key < k:
+                r += size(t.left) + 1
+                t = t.right
+            else:
+                t = t.left
+        return r
+
+    def height(self, t="root"):
+        t = self.root if t == "root" else t
+        return 0 if t is None else 1 + max(self.height(t.left), self.height(t.right))
+
+    def keys(self):
+        out = []
+        def walk(t):
+            if t:
+                walk(t.left)
+                out.append(t.key)
+                walk(t.right)
+        walk(self.root)
+        return out
+
+
+T = Treap()
+for k in [50, 30, 70, 20, 40, 60, 80, 35]:
+    T.insert(k)
+print("keys in order:", *T.keys(), f"({size(T.root)} of them)")
+print(f"0th = {T.kth(0)}, 3rd = {T.kth(3)}, 7th = {T.kth(7)}; keys below 45: {T.rank(45)}, below 20: {T.rank(20)}, below 100: {T.rank(100)}")
+T.erase(30)
+T.erase(99)
+print("after removing 30 (and 99, which isn't there):", *T.keys(), end="")
+print(f"; 1st = {T.kth(1)}, keys below 45: {T.rank(45)}")
+
+B = Treap()
+for _ in range(100000):
+    B.insert(rnd(1000000000))
+s = sum(B.kth(rnd(100000)) for _ in range(50000))
+r = sum(B.rank(rnd(1000000000)) for _ in range(50000))
+print(f"100000 random keys: height {B.height()}; 50000 k-th lookups add up to {s}, 50000 ranks to {r}")
+```
+
+```text
+keys in order: 20 30 35 40 50 60 70 80 (8 of them)
+0th = 20, 3rd = 40, 7th = 80; keys below 45: 4, below 20: 0, below 100: 8
+after removing 30 (and 99, which isn't there): 20 35 40 50 60 70 80; 1st = 35, keys below 45: 3
+100000 random keys: height 42; 50000 k-th lookups add up to 23441701386531, 50000 ranks to 2512835395
+```
+
+</Code>
+
+A height of 42 for 100 000 keys is about 2.5 times log₂ 100 000 ≈ 17: not perfectly balanced, but a plain search tree fed sorted keys would be 100 000 deep.
+
+<Code title="2. An implicit treap: a sequence you can reverse and cut">
+
+```c
+#include <stdio.h>
+
+#define MAXN 50010
+static int val[MAXN], pri[MAXN], sz[MAXN], L[MAXN], R[MAXN], rev[MAXN], cnt = 0;
+static unsigned long long rs = 12345;
+
+long long rnd(long long n) {
+    rs = rs * 6364136223846793005ULL + 1442695040888963407ULL;
+    return (long long)((rs >> 33) % (unsigned long long)n);
+}
+
+int make(int v) { cnt++; val[cnt] = v; pri[cnt] = (int)rnd(1LL << 31); sz[cnt] = 1; L[cnt] = R[cnt] = rev[cnt] = 0; return cnt; }
+void upd(int t) { sz[t] = 1 + sz[L[t]] + sz[R[t]]; }
+void push(int t) {                                   // hand the "reversed" note to the children
+    if (!rev[t]) return;
+    int tmp = L[t]; L[t] = R[t]; R[t] = tmp;
+    if (L[t]) rev[L[t]] ^= 1;
+    if (R[t]) rev[R[t]] ^= 1;
+    rev[t] = 0;
+}
+void split(int t, int k, int* a, int* b) {           // *a: the first k elements, *b: the rest
+    if (!t) { *a = *b = 0; return; }
+    push(t);
+    if (sz[L[t]] < k) { split(R[t], k - sz[L[t]] - 1, &R[t], b); *a = t; }
+    else { split(L[t], k, a, &L[t]); *b = t; }
+    upd(t);
+}
+int merge(int a, int b) {
+    if (!a || !b) return a ? a : b;
+    if (pri[a] > pri[b]) { push(a); R[a] = merge(R[a], b); upd(a); return a; }
+    push(b); L[b] = merge(a, L[b]); upd(b); return b;
+}
+int reverse(int t, int l, int r) {
+    int a, b, m, c;
+    split(t, l, &a, &b); split(b, r - l + 1, &m, &c);
+    rev[m] ^= 1;
+    return merge(merge(a, m), c);
+}
+static int out[MAXN], no;
+void collect(int t) { if (t) { push(t); collect(L[t]); out[no++] = val[t]; collect(R[t]); } }
+void show(const char* what, int t) { no = 0; collect(t); printf("%s:", what); for (int i = 0; i < no; i++) printf(" %d", out[i]); printf("\n"); }
+
+int main(void) {
+    int t = 0;
+    for (int v = 1; v <= 10; v++) t = merge(t, make(v));
+    t = reverse(t, 2, 7); show("reverse 2..7", t);
+    t = reverse(t, 0, 4); show("reverse 0..4", t);
+    int a, b;
+    split(t, 3, &a, &b); t = merge(b, a); show("move the first 3 to the end", t);
+
+    int n = 50000;
+    cnt = 0; t = 0;
+    for (int v = 0; v < n; v++) t = merge(t, make(v));
+    for (int i = 0; i < 20000; i++) {
+        int l = (int)rnd(n), r = (int)rnd(n);
+        if (l > r) { int tmp = l; l = r; r = tmp; }
+        t = reverse(t, l, r);
+    }
+    no = 0; collect(t);
+    long long check = 0;
+    for (int i = 0; i < no; i++) check += (long long)i * out[i];
+    printf("50000 elements, 20000 random reversals: sum of i * a[i] = %lld, starts %d %d %d %d %d\n", check, out[0], out[1], out[2], out[3], out[4]);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdint>
+#include <cstdio>
+#include <utility>
+#include <vector>
+using namespace std;
+
+uint64_t rs = 12345;
+long long rnd(long long n) { rs = rs * 6364136223846793005ULL + 1442695040888963407ULL; return (long long)((rs >> 33) % (uint64_t)n); }
+
+struct Seq {
+    struct Node { int val, pri, size, left, right; bool rev; };
+    vector<Node> t{{0, 0, 0, 0, 0, false}};
+    int root = 0;
+    int size(int x) const { return t[x].size; }
+    int make(int v) { t.push_back({v, (int)rnd(1LL << 31), 1, 0, 0, false}); return t.size() - 1; }
+    void upd(int x) { t[x].size = 1 + size(t[x].left) + size(t[x].right); }
+    void push(int x) {
+        if (!t[x].rev) return;
+        swap(t[x].left, t[x].right);
+        if (t[x].left) t[t[x].left].rev = !t[t[x].left].rev;
+        if (t[x].right) t[t[x].right].rev = !t[t[x].right].rev;
+        t[x].rev = false;
+    }
+    void split(int x, int k, int& a, int& b) {
+        if (!x) { a = b = 0; return; }
+        push(x);
+        if (size(t[x].left) < k) { split(t[x].right, k - size(t[x].left) - 1, t[x].right, b); a = x; }
+        else { split(t[x].left, k, a, t[x].left); b = x; }
+        upd(x);
+    }
+    int merge(int a, int b) {
+        if (!a || !b) return a ? a : b;
+        if (t[a].pri > t[b].pri) { push(a); int r = merge(t[a].right, b); t[a].right = r; upd(a); return a; }
+        push(b); int l = merge(a, t[b].left); t[b].left = l; upd(b); return b;
+    }
+    void append(int v) { int n = make(v); root = merge(root, n); }
+    void reverse(int l, int r) {
+        int a, b, m, c;
+        split(root, l, a, b); split(b, r - l + 1, m, c);
+        t[m].rev = !t[m].rev;
+        root = merge(merge(a, m), c);
+    }
+    void rotate(int k) { int a, b; split(root, k, a, b); root = merge(b, a); }
+    void collect(int x, vector<int>& out) { if (x) { push(x); collect(t[x].left, out); out.push_back(t[x].val); collect(t[x].right, out); } }
+    vector<int> values() { vector<int> out; collect(root, out); return out; }
+};
+
+void show(const char* what, Seq& s) { printf("%s:", what); for (int v : s.values()) printf(" %d", v); printf("\n"); }
+
+int main() {
+    Seq s;
+    for (int v = 1; v <= 10; v++) s.append(v);
+    s.reverse(2, 7); show("reverse 2..7", s);
+    s.reverse(0, 4); show("reverse 0..4", s);
+    s.rotate(3); show("move the first 3 to the end", s);
+
+    int n = 50000;
+    Seq big;
+    for (int v = 0; v < n; v++) big.append(v);
+    for (int i = 0; i < 20000; i++) {
+        int l = rnd(n), r = rnd(n);
+        if (l > r) swap(l, r);
+        big.reverse(l, r);
+    }
+    auto v = big.values();
+    long long check = 0;
+    for (int i = 0; i < n; i++) check += (long long)i * v[i];
+    printf("50000 elements, 20000 random reversals: sum of i * a[i] = %lld, starts %d %d %d %d %d\n", check, v[0], v[1], v[2], v[3], v[4]);
+}
+```
+
+```python
+import sys
+sys.setrecursionlimit(10000)
+
+x = 12345
+def rnd(n):
+    global x
+    x = (x * 6364136223846793005 + 1442695040888963407) & ((1 << 64) - 1)
+    return (x >> 33) % n
+
+
+class Node:
+    __slots__ = ("val", "pri", "size", "rev", "left", "right")
+    def __init__(self, v):
+        self.val, self.pri, self.size, self.rev = v, rnd(1 << 31), 1, False
+        self.left = self.right = None
+
+def size(t):
+    return t.size if t else 0
+
+def upd(t):
+    t.size = 1 + size(t.left) + size(t.right)
+
+def push(t):                         # hand the "reversed" note to the children
+    if t.rev:
+        t.left, t.right = t.right, t.left
+        if t.left:
+            t.left.rev = not t.left.rev
+        if t.right:
+            t.right.rev = not t.right.rev
+        t.rev = False
+
+def split(t, k):                     # (the first k elements, the rest)
+    if t is None:
+        return None, None
+    push(t)
+    if size(t.left) < k:
+        a, b = split(t.right, k - size(t.left) - 1)
+        t.right = a
+        upd(t)
+        return t, b
+    a, b = split(t.left, k)
+    t.left = b
+    upd(t)
+    return a, t
+
+def merge(a, b):
+    if a is None or b is None:
+        return a or b
+    if a.pri > b.pri:
+        push(a)
+        a.right = merge(a.right, b)
+        upd(a)
+        return a
+    push(b)
+    b.left = merge(a, b.left)
+    upd(b)
+    return b
+
+def reverse(t, l, r):
+    a, b = split(t, l)
+    m, c = split(b, r - l + 1)
+    m.rev = not m.rev
+    return merge(merge(a, m), c)
+
+def values(t):
+    out = []
+    def walk(t):
+        if t:
+            push(t)
+            walk(t.left)
+            out.append(t.val)
+            walk(t.right)
+    walk(t)
+    return out
+
+
+t = None
+for v in range(1, 11):
+    t = merge(t, Node(v))
+t = reverse(t, 2, 7)
+print("reverse 2..7:", *values(t))
+t = reverse(t, 0, 4)
+print("reverse 0..4:", *values(t))
+a, b = split(t, 3)
+t = merge(b, a)
+print("move the first 3 to the end:", *values(t))
+
+n = 50000
+t = None
+for v in range(n):
+    t = merge(t, Node(v))
+for _ in range(20000):
+    l, r = rnd(n), rnd(n)
+    if l > r:
+        l, r = r, l
+    t = reverse(t, l, r)
+v = values(t)
+print(f"50000 elements, 20000 random reversals: sum of i * a[i] = {sum(i * y for i, y in enumerate(v))}, starts", *v[:5])
+```
+
+```text
+reverse 2..7: 1 2 8 7 6 5 4 3 9 10
+reverse 0..4: 6 7 8 2 1 5 4 3 9 10
+move the first 3 to the end: 2 1 5 4 3 9 10 6 7 8
+50000 elements, 20000 random reversals: sum of i * a[i] = 31174479387743, starts 34311 34312 34810 23479 27544
+```
+
+</Code>
+
+Each reversal touches only the O(log *n*) nodes on two split paths and leaves one flag; reversing with a loop would move about 16 000 elements per reversal on average.
+
+## <span class="sec-tag">Costs at a glance</span>Expected log n for everything
+
+| Operation | Treap (expected) | Sorted array | Plain search tree (worst case) |
+|---|---|---|---|
+| Insert, erase | O(log *n*) | O(*n*) | O(*n*) |
+| k-th smallest, rank | O(log *n*) | O(1), O(log *n*) | O(*n*) |
+| Split, merge | O(log *n*) | O(*n*) | not built in |
+| Implicit: reverse, cut, paste a range | O(log *n*) | O(*n*) | not possible |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="An ordered set that counts">
+
+`ops` holds `("add", x)`, `("remove", x)` (remove one copy, if any), `("kth", k)` (the k-th smallest, 0-based, or `-1` if there are not that many) and `("rank", x)` (how many stored values are below `x`). Values may repeat. Write `ordered_set(ops)` returning the answers to the kth and rank operations. It must handle 60 000 operations.
+
+```python
+def ordered_set(ops):
+    a = []
+    out = []
+    for op in ops:
+        if op[0] == "add":
+            a.append(op[1])
+        elif op[0] == "remove":
+            if op[1] in a:
+                a.remove(op[1])
+        elif op[0] == "kth":
+            s = sorted(a)
+            out.append(s[op[1]] if op[1] < len(s) else -1)
+        else:
+            out.append(sum(1 for y in a if y < op[1]))
+    return out
+```
+
+```python
+ordered_set([("add", 5), ("add", 1), ("add", 9), ("add", 5), ("kth", 0), ("kth", 2), ("kth", 4), ("rank", 5), ("rank", 6), ("remove", 5), ("rank", 6), ("kth", 2), ("remove", 7), ("kth", 3)]) ==> [1, 5, -1, 1, 3, 2, 9, -1]
+ordered_set([("rank", 3), ("kth", 0)]) ==> [0, -1]
+ops = [("add", (i * 7919) % 1000003) if i % 6 < 3 else ("remove", ((i - 3) * 7919) % 1000003) if i % 6 == 3 else ("kth", (i * 31) % (i // 3 + 1)) if i % 6 == 4 else ("rank", (i * 104729) % 1000003) for i in range(60000)]
+r = ordered_set(ops)
+len(r) ==> 20000
+sum(r) ==> 9847345813
+r[:6] ==> [7919, 2, 55433, 4, 102947, 6]
+```
+
+<details>
+<summary>Solution</summary>
+
+A treap with sizes: insert and remove by split and merge, k-th by walking down with the left sizes, rank by adding up left sizes on the way to *x*. The priorities can come from any random source. The starter sorts the whole list for every kth and scans it for every rank.
+
+<Code title="An ordered set that counts: solution">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+#define MAXN 64
+static int key_[MAXN], pri[MAXN], sz[MAXN], L[MAXN], R[MAXN], cnt = 0, root = 0;
+void upd(int t) { sz[t] = 1 + sz[L[t]] + sz[R[t]]; }
+void split(int t, int k, int* a, int* b) {
+    if (!t) { *a = *b = 0; return; }
+    if (key_[t] < k) { split(R[t], k, &R[t], b); *a = t; } else { split(L[t], k, a, &L[t]); *b = t; }
+    upd(t);
+}
+int merge(int a, int b) {
+    if (!a || !b) return a ? a : b;
+    if (pri[a] > pri[b]) { R[a] = merge(R[a], b); upd(a); return a; }
+    L[b] = merge(a, L[b]); upd(b); return b;
+}
+void add(int k) { int a, b; split(root, k, &a, &b); cnt++; key_[cnt] = k; pri[cnt] = rand(); sz[cnt] = 1; root = merge(merge(a, cnt), b); }
+void removek(int k) { int a, b, m, c; split(root, k, &a, &b); split(b, k + 1, &m, &c); if (m) m = merge(L[m], R[m]); root = merge(merge(a, m), c); }
+int kth(int k) {
+    if (k >= sz[root]) return -1;
+    int t = root;
+    while (1) { if (k < sz[L[t]]) t = L[t]; else if (k == sz[L[t]]) return key_[t]; else { k -= sz[L[t]] + 1; t = R[t]; } }
+}
+int rank_of(int k) { int t = root, r = 0; while (t) { if (key_[t] < k) { r += sz[L[t]] + 1; t = R[t]; } else t = L[t]; } return r; }
+
+int main(void) {
+    add(5); add(1); add(9); add(5);
+    printf("%d %d %d %d %d ", kth(0), kth(2), kth(4), rank_of(5), rank_of(6));
+    removek(5);
+    printf("%d %d ", rank_of(6), kth(2));
+    removek(7);
+    printf("%d\n", kth(3));
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <random>
+#include <string>
+#include <utility>
+#include <vector>
+using namespace std;
+
+vector<int> ordered_set(const vector<pair<string, int>>& ops) {
+    struct Node { int key; unsigned pri; int size, left, right; };
+    vector<Node> t{{0, 0, 0, 0, 0}};
+    mt19937 gen(1);
+    int root = 0;
+    auto upd = [&](int x) { t[x].size = 1 + t[t[x].left].size + t[t[x].right].size; };
+    auto split = [&](auto&& self, int x, int k, int& a, int& b) -> void {
+        if (!x) { a = b = 0; return; }
+        if (t[x].key < k) { int r; self(self, t[x].right, k, r, b); t[x].right = r; a = x; }
+        else { int l; self(self, t[x].left, k, a, l); t[x].left = l; b = x; }
+        upd(x);
+    };
+    auto merge = [&](auto&& self, int a, int b) -> int {
+        if (!a || !b) return a ? a : b;
+        if (t[a].pri > t[b].pri) { int r = self(self, t[a].right, b); t[a].right = r; upd(a); return a; }
+        int l = self(self, a, t[b].left); t[b].left = l; upd(b); return b;
+    };
+    vector<int> out;
+    for (auto& [kind, v] : ops) {
+        if (kind == "add") {
+            int a, b; split(split, root, v, a, b);
+            t.push_back({v, (unsigned)gen(), 1, 0, 0});
+            int n = t.size() - 1;
+            root = merge(merge, merge(merge, a, n), b);
+        } else if (kind == "remove") {
+            int a, b, m, c; split(split, root, v, a, b); split(split, b, v + 1, m, c);
+            if (m) m = merge(merge, t[m].left, t[m].right);
+            root = merge(merge, merge(merge, a, m), c);
+        } else if (kind == "kth") {
+            int k = v, x = root, ans = -1;
+            if (k < t[root].size)
+                while (x) { int ls = t[t[x].left].size; if (k < ls) x = t[x].left; else if (k == ls) { ans = t[x].key; break; } else { k -= ls + 1; x = t[x].right; } }
+            out.push_back(ans);
+        } else {
+            int r = 0;
+            for (int x = root; x;) { if (t[x].key < v) { r += t[t[x].left].size + 1; x = t[x].right; } else x = t[x].left; }
+            out.push_back(r);
+        }
+    }
+    return out;
+}
+
+int main() {
+    auto r = ordered_set({{"add", 5}, {"add", 1}, {"add", 9}, {"add", 5}, {"kth", 0}, {"kth", 2}, {"kth", 4}, {"rank", 5}, {"rank", 6}, {"remove", 5}, {"rank", 6}, {"kth", 2}, {"remove", 7}, {"kth", 3}});
+    for (size_t i = 0; i < r.size(); i++) printf("%d%s", r[i], i + 1 < r.size() ? " " : "\n");
+}
+```
+
+```python
+import random
+
+def ordered_set(ops):
+    # nodes as lists: [key, priority, size, left, right]
+    def size(t):
+        return t[2] if t else 0
+
+    def upd(t):
+        t[2] = 1 + size(t[3]) + size(t[4])
+
+    def split(t, k):
+        if t is None:
+            return None, None
+        if t[0] < k:
+            a, b = split(t[4], k)
+            t[4] = a
+            upd(t)
+            return t, b
+        a, b = split(t[3], k)
+        t[3] = b
+        upd(t)
+        return a, t
+
+    def merge(a, b):
+        if a is None or b is None:
+            return a or b
+        if a[1] > b[1]:
+            a[4] = merge(a[4], b)
+            upd(a)
+            return a
+        b[3] = merge(a, b[3])
+        upd(b)
+        return b
+
+    root, out = None, []
+    for op in ops:
+        if op[0] == "add":
+            a, b = split(root, op[1])
+            root = merge(merge(a, [op[1], random.random(), 1, None, None]), b)
+        elif op[0] == "remove":
+            a, b = split(root, op[1])
+            m, c = split(b, op[1] + 1)
+            if m:
+                m = merge(m[3], m[4])
+            root = merge(merge(a, m), c)
+        elif op[0] == "kth":
+            k, t = op[1], root
+            if k >= size(root):
+                out.append(-1)
+                continue
+            while True:
+                ls = size(t[3])
+                if k < ls:
+                    t = t[3]
+                elif k == ls:
+                    out.append(t[0])
+                    break
+                else:
+                    k -= ls + 1
+                    t = t[4]
+        else:
+            r, t = 0, root
+            while t:
+                if t[0] < op[1]:
+                    r += size(t[3]) + 1
+                    t = t[4]
+                else:
+                    t = t[3]
+            out.append(r)
+    return out
+
+
+print(*ordered_set([("add", 5), ("add", 1), ("add", 9), ("add", 5), ("kth", 0), ("kth", 2), ("kth", 4), ("rank", 5), ("rank", 6), ("remove", 5), ("rank", 6), ("kth", 2), ("remove", 7), ("kth", 3)]))
+```
+
+```text
+1 5 -1 1 3 2 9 -1
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="A moving median">
+
+Write `window_medians(a, k)` returning, for every window of `k` consecutive elements of `a` (left to right), the lower median of the window: the element that would sit at position `(k − 1) // 2` if the window were sorted. It must handle 60 000 elements with windows of 5 001.
+
+```python
+def window_medians(a, k):
+    out = []
+    for i in range(len(a) - k + 1):
+        out.append(sorted(a[i:i + k])[(k - 1) // 2])
+    return out
+```
+
+```python
+window_medians([5, 1, 4, 2, 8, 3, 7], 3) ==> [4, 2, 4, 3, 7]
+window_medians([3, 3, 1], 1) ==> [3, 3, 1]
+window_medians([2, 9, 4, 7], 4) ==> [4]
+a = [(i * 7919) % 100003 for i in range(60000)]
+r = window_medians(a, 5001)
+len(r) ==> 55000
+sum(r) ==> 2750111427
+[r[0], r[-1]] ==> [50010, 49990]
+```
+
+<details>
+<summary>Solution</summary>
+
+Keep the window in a treap: insert the element that enters, erase one copy of the element that leaves, and read the k-th smallest. Each step is O(log *k*) instead of sorting *k* elements.
+
+<Code title="A moving median: solution">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+#define MAXN 64
+static int key_[MAXN], pri[MAXN], sz[MAXN], L[MAXN], R[MAXN], cnt = 0, root = 0;
+void upd(int t) { sz[t] = 1 + sz[L[t]] + sz[R[t]]; }
+void split(int t, int k, int* a, int* b) {
+    if (!t) { *a = *b = 0; return; }
+    if (key_[t] < k) { split(R[t], k, &R[t], b); *a = t; } else { split(L[t], k, a, &L[t]); *b = t; }
+    upd(t);
+}
+int merge(int a, int b) {
+    if (!a || !b) return a ? a : b;
+    if (pri[a] > pri[b]) { R[a] = merge(R[a], b); upd(a); return a; }
+    L[b] = merge(a, L[b]); upd(b); return b;
+}
+void add(int k) { int a, b; split(root, k, &a, &b); cnt++; key_[cnt] = k; pri[cnt] = rand(); sz[cnt] = 1; L[cnt] = R[cnt] = 0; root = merge(merge(a, cnt), b); }
+void removek(int k) { int a, b, m, c; split(root, k, &a, &b); split(b, k + 1, &m, &c); if (m) m = merge(L[m], R[m]); root = merge(merge(a, m), c); }
+int kth(int k) { int t = root; while (1) { if (k < sz[L[t]]) t = L[t]; else if (k == sz[L[t]]) return key_[t]; else { k -= sz[L[t]] + 1; t = R[t]; } } }
+
+int main(void) {
+    int a[7] = {5, 1, 4, 2, 8, 3, 7}, n = 7, k = 3;
+    for (int i = 0; i < n; i++) {
+        add(a[i]);
+        if (i >= k) removek(a[i - k]);
+        if (i >= k - 1) printf("%d%s", kth((k - 1) / 2), i < n - 1 ? " " : "\n");
+    }
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <random>
+#include <vector>
+using namespace std;
+
+struct Treap {
+    struct Node { int key; unsigned pri; int size, left, right; };
+    vector<Node> t{{0, 0, 0, 0, 0}};
+    mt19937 gen{1};
+    int root = 0;
+    void upd(int x) { t[x].size = 1 + t[t[x].left].size + t[t[x].right].size; }
+    void split(int x, int k, int& a, int& b) {
+        if (!x) { a = b = 0; return; }
+        if (t[x].key < k) { int r; split(t[x].right, k, r, b); t[x].right = r; a = x; }
+        else { int l; split(t[x].left, k, a, l); t[x].left = l; b = x; }
+        upd(x);
+    }
+    int merge(int a, int b) {
+        if (!a || !b) return a ? a : b;
+        if (t[a].pri > t[b].pri) { int r = merge(t[a].right, b); t[a].right = r; upd(a); return a; }
+        int l = merge(a, t[b].left); t[b].left = l; upd(b); return b;
+    }
+    void add(int k) { int a, b; split(root, k, a, b); t.push_back({k, (unsigned)gen(), 1, 0, 0}); int n = t.size() - 1; root = merge(merge(a, n), b); }
+    void remove(int k) { int a, b, m, c; split(root, k, a, b); split(b, k + 1, m, c); if (m) m = merge(t[m].left, t[m].right); root = merge(merge(a, m), c); }
+    int kth(int k) const { int x = root; while (true) { int ls = t[t[x].left].size; if (k < ls) x = t[x].left; else if (k == ls) return t[x].key; else { k -= ls + 1; x = t[x].right; } } }
+};
+
+vector<int> window_medians(const vector<int>& a, int k) {
+    Treap T;
+    vector<int> out;
+    for (size_t i = 0; i < a.size(); i++) {
+        T.add(a[i]);
+        if ((int)i >= k) T.remove(a[i - k]);
+        if ((int)i >= k - 1) out.push_back(T.kth((k - 1) / 2));
+    }
+    return out;
+}
+
+int main() {
+    auto r = window_medians({5, 1, 4, 2, 8, 3, 7}, 3);
+    for (size_t i = 0; i < r.size(); i++) printf("%d%s", r[i], i + 1 < r.size() ? " " : "\n");
+}
+```
+
+```python
+import random
+
+def window_medians(a, k):
+    # nodes as lists: [key, priority, size, left, right]
+    def size(t):
+        return t[2] if t else 0
+
+    def upd(t):
+        t[2] = 1 + size(t[3]) + size(t[4])
+
+    def split(t, key):
+        if t is None:
+            return None, None
+        if t[0] < key:
+            l, r = split(t[4], key)
+            t[4] = l
+            upd(t)
+            return t, r
+        l, r = split(t[3], key)
+        t[3] = r
+        upd(t)
+        return l, t
+
+    def merge(x, y):
+        if x is None or y is None:
+            return x or y
+        if x[1] > y[1]:
+            x[4] = merge(x[4], y)
+            upd(x)
+            return x
+        y[3] = merge(x, y[3])
+        upd(y)
+        return y
+
+    def kth(t, j):
+        while True:
+            ls = size(t[3])
+            if j < ls:
+                t = t[3]
+            elif j == ls:
+                return t[0]
+            else:
+                j -= ls + 1
+                t = t[4]
+
+    root, out = None, []
+    for i, v in enumerate(a):
+        l, r = split(root, v)
+        root = merge(merge(l, [v, random.random(), 1, None, None]), r)
+        if i >= k:
+            old = a[i - k]
+            l, r = split(root, old)
+            m, r = split(r, old + 1)
+            root = merge(merge(l, merge(m[3], m[4])), r)
+        if i >= k - 1:
+            out.append(kth(root, (k - 1) // 2))
+    return out
+
+
+print(*window_medians([5, 1, 4, 2, 8, 3, 7], 3))
+```
+
+```text
+4 2 4 3 7
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Flip the playlist">
+
+A playlist holds the songs `0, 1, …, n − 1` in that order. Each `(l, r)` in `ops` reverses the songs at positions `l` to `r`. Write `reverse_pieces(n, ops)` returning the final order. It must handle 50 000 songs and 20 000 reversals.
+
+```python
+def reverse_pieces(n, ops):
+    a = list(range(n))
+    for l, r in ops:
+        while l < r:
+            a[l], a[r] = a[r], a[l]
+            l += 1
+            r -= 1
+    return a
+```
+
+```python
+reverse_pieces(10, [(2, 7), (0, 4)]) ==> [5, 6, 7, 1, 0, 4, 3, 2, 8, 9]
+reverse_pieces(3, [(0, 2), (1, 1)]) ==> [2, 1, 0]
+ops = [(min((i * 7919) % 50000, (i * 104729) % 50000), max((i * 7919) % 50000, (i * 104729) % 50000)) for i in range(20000)]
+v = reverse_pieces(50000, ops)
+sum(i * y for i, y in enumerate(v)) ==> 31122639691684
+v[:5] ==> [0, 13111, 3582, 16405, 47604]
+```
+
+<details>
+<summary>Solution</summary>
+
+An implicit treap with a "reversed" flag: split off positions *l* … *r*, flip the flag on that piece, merge back, and push flags down whenever a node's children are visited. (Python's slice reversal, `a[l:r + 1] = a[l:r + 1][::-1]`, also passes here, because it moves the elements in C; it is still O(length) per reversal, where the treap is O(log *n*).)
+
+<Code title="Flip the playlist: solution">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+#define MAXN 64
+static int val[MAXN], pri[MAXN], sz[MAXN], L[MAXN], R[MAXN], rev[MAXN], cnt = 0;
+void upd(int t) { sz[t] = 1 + sz[L[t]] + sz[R[t]]; }
+void push(int t) { if (rev[t]) { int x = L[t]; L[t] = R[t]; R[t] = x; if (L[t]) rev[L[t]] ^= 1; if (R[t]) rev[R[t]] ^= 1; rev[t] = 0; } }
+void split(int t, int k, int* a, int* b) {
+    if (!t) { *a = *b = 0; return; }
+    push(t);
+    if (sz[L[t]] < k) { split(R[t], k - sz[L[t]] - 1, &R[t], b); *a = t; } else { split(L[t], k, a, &L[t]); *b = t; }
+    upd(t);
+}
+int merge(int a, int b) {
+    if (!a || !b) return a ? a : b;
+    if (pri[a] > pri[b]) { push(a); R[a] = merge(R[a], b); upd(a); return a; }
+    push(b); L[b] = merge(a, L[b]); upd(b); return b;
+}
+void walk(int t) { if (t) { push(t); walk(L[t]); printf("%d ", val[t]); walk(R[t]); } }
+
+int main(void) {
+    int t = 0, ops[2][2] = {{2, 7}, {0, 4}};
+    for (int v = 0; v < 10; v++) { cnt++; val[cnt] = v; pri[cnt] = rand(); sz[cnt] = 1; t = merge(t, cnt); }
+    for (int i = 0; i < 2; i++) {
+        int a, b, m, c, l = ops[i][0], r = ops[i][1];
+        split(t, l, &a, &b); split(b, r - l + 1, &m, &c);
+        rev[m] ^= 1;
+        t = merge(merge(a, m), c);
+    }
+    walk(t); printf("\n");
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <random>
+#include <utility>
+#include <vector>
+using namespace std;
+
+vector<int> reverse_pieces(int n, const vector<pair<int, int>>& ops) {
+    struct Node { int val; unsigned pri; int size, left, right; bool rev; };
+    vector<Node> t{{0, 0, 0, 0, 0, false}};
+    mt19937 gen(1);
+    auto upd = [&](int x) { t[x].size = 1 + t[t[x].left].size + t[t[x].right].size; };
+    auto push = [&](int x) {
+        if (!t[x].rev) return;
+        swap(t[x].left, t[x].right);
+        if (t[x].left) t[t[x].left].rev = !t[t[x].left].rev;
+        if (t[x].right) t[t[x].right].rev = !t[t[x].right].rev;
+        t[x].rev = false;
+    };
+    auto split = [&](auto&& self, int x, int k, int& a, int& b) -> void {
+        if (!x) { a = b = 0; return; }
+        push(x);
+        if (t[t[x].left].size < k) { int r; self(self, t[x].right, k - t[t[x].left].size - 1, r, b); t[x].right = r; a = x; }
+        else { int l; self(self, t[x].left, k, a, l); t[x].left = l; b = x; }
+        upd(x);
+    };
+    auto merge = [&](auto&& self, int a, int b) -> int {
+        if (!a || !b) return a ? a : b;
+        if (t[a].pri > t[b].pri) { push(a); int r = self(self, t[a].right, b); t[a].right = r; upd(a); return a; }
+        push(b); int l = self(self, a, t[b].left); t[b].left = l; upd(b); return b;
+    };
+    int root = 0;
+    for (int v = 0; v < n; v++) { t.push_back({v, (unsigned)gen(), 1, 0, 0, false}); int id = t.size() - 1; root = merge(merge, root, id); }
+    for (auto [l, r] : ops) {
+        int a, b, m, c;
+        split(split, root, l, a, b); split(split, b, r - l + 1, m, c);
+        t[m].rev = !t[m].rev;
+        root = merge(merge, merge(merge, a, m), c);
+    }
+    vector<int> out;
+    auto walk = [&](auto&& self, int x) -> void { if (x) { push(x); self(self, t[x].left); out.push_back(t[x].val); self(self, t[x].right); } };
+    walk(walk, root);
+    return out;
+}
+
+int main() {
+    for (int v : reverse_pieces(10, {{2, 7}, {0, 4}})) printf("%d ", v);
+    printf("\n");
+}
+```
+
+```python
+import random
+import sys
+sys.setrecursionlimit(10000)
+
+def reverse_pieces(n, ops):
+    # nodes as lists: [value, priority, size, reversed, left, right]
+    def size(t):
+        return t[2] if t else 0
+
+    def push(t):
+        if t[3]:
+            t[4], t[5] = t[5], t[4]
+            if t[4]:
+                t[4][3] = not t[4][3]
+            if t[5]:
+                t[5][3] = not t[5][3]
+            t[3] = False
+
+    def upd(t):
+        t[2] = 1 + size(t[4]) + size(t[5])
+
+    def split(t, k):
+        if t is None:
+            return None, None
+        push(t)
+        if size(t[4]) < k:
+            a, b = split(t[5], k - size(t[4]) - 1)
+            t[5] = a
+            upd(t)
+            return t, b
+        a, b = split(t[4], k)
+        t[4] = b
+        upd(t)
+        return a, t
+
+    def merge(a, b):
+        if a is None or b is None:
+            return a or b
+        if a[1] > b[1]:
+            push(a)
+            a[5] = merge(a[5], b)
+            upd(a)
+            return a
+        push(b)
+        b[4] = merge(a, b[4])
+        upd(b)
+        return b
+
+    root = None
+    for v in range(n):
+        root = merge(root, [v, random.random(), 1, False, None, None])
+    for l, r in ops:
+        a, b = split(root, l)
+        m, c = split(b, r - l + 1)
+        m[3] = not m[3]
+        root = merge(merge(a, m), c)
+    out = []
+    def walk(t):
+        if t:
+            push(t)
+            walk(t[4])
+            out.append(t[0])
+            walk(t[5])
+    walk(root)
+    return out
+
+
+print(*reverse_pieces(10, [(2, 7), (0, 4)]), "")
+```
+
+```text
+5 6 7 1 0 4 3 2 8 9 
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'In a treap, the keys satisfy … and the priorities satisfy …', o:['heap order, search order','search order, heap order','both search order','both heap order'], a:1, w:'Keys sorted left to right; priorities fall from parent to child.'},
+{q:'Why are the priorities random?', o:['To save memory','So the shape matches a random insertion order, keeping it O(log n) deep on average','To make the keys unique','So merge is O(1)'], a:1, w:'Like a random pivot in quicksort.'},
+{q:'split(t, 45) on keys 20 30 35 40 50 60 returns', o:['{20,30,35,40} and {50,60}','{20,30} and {35,…,60}','one treap','{45} and the rest'], a:0, w:'Keys below 45 on the left, the rest on the right.'},
+{q:'In an implicit treap, what decides whether split goes left or right?', o:['The keys','The left subtree\'s size compared with k','The priorities','A random coin'], a:1, w:'Positions replace keys.'},
+{q:'A range reversal in an implicit treap', o:['reverses every node at once','sets a flag on one split-off piece and pushes it down later','needs O(n) time','is impossible'], a:1, w:'It is a lazy tag, like in the lazy-propagation stop.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Insert without split.** How could insert work by walking down and rotating instead?
+
+<details>
+<summary>Answer</summary>
+
+Insert the new node as a leaf in the usual search-tree way, then, while its priority beats its parent's, rotate it up (a left or right rotation, depending on which side it hangs). This is the classic treap; split-and-merge versions do the same work with less case analysis.
+
+</details>
+
+**2. Union of two sets.** Two treaps hold sets *A* and *B* whose ranges overlap. Sketch a union that is faster than inserting one into the other key by key.
+
+<details>
+<summary>Answer</summary>
+
+Let *a* be the root with the higher priority. Split the other treap at *a*'s key into *B*₁ and *B*₂, then set `a.left = union(a.left, B₁)` and `a.right = union(a.right, B₂)`. For sets of sizes *m* ≤ *n* this takes O(*m* log(*n*/*m*)) expected time.
+
+</details>
+
+**3. A sum on top.** How would the implicit treap also answer "sum of positions l … r"?
+
+<details>
+<summary>Answer</summary>
+
+Store the subtree sum in every node and recompute it in `upd`. Reversing a piece doesn't change its sum, so the flag needs no extra work. To answer a query, split off the piece, read its root's sum, and merge back.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+The next stop gets the same expected O(log *n*) a different way: a skip list keeps a sorted linked list and lays express lanes over it, each lane holding about half of the nodes below it, chosen by coin flips.

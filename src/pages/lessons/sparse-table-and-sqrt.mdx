@@ -1,0 +1,805 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Sparse tables and square-root decomposition"
+module: j1
+meta: about 55 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "\"What is the smallest value between position l and position r?\" Asked once, you just scan. Asked a million times on an array of a million numbers, scanning costs a trillion steps. This stop shows two ways to prepare the array so that every query is fast: a sparse table, which answers minimum queries in O(1) after O(n log n) work, and square-root decomposition, which splits the array into blocks of about √n and handles updates too. It ends with Mo's algorithm, which reorders offline queries so a window can slide between them cheaply."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>Precomputed blocks
+
+<Fig name="j1-sparse" wide caption="<b>Top:</b> a sparse table stores the minimum of every block whose length is a power of two. Any range is covered by two such blocks that may overlap, so a minimum query is two lookups. <b>Bottom:</b> square-root decomposition stores one sum per block of about √n numbers. A range sum adds a few loose cells at each end and the stored sums of the whole blocks in between." />
+
+Three ideas carry this stop:
+
+1. **Overlap is harmless for some operations.** Taking the minimum of a value twice changes nothing. Operations like min, max and gcd are called idempotent, and for them two overlapping blocks cover any range exactly. Sums are not idempotent, so sparse tables don't work for them.
+2. **Doubling builds the table.** The minimum of a block of length 2ʲ is the smaller of its two halves of length 2ʲ⁻¹. That gives log *n* rows of up to *n* entries each, built in O(*n* log *n*).
+3. **√n balances two costs.** With blocks of size *B*, a query touches up to 2*B* loose cells and *n*/*B* blocks. Choosing *B* ≈ √*n* makes both about √*n*, and a point update only fixes one block's summary.
+
+## <span class="sec-tag">The idea</span>Building and querying
+
+```text
+sparse table:   t[0][i] = a[i]
+                t[j][i] = min(t[j−1][i], t[j−1][i + 2^(j−1)])
+query l..r:     k = floor(log2(r − l + 1))
+                min(t[k][l], t[k][r − 2^k + 1])                      O(1)
+
+sqrt blocks:    block b covers positions b·B .. b·B + B − 1, sum[b] stored
+update i ← v:   sum[i / B] += v − a[i];  a[i] = v                    O(1)
+query l..r:     loose cells at each end, whole blocks by their sums  O(√n)
+
+Mo's algorithm: sort queries by (l / B, r), slide a window [L, R] from one query to the next,
+                adding and removing one element at a time            O((n + q) √n) in total
+```
+
+### Why two blocks are enough
+
+For a range of length *len*, take *k* with 2ᵏ ≤ *len* < 2ᵏ⁺¹. A block of length 2ᵏ starting at *l* and one ending at *r* together cover the whole range, because each covers more than half of it. For the minimum, the overlap doesn't matter.
+
+### Square-root decomposition
+
+The same idea works for any operation you can keep per block: sums, counts, minimums with updates. It's simpler than a segment tree (next stops) and often fast enough: for *n* = 10⁵, √*n* ≈ 316 steps per query.
+
+### Mo's algorithm in outline
+
+When all queries are known in advance and you can add or remove one element from a window quickly (for example, "how many distinct values in a[l..r]?"), sort the queries by the block of *l*, then by *r*. Moving the window from one query to the next then costs O(√*n*) for *l* on average and O(*n*) for *r* per block, about (*n* + *q*)√*n* moves in total, instead of *n* per query.
+
+<Callout kind="core" title="Choosing the tool">
+Static array, min, max or gcd queries: sparse table. Updates mixed with sum queries: square-root decomposition for simplicity, or a Fenwick or segment tree (the next three stops) for O(log *n*). Offline queries about windows that are hard to merge: Mo's algorithm.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>A sparse table and a query
+
+<Viz kind="sparse-table" args="1 6 | 5 2 8 6 3 7 1 4" caption="Each row is built from the one above by taking the minimum of two neighbouring blocks. The query picks the largest power of two that fits and looks up the two blocks that cover the range from each end. Try 0 7 or 3 3 on the same numbers." />
+
+## <span class="sec-tag">The code</span>Two ways to prepare an array
+
+<Code title="1. A sparse table for range minimum queries">
+
+```c
+#include <stdio.h>
+
+#define N 200000
+#define LOG 18
+static int t[LOG][N], a[N];
+
+void build(int n) {
+    for (int i = 0; i < n; i++) t[0][i] = a[i];
+    for (int j = 1; (1 << j) <= n; j++)
+        for (int i = 0; i + (1 << j) <= n; i++) {
+            int x = t[j - 1][i], y = t[j - 1][i + (1 << (j - 1))];
+            t[j][i] = x < y ? x : y;
+        }
+}
+
+int query(int l, int r) {
+    int k = 31 - __builtin_clz(r - l + 1);               // floor(log2(length))
+    int x = t[k][l], y = t[k][r - (1 << k) + 1];
+    return x < y ? x : y;
+}
+
+int main(void) {
+    int small[] = {5, 2, 8, 6, 3, 7, 1, 4};
+    for (int i = 0; i < 8; i++) a[i] = small[i];
+    build(8);
+    int qs[][2] = {{0, 7}, {1, 4}, {2, 3}, {5, 5}, {3, 6}};
+    printf("min of 5 2 8 6 3 7 1 4 on 0..7, 1..4, 2..3, 5..5, 3..6:");
+    for (int i = 0; i < 5; i++) printf(" %d", query(qs[i][0], qs[i][1]));
+    printf("\n");
+
+    int n = N;
+    for (long long i = 0; i < n; i++) a[i] = (int)((i * i * 31 + i * 7 + 13) % 1000003);
+    build(n);
+    long long total = 0;
+    int agree = 1;
+    for (int i = 0; i < n; i++) {
+        int l = (int)((long long)i * 31 % (n / 2)), r = l + n / 2 - 1;
+        int m = query(l, r);
+        total += m;
+        if (i < 200) {                                   // check a few against a plain scan
+            int s = a[l];
+            for (int k = l + 1; k <= r; k++) if (a[k] < s) s = a[k];
+            if (s != m) agree = 0;
+        }
+    }
+    printf("200000 queries of length 100000: total of the answers %lld, scans agree: %s\n", total, agree ? "yes" : "no");
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <bit>
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+struct SparseTable {
+    vector<vector<int>> t;
+    SparseTable(const vector<int>& a) {
+        int n = a.size();
+        t.push_back(a);
+        for (int j = 1; (1 << j) <= n; j++) {
+            vector<int> row(n - (1 << j) + 1);
+            for (size_t i = 0; i < row.size(); i++) row[i] = min(t[j - 1][i], t[j - 1][i + (1 << (j - 1))]);
+            t.push_back(row);
+        }
+    }
+    int query(int l, int r) const {
+        int k = bit_width((unsigned)(r - l + 1)) - 1;
+        return min(t[k][l], t[k][r - (1 << k) + 1]);
+    }
+};
+
+int main() {
+    SparseTable st({5, 2, 8, 6, 3, 7, 1, 4});
+    printf("min of 5 2 8 6 3 7 1 4 on 0..7, 1..4, 2..3, 5..5, 3..6:");
+    for (auto [l, r] : vector<pair<int, int>>{{0, 7}, {1, 4}, {2, 3}, {5, 5}, {3, 6}}) printf(" %d", st.query(l, r));
+    printf("\n");
+
+    int n = 200000;
+    vector<int> a(n);
+    for (long long i = 0; i < n; i++) a[i] = (i * i * 31 + i * 7 + 13) % 1000003;
+    SparseTable big(a);
+    long long total = 0;
+    bool agree = true;
+    for (int i = 0; i < n; i++) {
+        int l = (long long)i * 31 % (n / 2), r = l + n / 2 - 1;
+        int m = big.query(l, r);
+        total += m;
+        if (i < 200) agree = agree && *min_element(a.begin() + l, a.begin() + r + 1) == m;
+    }
+    printf("200000 queries of length 100000: total of the answers %lld, scans agree: %s\n", total, agree ? "yes" : "no");
+}
+```
+
+```python
+def build(a):
+    t = [a[:]]
+    j = 1
+    while (1 << j) <= len(a):
+        prev, half = t[-1], 1 << (j - 1)
+        t.append([min(prev[i], prev[i + half]) for i in range(len(a) - (1 << j) + 1)])
+        j += 1
+    return t
+
+
+def query(t, l, r):
+    k = (r - l + 1).bit_length() - 1      # floor(log2(length))
+    return min(t[k][l], t[k][r - (1 << k) + 1])
+
+
+t = build([5, 2, 8, 6, 3, 7, 1, 4])
+print("min of 5 2 8 6 3 7 1 4 on 0..7, 1..4, 2..3, 5..5, 3..6:", *[query(t, l, r) for l, r in [(0, 7), (1, 4), (2, 3), (5, 5), (3, 6)]])
+
+n = 200000
+a = [(i * i * 31 + i * 7 + 13) % 1000003 for i in range(n)]
+t = build(a)
+total, agree = 0, True
+for i in range(n):
+    l = i * 31 % (n // 2)
+    r = l + n // 2 - 1
+    m = query(t, l, r)
+    total += m
+    if i < 200:                           # check a few against a plain scan
+        agree = agree and min(a[l:r + 1]) == m
+print(f"200000 queries of length 100000: total of the answers {total}, scans agree: {'yes' if agree else 'no'}")
+```
+
+```text
+min of 5 2 8 6 3 7 1 4 on 0..7, 1..4, 2..3, 5..5, 3..6: 1 2 6 7 1
+200000 queries of length 100000: total of the answers 3214760, scans agree: yes
+```
+
+</Code>
+
+Scanning every query would take 2 × 10¹⁰ steps; the table takes about 3.4 million to build and two lookups per query.
+
+<Code title="2. Square-root blocks with updates, and Mo's algorithm">
+
+```c
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+static long long a[100000], bsum[400];
+static int B;
+
+void set_value(int i, long long v) { bsum[i / B] += v - a[i]; a[i] = v; }
+
+long long range_sum(int l, int r) {
+    long long s = 0;
+    while (l <= r && l % B) s += a[l++];                 // loose cells on the left
+    while (l + B - 1 <= r) { s += bsum[l / B]; l += B; } // whole blocks
+    while (l <= r) s += a[l++];                          // loose cells on the right
+    return s;
+}
+
+static int arr[5000], cnt[5000], qa[5000][2], order_[5000], ans[5000], blk;
+int by_block(const void *x, const void *y) {
+    int i = *(const int *)x, j = *(const int *)y;
+    if (qa[i][0] / blk != qa[j][0] / blk) return qa[i][0] / blk - qa[j][0] / blk;
+    return qa[i][1] != qa[j][1] ? qa[i][1] - qa[j][1] : i - j;
+}
+
+int main(void) {
+    int n = 10;
+    B = (int)sqrt(n);
+    for (int i = 0; i < n; i++) { a[i] = i + 1; bsum[i / B] += a[i]; }
+    printf("1..10: sum 0..9 = %lld", range_sum(0, 9));
+    set_value(3, 40);
+    printf(", after a[3] = 40: sum 2..5 = %lld, sum 0..9 = %lld\n", range_sum(2, 5), range_sum(0, 9));
+
+    int m = 5000, q = 5000, distinct = 0, L = 0, R = -1;
+    for (int i = 0; i < m; i++) arr[i] = (int)((long long)i * i % 997);
+    for (int i = 0; i < q; i++) {
+        int x = (int)((long long)i * 7919 % m), y = (int)((long long)i * 104729 % m);
+        qa[i][0] = x < y ? x : y; qa[i][1] = x < y ? y : x; order_[i] = i;
+    }
+    blk = (int)(m / sqrt(q));
+    qsort(order_, q, sizeof(int), by_block);
+    long long moves = 0;
+    for (int k = 0; k < q; k++) {                        // slide the window to each query in turn
+        int i = order_[k], l = qa[i][0], r = qa[i][1];
+        while (R < r) { if (cnt[arr[++R]]++ == 0) distinct++; moves++; }
+        while (L > l) { if (cnt[arr[--L]]++ == 0) distinct++; moves++; }
+        while (R > r) { if (--cnt[arr[R--]] == 0) distinct--; moves++; }
+        while (L < l) { if (--cnt[arr[L++]] == 0) distinct--; moves++; }
+        ans[i] = distinct;
+    }
+    long long total = 0;
+    for (int i = 0; i < q; i++) total += ans[i];
+    long long plain = 0;
+    for (int i = 0; i < q; i++) plain += qa[i][1] - qa[i][0] + 1;
+    printf("Mo's algorithm, 5000 distinct-count queries: total %lld, window moves %lld (scanning: %lld)\n", total, moves, plain);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <numeric>
+#include <vector>
+using namespace std;
+
+struct Blocks {
+    int B;
+    vector<long long> a, sum;
+    Blocks(vector<long long> v) : B(max(1, (int)sqrt(v.size()))), a(v), sum((v.size() + B - 1) / B) {
+        for (size_t i = 0; i < a.size(); i++) sum[i / B] += a[i];
+    }
+    void set(int i, long long v) { sum[i / B] += v - a[i]; a[i] = v; }
+    long long query(int l, int r) const {
+        long long s = 0;
+        while (l <= r && l % B) s += a[l++];
+        while (l + B - 1 <= r) { s += sum[l / B]; l += B; }
+        while (l <= r) s += a[l++];
+        return s;
+    }
+};
+
+int main() {
+    Blocks b({1, 2, 3, 4, 5, 6, 7, 8, 9, 10});
+    printf("1..10: sum 0..9 = %lld", b.query(0, 9));
+    b.set(3, 40);
+    printf(", after a[3] = 40: sum 2..5 = %lld, sum 0..9 = %lld\n", b.query(2, 5), b.query(0, 9));
+
+    int m = 5000, q = 5000;
+    vector<int> arr(m), cnt(1000), ans(q), order(q);
+    vector<pair<int, int>> qs(q);
+    for (int i = 0; i < m; i++) arr[i] = (long long)i * i % 997;
+    for (int i = 0; i < q; i++) {
+        int x = (long long)i * 7919 % m, y = (long long)i * 104729 % m;
+        qs[i] = {min(x, y), max(x, y)};
+    }
+    int blk = m / sqrt(q);
+    iota(order.begin(), order.end(), 0);
+    sort(order.begin(), order.end(), [&](int i, int j) {
+        if (qs[i].first / blk != qs[j].first / blk) return qs[i].first / blk < qs[j].first / blk;
+        return qs[i].second != qs[j].second ? qs[i].second < qs[j].second : i < j;
+    });
+    int L = 0, R = -1, distinct = 0;
+    long long moves = 0, total = 0, plain = 0;
+    for (int i : order) {
+        auto [l, r] = qs[i];
+        while (R < r) { if (cnt[arr[++R]]++ == 0) distinct++; moves++; }
+        while (L > l) { if (cnt[arr[--L]]++ == 0) distinct++; moves++; }
+        while (R > r) { if (--cnt[arr[R--]] == 0) distinct--; moves++; }
+        while (L < l) { if (--cnt[arr[L++]] == 0) distinct--; moves++; }
+        ans[i] = distinct;
+    }
+    for (int i = 0; i < q; i++) { total += ans[i]; plain += qs[i].second - qs[i].first + 1; }
+    printf("Mo's algorithm, 5000 distinct-count queries: total %lld, window moves %lld (scanning: %lld)\n", total, moves, plain);
+}
+```
+
+```python
+from math import isqrt, sqrt
+
+
+class Blocks:
+    def __init__(self, a):
+        self.a = list(a)
+        self.B = max(1, isqrt(len(a)))
+        self.sum = [0] * ((len(a) + self.B - 1) // self.B)
+        for i, v in enumerate(self.a):
+            self.sum[i // self.B] += v
+
+    def set(self, i, v):
+        self.sum[i // self.B] += v - self.a[i]
+        self.a[i] = v
+
+    def query(self, l, r):
+        a, B, s = self.a, self.B, 0
+        while l <= r and l % B:           # loose cells on the left
+            s += a[l]
+            l += 1
+        while l + B - 1 <= r:             # whole blocks
+            s += self.sum[l // B]
+            l += B
+        while l <= r:                     # loose cells on the right
+            s += a[l]
+            l += 1
+        return s
+
+
+b = Blocks(range(1, 11))
+first = b.query(0, 9)
+b.set(3, 40)
+print(f"1..10: sum 0..9 = {first}, after a[3] = 40: sum 2..5 = {b.query(2, 5)}, sum 0..9 = {b.query(0, 9)}")
+
+m = q = 5000
+arr = [i * i % 997 for i in range(m)]
+qs = []
+for i in range(q):
+    x, y = i * 7919 % m, i * 104729 % m
+    qs.append((min(x, y), max(x, y)))
+blk = int(m / sqrt(q))
+order = sorted(range(q), key=lambda i: (qs[i][0] // blk, qs[i][1], i))
+cnt, ans = [0] * 1000, [0] * q
+L, R, distinct, moves = 0, -1, 0, 0
+for i in order:                           # slide the window to each query in turn
+    l, r = qs[i]
+    while R < r:
+        R += 1
+        cnt[arr[R]] += 1
+        distinct += cnt[arr[R]] == 1
+        moves += 1
+    while L > l:
+        L -= 1
+        cnt[arr[L]] += 1
+        distinct += cnt[arr[L]] == 1
+        moves += 1
+    while R > r:
+        cnt[arr[R]] -= 1
+        distinct -= cnt[arr[R]] == 0
+        R -= 1
+        moves += 1
+    while L < l:
+        cnt[arr[L]] -= 1
+        distinct -= cnt[arr[L]] == 0
+        L += 1
+        moves += 1
+    ans[i] = distinct
+plain = sum(r - l + 1 for l, r in qs)
+print(f"Mo's algorithm, 5000 distinct-count queries: total {sum(ans)}, window moves {moves} (scanning: {plain})")
+```
+
+```text
+1..10: sum 0..9 = 55, after a[3] = 40: sum 2..5 = 54, sum 0..9 = 91
+Mo's algorithm, 5000 distinct-count queries: total 2182310, window moves 461503 (scanning: 8354800)
+```
+
+</Code>
+
+Sorting the queries cuts the window's movement to a fraction of what scanning each range separately would cost, and each move is one counter update.
+
+## <span class="sec-tag">Costs at a glance</span>Preparation against query time
+
+| Structure | Build | Query | Update |
+|---|---|---|---|
+| Plain array | none | O(*n*) | O(1) |
+| Prefix sums (sums only) | O(*n*) | O(1) | O(*n*) |
+| Sparse table (min, max, gcd) | O(*n* log *n*) | O(1) | not supported |
+| Square-root blocks | O(*n*) | O(√*n*) | O(1) for sums |
+| Mo's algorithm (offline) | O(*q* log *q*) sort | O((*n* + *q*)√*n*) in total | not supported |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="Smallest in a range">
+
+Write `range_min(a, queries)` returning, for each pair (*l*, *r*) in `queries`, the minimum of `a[l..r]` (both ends included). It must handle 200 000 numbers and 200 000 long queries.
+
+```python
+def range_min(a, queries):
+    return [min(a[l:r + 1]) for l, r in queries]
+```
+
+```python
+range_min([5, 2, 8, 6, 3, 7, 1, 4], [(0, 7), (1, 4), (2, 3), (5, 5), (3, 6)]) ==> [1, 2, 6, 7, 1]
+range_min([9], [(0, 0)]) ==> [9]
+range_min([3, 3, 3], [(0, 2), (1, 1)]) ==> [3, 3]
+A = [(i * i * 31 + i * 7 + 13) % 1000003 for i in range(200000)]
+Q = [((i * 31) % 100000, (i * 31) % 100000 + 99999) for i in range(200000)]
+sum(range_min(A, Q)) ==> 3214760
+```
+
+<details>
+<summary>Solution</summary>
+
+Build the sparse table once in O(*n* log *n*), then answer each query with two lookups. The starter scans every range: 2 × 10¹⁰ steps for the last test.
+
+<Code title="Smallest in a range: solution">
+
+```c
+#include <stdio.h>
+
+static int t[4][8];
+
+int main(void) {
+    int a[] = {5, 2, 8, 6, 3, 7, 1, 4}, n = 8;
+    for (int i = 0; i < n; i++) t[0][i] = a[i];
+    for (int j = 1; (1 << j) <= n; j++)
+        for (int i = 0; i + (1 << j) <= n; i++) {
+            int x = t[j - 1][i], y = t[j - 1][i + (1 << (j - 1))];
+            t[j][i] = x < y ? x : y;
+        }
+    int qs[][2] = {{0, 7}, {1, 4}, {2, 3}, {5, 5}, {3, 6}};
+    for (int i = 0; i < 5; i++) {
+        int l = qs[i][0], r = qs[i][1], k = 31 - __builtin_clz(r - l + 1);
+        int x = t[k][l], y = t[k][r - (1 << k) + 1];
+        printf("%d%s", x < y ? x : y, i < 4 ? " " : "\n");
+    }
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <bit>
+#include <cstdio>
+#include <utility>
+#include <vector>
+using namespace std;
+
+vector<int> range_min(const vector<int>& a, const vector<pair<int, int>>& qs) {
+    int n = a.size();
+    vector<vector<int>> t{a};
+    for (int j = 1; (1 << j) <= n; j++) {
+        vector<int> row(n - (1 << j) + 1);
+        for (size_t i = 0; i < row.size(); i++) row[i] = min(t[j - 1][i], t[j - 1][i + (1 << (j - 1))]);
+        t.push_back(row);
+    }
+    vector<int> out;
+    for (auto [l, r] : qs) {
+        int k = bit_width((unsigned)(r - l + 1)) - 1;
+        out.push_back(min(t[k][l], t[k][r - (1 << k) + 1]));
+    }
+    return out;
+}
+
+int main() {
+    auto r = range_min({5, 2, 8, 6, 3, 7, 1, 4}, {{0, 7}, {1, 4}, {2, 3}, {5, 5}, {3, 6}});
+    for (size_t i = 0; i < r.size(); i++) printf("%d%s", r[i], i + 1 < r.size() ? " " : "\n");
+}
+```
+
+```python
+def range_min(a, queries):
+    t = [list(a)]
+    j = 1
+    while (1 << j) <= len(a):
+        prev, half = t[-1], 1 << (j - 1)
+        t.append([min(prev[i], prev[i + half]) for i in range(len(a) - (1 << j) + 1)])
+        j += 1
+    out = []
+    for l, r in queries:
+        k = (r - l + 1).bit_length() - 1
+        out.append(min(t[k][l], t[k][r - (1 << k) + 1]))
+    return out
+
+
+print(*range_min([5, 2, 8, 6, 3, 7, 1, 4], [(0, 7), (1, 4), (2, 3), (5, 5), (3, 6)]))
+```
+
+```text
+1 2 6 7 1
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="Sums that keep changing">
+
+`ops` is a list of operations on the list `a`: `("set", i, v)` makes `a[i] = v`, and `("sum", l, r)` asks for the sum of `a[l..r]`. Write `process(a, ops)` returning the answers to the sum operations, in order. It must handle 100 000 numbers and 100 000 operations.
+
+```python
+def process(a, ops):
+    a = list(a)
+    out = []
+    for op in ops:
+        if op[0] == "set":
+            a[op[1]] = op[2]
+        else:
+            out.append(sum(a[op[1]:op[2] + 1]))
+    return out
+```
+
+```python
+process([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], [("sum", 0, 9), ("set", 3, 40), ("sum", 2, 5), ("sum", 9, 9), ("set", 9, 0), ("sum", 0, 9)]) ==> [55, 54, 10, 81]
+process([5], [("sum", 0, 0), ("set", 0, -2), ("sum", 0, 0)]) ==> [5, -2]
+a = [(i * 37) % 1000 for i in range(100000)]
+ops = [("set", (i * 7919) % 100000, (i * 13) % 1000) if i % 3 == 0 else ("sum", (i * 104729) % 50000, (i * 104729) % 50000 + 50000) for i in range(100000)]
+r = process(a, ops)
+len(r) ==> 66666
+sum(r) % 1000003 ==> 198642
+```
+
+<details>
+<summary>Solution</summary>
+
+Square-root blocks: keep one sum per block of about √*n* numbers. An update adjusts one block sum; a query adds at most 2√*n* loose numbers and √*n* block sums. The starter re-adds up to 50 000 numbers for every query.
+
+<Code title="Sums that keep changing: solution">
+
+```c
+#include <math.h>
+#include <stdio.h>
+
+int main(void) {
+    long long a[10] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10}, bs[4] = {0};
+    int n = 10, B = (int)sqrt(n);
+    for (int i = 0; i < n; i++) bs[i / B] += a[i];
+    int ops[][3] = {{1, 0, 9}, {0, 3, 40}, {1, 2, 5}, {1, 9, 9}, {0, 9, 0}, {1, 0, 9}};  // 0 = set, 1 = sum
+    for (int k = 0; k < 6; k++) {
+        if (ops[k][0] == 0) { int i = ops[k][1]; bs[i / B] += ops[k][2] - a[i]; a[i] = ops[k][2]; continue; }
+        int l = ops[k][1], r = ops[k][2];
+        long long s = 0;
+        while (l <= r && l % B) s += a[l++];
+        while (l + B - 1 <= r) { s += bs[l / B]; l += B; }
+        while (l <= r) s += a[l++];
+        printf("%lld ", s);
+    }
+    printf("\n");
+    return 0;
+}
+```
+
+```cpp
+#include <cmath>
+#include <cstdio>
+#include <string>
+#include <tuple>
+#include <vector>
+using namespace std;
+
+vector<long long> process(vector<long long> a, const vector<tuple<string, int, long long>>& ops) {
+    int n = a.size(), B = max(1, (int)sqrt(n));
+    vector<long long> bs((n + B - 1) / B), out;
+    for (int i = 0; i < n; i++) bs[i / B] += a[i];
+    for (auto& [kind, x, y] : ops) {
+        if (kind == "set") { bs[x / B] += y - a[x]; a[x] = y; continue; }
+        int l = x, r = y;
+        long long s = 0;
+        while (l <= r && l % B) s += a[l++];
+        while (l + B - 1 <= r) { s += bs[l / B]; l += B; }
+        while (l <= r) s += a[l++];
+        out.push_back(s);
+    }
+    return out;
+}
+
+int main() {
+    auto r = process({1, 2, 3, 4, 5, 6, 7, 8, 9, 10}, {{"sum", 0, 9}, {"set", 3, 40}, {"sum", 2, 5}, {"sum", 9, 9}, {"set", 9, 0}, {"sum", 0, 9}});
+    for (long long v : r) printf("%lld ", v);
+    printf("\n");
+}
+```
+
+```python
+from math import isqrt
+
+
+def process(a, ops):
+    a = list(a)
+    n = len(a)
+    B = max(1, isqrt(n))
+    bs = [0] * ((n + B - 1) // B)
+    for i, v in enumerate(a):
+        bs[i // B] += v
+    out = []
+    for kind, x, y in ops:
+        if kind == "set":
+            bs[x // B] += y - a[x]
+            a[x] = y
+            continue
+        l, r, s = x, y, 0
+        while l <= r and l % B:
+            s += a[l]
+            l += 1
+        while l + B - 1 <= r:
+            s += bs[l // B]
+            l += B
+        while l <= r:
+            s += a[l]
+            l += 1
+        out.append(s)
+    return out
+
+
+print(*process(list(range(1, 11)), [("sum", 0, 9), ("set", 3, 40), ("sum", 2, 5), ("sum", 9, 9), ("set", 9, 0), ("sum", 0, 9)]), "")
+```
+
+```text
+55 54 10 81 
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Greatest common divisor of a range">
+
+Write `range_gcd(a, queries)` returning, for each (*l*, *r*), the gcd of `a[l..r]`. It must handle 200 000 numbers and 200 000 queries of length up to 60 000.
+
+```python
+from functools import reduce
+from math import gcd
+
+
+def range_gcd(a, queries):
+    return [reduce(gcd, a[l:r + 1]) for l, r in queries]
+```
+
+```python
+range_gcd([12, 18, 24, 36, 6, 9], [(0, 1), (0, 3), (2, 4), (4, 5), (1, 1)]) ==> [6, 6, 6, 3, 18]
+range_gcd([7], [(0, 0)]) ==> [7]
+G = [((i % 50) + 1) * 6 * ((i // 50) % 7 + 1) for i in range(200000)]
+GQ = [((i * 7919) % 100000, (i * 7919) % 100000 + (i % 60) * 1000) for i in range(200000)]
+sum(range_gcd(G, GQ)) ==> 2875332
+```
+
+<details>
+<summary>Solution</summary>
+
+gcd is idempotent, gcd(*x*, *x*) = *x*, so a sparse table works exactly as for min: two overlapping blocks per query. The starter folds gcd over every range, about 6 billion steps here.
+
+<Code title="Greatest common divisor of a range: solution">
+
+```c
+#include <stdio.h>
+
+long long gcd(long long a, long long b) { while (b) { long long r = a % b; a = b; b = r; } return a; }
+static long long t[3][6];
+
+int main(void) {
+    long long a[] = {12, 18, 24, 36, 6, 9};
+    int n = 6;
+    for (int i = 0; i < n; i++) t[0][i] = a[i];
+    for (int j = 1; (1 << j) <= n; j++)
+        for (int i = 0; i + (1 << j) <= n; i++) t[j][i] = gcd(t[j - 1][i], t[j - 1][i + (1 << (j - 1))]);
+    int qs[][2] = {{0, 1}, {0, 3}, {2, 4}, {4, 5}, {1, 1}};
+    for (int i = 0; i < 5; i++) {
+        int l = qs[i][0], r = qs[i][1], k = 31 - __builtin_clz(r - l + 1);
+        printf("%lld%s", gcd(t[k][l], t[k][r - (1 << k) + 1]), i < 4 ? " " : "\n");
+    }
+    return 0;
+}
+```
+
+```cpp
+#include <bit>
+#include <cstdio>
+#include <numeric>
+#include <utility>
+#include <vector>
+using namespace std;
+
+vector<long long> range_gcd(const vector<long long>& a, const vector<pair<int, int>>& qs) {
+    int n = a.size();
+    vector<vector<long long>> t{a};
+    for (int j = 1; (1 << j) <= n; j++) {
+        vector<long long> row(n - (1 << j) + 1);
+        for (size_t i = 0; i < row.size(); i++) row[i] = gcd(t[j - 1][i], t[j - 1][i + (1 << (j - 1))]);
+        t.push_back(row);
+    }
+    vector<long long> out;
+    for (auto [l, r] : qs) {
+        int k = bit_width((unsigned)(r - l + 1)) - 1;
+        out.push_back(gcd(t[k][l], t[k][r - (1 << k) + 1]));
+    }
+    return out;
+}
+
+int main() {
+    auto r = range_gcd({12, 18, 24, 36, 6, 9}, {{0, 1}, {0, 3}, {2, 4}, {4, 5}, {1, 1}});
+    for (size_t i = 0; i < r.size(); i++) printf("%lld%s", r[i], i + 1 < r.size() ? " " : "\n");
+}
+```
+
+```python
+from math import gcd
+
+
+def range_gcd(a, queries):
+    t = [list(a)]
+    j = 1
+    while (1 << j) <= len(a):
+        prev, half = t[-1], 1 << (j - 1)
+        t.append([gcd(prev[i], prev[i + half]) for i in range(len(a) - (1 << j) + 1)])
+        j += 1
+    out = []
+    for l, r in queries:
+        k = (r - l + 1).bit_length() - 1
+        out.append(gcd(t[k][l], t[k][r - (1 << k) + 1]))
+    return out
+
+
+print(*range_gcd([12, 18, 24, 36, 6, 9], [(0, 1), (0, 3), (2, 4), (4, 5), (1, 1)]))
+```
+
+```text
+6 6 6 3 18
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'Why can a sparse table answer min queries but not sum queries in O(1)?', o:['Sums are too large','The two blocks may overlap, and overlap counts some numbers twice in a sum','Sums need sorting','It can answer both'], a:1, w:'min(x, x) = x, but x + x ≠ x.'},
+{q:'How much memory does a sparse table on n numbers use?', o:['O(n)','O(n log n)','O(n²)','O(√n)'], a:1, w:'About log n rows of up to n entries.'},
+{q:'For a query of length 13, the sparse table uses two blocks of length', o:['4','8','13','16'], a:1, w:'The largest power of two not above 13.'},
+{q:'With square-root decomposition, a range sum touches about', o:['log n cells','√n cells and blocks','n / 2 cells','1 cell'], a:1, w:'At most 2B loose cells and n / B blocks, with B ≈ √n.'},
+{q:'Mo\'s algorithm needs the queries to be', o:['answered online, one at a time','known in advance (offline)','on a tree','sums only'], a:1, w:'It sorts them before answering.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Disjoint sparse table.** How can a variant of the sparse table answer sum (or product) queries in O(1)?
+
+<details>
+<summary>Answer</summary>
+
+For each level, split the array into blocks of size 2ʲ and store, inside each block, suffix results to the left of its middle and prefix results to the right. Any range that crosses a middle point is the combination of one suffix and one prefix, so overlapping never happens. The level is found from the highest bit where *l* and *r* differ.
+
+</details>
+
+**2. Block size with updates.** Point updates are rare but queries are many. Should the blocks be bigger or smaller than √*n*?
+
+<details>
+<summary>Answer</summary>
+
+If each block keeps a sorted copy or other heavier summary that an update must rebuild, updates cost O(*B*) or more and queries O(*n*/*B*). With few updates, smaller *B* would make updates cheaper but queries slower, so pick *B* to balance the total: *B* ≈ √(*n* × queries / updates), roughly.
+
+</details>
+
+**3. Lowest common ancestor by RMQ.** How does a sparse table answer "lowest common ancestor" queries on a tree?
+
+<details>
+<summary>Answer</summary>
+
+Write down the nodes in the order an Euler tour visits them, with their depths. The lowest common ancestor of *u* and *v* is the shallowest node between their first appearances, a range minimum query on depths. That gives O(1) LCA after O(*n* log *n*) work; binary lifting (a later stop) is the other common method.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+The next stop is the Fenwick tree, a clever array that gives O(log *n*) prefix sums and updates in a few lines of code, built on the lowest-set-bit trick from the bit manipulation stop.

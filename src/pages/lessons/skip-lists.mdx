@@ -1,0 +1,1184 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Skip lists"
+module: j7
+meta: about 45 minutes · 2 programs · 3 challenges · 5 quiz questions
+lede: "A sorted linked list is easy to keep sorted, but finding anything in it means walking from the front. A skip list adds express lanes: every node is in the bottom lane, about half of them also in the lane above, a quarter in the lane above that, and so on, decided by coin flips. A search rides the top lane until it would overshoot, drops a lane, and repeats, which takes O(log n) steps on average. It does the job of a balanced tree with no rotations at all, and with a width on each link it can also find the k-th element."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>Express lanes over a linked list
+
+<Fig name="j7-skip" wide caption="Each key sits in the bottom lane, and some keys also sit in higher lanes. A search starts at the top left, moves right while the next key is still smaller than the target, and drops one lane whenever the next key would be too big." />
+
+Three ideas carry this stop:
+
+1. **Coin flips choose the lanes.** A new node gets level 1, then keeps flipping: each heads adds a level. So a node reaches level *k* with probability 1/2ᵏ⁻¹, and the number of lanes is about log₂ *n*.
+2. **Search: right while smaller, else down.** At each lane you move only a couple of nodes on average before dropping, because the lane above already skipped the rest. Total: about log₂ *n* lanes × a constant.
+3. **Insert and delete splice like a linked list.** Remember the last node visited on each lane (the "update" nodes); a new node is linked in right after them on each of its lanes, and a deleted node is unlinked from them.
+
+## <span class="sec-tag">The idea</span>Search, insert, delete
+
+```text
+search(key):   x = head
+               for lane from the top down to 1:
+                   while x.next[lane] exists and x.next[lane].key < key:  x = x.next[lane]
+                   update[lane] = x                    # last node before key on this lane
+               found if x.next[1] exists and has the key
+
+insert(key):   search(key);  level = 1;  while level < MAX and a coin comes up heads:  level += 1
+               for lane 1 .. level:   new.next[lane] = update[lane].next[lane];   update[lane].next[lane] = new
+delete(key):   search(key);  for each lane the node is on:   update[lane].next[lane] = node.next[lane]
+```
+
+### The cost, on average
+
+Read the search path backwards: from the bottom, at each node the path either came from the left or from above. Going up happens with probability 1/2 at each node, so you expect about two steps per lane before climbing. With about log₂ *n* lanes, a search takes about 2 log₂ *n* steps, and the lists hold about 2*n* pointers in total (1 + 1/2 + 1/4 + …).
+
+### Widths: the k-th element
+
+Give every link a **width**, the number of bottom-lane steps it skips. A search then adds up widths as it goes: the total is the rank of where it stopped. To find the k-th element, ride each lane while the running total plus the next width stays at most *k* + 1. Inserting and deleting adjust the widths of the update nodes, one per lane.
+
+<Callout kind="core" title="Where skip lists live">
+Redis keeps its sorted sets as a skip list with widths, which is how `ZRANK` and `ZRANGE` answer in O(log *n*). LevelDB and RocksDB use skip lists for their in-memory tables, and Java's `ConcurrentSkipListMap` uses them because a linked structure is far easier to update safely from many threads than a tree that rotates.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>A search from the top lane
+
+<Viz kind="skiplist" args="57" caption="The search for 57 rides L4 to 44, finds that L3 and L2 have nothing useful before 57, and steps to it on the bottom lane: 2 moves, where a plain list walks past 9 nodes. Try 45, 2, 99 and 93." />
+
+## <span class="sec-tag">The code</span>A skip list, then an indexed one
+
+The coin flips come from the same small random number generator in all three languages, so the lanes and the counts below are identical.
+
+<Code title="1. Insert, search and delete">
+
+```c
+#include <stdio.h>
+
+#define MAXN 100010
+#define MAXL 20
+static int key_[MAXN], lvl[MAXN], nxt[MAXN][MAXL];     // node 0 is the head; -1 means the end
+static int cnt, levels;
+static unsigned long long rs = 12345;
+
+long long rnd(long long n) {
+    rs = rs * 6364136223846793005ULL + 1442695040888963407ULL;
+    return (long long)((rs >> 33) % (unsigned long long)n);
+}
+
+void reset(void) { cnt = 1; levels = 1; for (int i = 0; i < MAXL; i++) nxt[0][i] = -1; }
+
+int coin_level(void) { int l = 1; while (l < MAXL && rnd(2) == 0) l++; return l; }
+
+int path(int key, int upd[], long long* steps) {   // fills upd; returns the first node with key >= key
+    int x = 0;
+    for (int i = levels - 1; i >= 0; i--) {
+        while (nxt[x][i] != -1 && key_[nxt[x][i]] < key) { x = nxt[x][i]; if (steps) (*steps)++; }
+        upd[i] = x;
+    }
+    return nxt[x][0];
+}
+
+int contains(int key) { int upd[MAXL]; int n = path(key, upd, NULL); return n != -1 && key_[n] == key; }
+
+int insert(int key) {
+    int upd[MAXL], n = path(key, upd, NULL);
+    if (n != -1 && key_[n] == key) return 0;
+    int l = coin_level();
+    for (int i = levels; i < l; i++) upd[i] = 0;
+    if (l > levels) levels = l;
+    int nd = cnt++;
+    key_[nd] = key; lvl[nd] = l;
+    for (int i = 0; i < l; i++) { nxt[nd][i] = nxt[upd[i]][i]; nxt[upd[i]][i] = nd; }
+    return 1;
+}
+
+int erase(int key) {
+    int upd[MAXL], n = path(key, upd, NULL);
+    if (n == -1 || key_[n] != key) return 0;
+    for (int i = 0; i < lvl[n]; i++) nxt[upd[i]][i] = nxt[n][i];
+    while (levels > 1 && nxt[0][levels - 1] == -1) levels--;
+    return 1;
+}
+
+void show_lane(int i) { for (int x = nxt[0][i]; x != -1; x = nxt[x][i]) printf(" %d", key_[x]); printf("\n"); }
+
+int main(void) {
+    reset();
+    int ks[7] = {30, 10, 50, 20, 40, 60, 70};
+    for (int i = 0; i < 7; i++) insert(ks[i]);
+    for (int i = levels - 1; i >= 0; i--) { printf("level %d:", i + 1); show_lane(i); }
+    const char* yn[2] = {"no", "yes"};
+    printf("contains 40: %s, 45: %s;", yn[contains(40)], yn[contains(45)]);
+    printf(" insert 40 again: %s;", yn[insert(40)]);
+    int e1 = erase(20), e2 = erase(25);
+    printf(" erase 20: %s, 25: %s\n", yn[e1], yn[e2]);
+    printf("bottom lane now:"); show_lane(0);
+
+    reset();
+    int added = 0, found = 0;
+    for (int i = 0; i < 100000; i++) added += insert((int)rnd(1000000));
+    for (int i = 0; i < 100000; i++) found += contains((int)rnd(1000000));
+    long long pointers = 0, steps = 0;
+    for (int x = nxt[0][0]; x != -1; x = nxt[x][0]) pointers += lvl[x];
+    int upd[MAXL];
+    for (int i = 0; i < 10000; i++) path((int)rnd(1000000), upd, &steps);
+    printf("100000 random inserts: %d new keys, %d levels, %lld pointers (%.2f per key)\n", added, levels, pointers, (double)pointers / added);
+    printf("100000 searches found %d; 10000 searches took %lld moves (%.1f each)\n", found, steps, steps / 10000.0);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdint>
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+uint64_t rs = 12345;
+long long rnd(long long n) { rs = rs * 6364136223846793005ULL + 1442695040888963407ULL; return (long long)((rs >> 33) % (uint64_t)n); }
+
+struct SkipList {
+    static const int MAXL = 20;
+    struct Node { int key; vector<int> next; };
+    vector<Node> nodes{{0, vector<int>(MAXL, -1)}};     // node 0 is the head
+    int levels = 1;
+    int coin_level() { int l = 1; while (l < MAXL && rnd(2) == 0) l++; return l; }
+    int path(int key, int upd[], long long* steps = nullptr) const {
+        int x = 0;
+        for (int i = levels - 1; i >= 0; i--) {
+            while (nodes[x].next[i] != -1 && nodes[nodes[x].next[i]].key < key) { x = nodes[x].next[i]; if (steps) (*steps)++; }
+            upd[i] = x;
+        }
+        return nodes[x].next[0];
+    }
+    bool contains(int key) const { int upd[MAXL]; int n = path(key, upd); return n != -1 && nodes[n].key == key; }
+    bool insert(int key) {
+        int upd[MAXL], n = path(key, upd);
+        if (n != -1 && nodes[n].key == key) return false;
+        int l = coin_level();
+        for (int i = levels; i < l; i++) upd[i] = 0;
+        if (l > levels) levels = l;
+        nodes.push_back({key, vector<int>(l)});
+        int nd = nodes.size() - 1;
+        for (int i = 0; i < l; i++) { nodes[nd].next[i] = nodes[upd[i]].next[i]; nodes[upd[i]].next[i] = nd; }
+        return true;
+    }
+    bool erase(int key) {
+        int upd[MAXL], n = path(key, upd);
+        if (n == -1 || nodes[n].key != key) return false;
+        for (size_t i = 0; i < nodes[n].next.size(); i++) nodes[upd[i]].next[i] = nodes[n].next[i];
+        while (levels > 1 && nodes[0].next[levels - 1] == -1) levels--;
+        return true;
+    }
+    void show_lane(int i) const { for (int x = nodes[0].next[i]; x != -1; x = nodes[x].next[i]) printf(" %d", nodes[x].key); printf("\n"); }
+};
+
+int main() {
+    SkipList S;
+    for (int k : {30, 10, 50, 20, 40, 60, 70}) S.insert(k);
+    for (int i = S.levels - 1; i >= 0; i--) { printf("level %d:", i + 1); S.show_lane(i); }
+    const char* yn[2] = {"no", "yes"};
+    printf("contains 40: %s, 45: %s;", yn[S.contains(40)], yn[S.contains(45)]);
+    printf(" insert 40 again: %s;", yn[S.insert(40)]);
+    bool e1 = S.erase(20), e2 = S.erase(25);
+    printf(" erase 20: %s, 25: %s\n", yn[e1], yn[e2]);
+    printf("bottom lane now:"); S.show_lane(0);
+
+    SkipList B;
+    int added = 0, found = 0;
+    for (int i = 0; i < 100000; i++) added += B.insert(rnd(1000000));
+    for (int i = 0; i < 100000; i++) found += B.contains(rnd(1000000));
+    long long pointers = 0, steps = 0;
+    for (int x = B.nodes[0].next[0]; x != -1; x = B.nodes[x].next[0]) pointers += B.nodes[x].next.size();
+    int upd[SkipList::MAXL];
+    for (int i = 0; i < 10000; i++) B.path(rnd(1000000), upd, &steps);
+    printf("100000 random inserts: %d new keys, %d levels, %lld pointers (%.2f per key)\n", added, B.levels, pointers, (double)pointers / added);
+    printf("100000 searches found %d; 10000 searches took %lld moves (%.1f each)\n", found, steps, steps / 10000.0);
+}
+```
+
+```python
+x = 12345
+def rnd(n):
+    global x
+    x = (x * 6364136223846793005 + 1442695040888963407) & ((1 << 64) - 1)
+    return (x >> 33) % n
+
+MAXL = 20
+
+def coin_level():
+    l = 1
+    while l < MAXL and rnd(2) == 0:
+        l += 1
+    return l
+
+
+class Node:
+    __slots__ = ("key", "next")
+    def __init__(self, key, levels):
+        self.key, self.next = key, [None] * levels
+
+
+class SkipList:
+    def __init__(self):
+        self.head = Node(None, MAXL)
+        self.levels = 1
+
+    def path(self, key):            # (update nodes, first node with key >= key, moves made)
+        upd, node, steps = [None] * MAXL, self.head, 0
+        for i in range(self.levels - 1, -1, -1):
+            while node.next[i] is not None and node.next[i].key < key:
+                node = node.next[i]
+                steps += 1
+            upd[i] = node
+        return upd, node.next[0], steps
+
+    def contains(self, key):
+        _, n, _ = self.path(key)
+        return n is not None and n.key == key
+
+    def insert(self, key):
+        upd, n, _ = self.path(key)
+        if n is not None and n.key == key:
+            return False
+        l = coin_level()
+        for i in range(self.levels, l):
+            upd[i] = self.head
+        self.levels = max(self.levels, l)
+        new = Node(key, l)
+        for i in range(l):
+            new.next[i] = upd[i].next[i]
+            upd[i].next[i] = new
+        return True
+
+    def erase(self, key):
+        upd, n, _ = self.path(key)
+        if n is None or n.key != key:
+            return False
+        for i in range(len(n.next)):
+            upd[i].next[i] = n.next[i]
+        while self.levels > 1 and self.head.next[self.levels - 1] is None:
+            self.levels -= 1
+        return True
+
+    def lane(self, i):
+        out, node = [], self.head.next[i]
+        while node:
+            out.append(node.key)
+            node = node.next[i]
+        return out
+
+
+S = SkipList()
+for k in [30, 10, 50, 20, 40, 60, 70]:
+    S.insert(k)
+for i in range(S.levels - 1, -1, -1):
+    print(f"level {i + 1}:", *S.lane(i))
+yn = {False: "no", True: "yes"}
+print(f"contains 40: {yn[S.contains(40)]}, 45: {yn[S.contains(45)]};", end="")
+print(f" insert 40 again: {yn[S.insert(40)]};", end="")
+e1, e2 = S.erase(20), S.erase(25)
+print(f" erase 20: {yn[e1]}, 25: {yn[e2]}")
+print("bottom lane now:", *S.lane(0))
+
+B = SkipList()
+added = sum(B.insert(rnd(1000000)) for _ in range(100000))
+found = sum(B.contains(rnd(1000000)) for _ in range(100000))
+pointers, node = 0, B.head.next[0]
+while node:
+    pointers += len(node.next)
+    node = node.next[0]
+steps = sum(B.path(rnd(1000000))[2] for _ in range(10000))
+print(f"100000 random inserts: {added} new keys, {B.levels} levels, {pointers} pointers ({pointers / added:.2f} per key)")
+print(f"100000 searches found {found}; 10000 searches took {steps} moves ({steps / 10000:.1f} each)")
+```
+
+```text
+level 3: 20 50
+level 2: 10 20 30 50
+level 1: 10 20 30 40 50 60 70
+contains 40: yes, 45: no; insert 40 again: no; erase 20: yes, 25: no
+bottom lane now: 10 30 40 50 60 70
+100000 random inserts: 95123 new keys, 18 levels, 189763 pointers (1.99 per key)
+100000 searches found 9410; 10000 searches took 157212 moves (15.7 each)
+```
+
+</Code>
+
+About 15.7 moves per search among 95 000 keys, close to log₂ 95 000 ≈ 16.5, and very close to 2 pointers per key, as the coin-flip argument predicts.
+
+<Code title="2. An indexed skip list: k-th element and rank">
+
+```c
+#include <stdio.h>
+
+#define MAXN 100010
+#define MAXL 20
+static int key_[MAXN], lvl[MAXN], nxt[MAXN][MAXL], wid[MAXN][MAXL];
+static int cnt, n;                     // node 0 is the head, on every lane
+static unsigned long long rs = 12345;
+
+long long rnd(long long m) {
+    rs = rs * 6364136223846793005ULL + 1442695040888963407ULL;
+    return (long long)((rs >> 33) % (unsigned long long)m);
+}
+int coin_level(void) { int l = 1; while (l < MAXL && rnd(2) == 0) l++; return l; }
+void reset(void) { cnt = 1; n = 0; for (int i = 0; i < MAXL; i++) { nxt[0][i] = -1; wid[0][i] = 1; } }
+
+void insert(int key) {                 // duplicates allowed
+    int upd[MAXL], at[MAXL], x = 0, pos = 0;
+    for (int i = MAXL - 1; i >= 0; i--) {
+        while (nxt[x][i] != -1 && key_[nxt[x][i]] < key) { pos += wid[x][i]; x = nxt[x][i]; }
+        upd[i] = x; at[i] = pos;
+    }
+    int l = coin_level(), nd = cnt++;
+    key_[nd] = key; lvl[nd] = l;
+    for (int i = 0; i < MAXL; i++) {
+        if (i < l) {
+            nxt[nd][i] = nxt[upd[i]][i]; nxt[upd[i]][i] = nd;
+            wid[nd][i] = wid[upd[i]][i] - (pos - at[i]);       // from the new node to the old next
+            wid[upd[i]][i] = pos + 1 - at[i];                  // from the update node to the new node
+        } else wid[upd[i]][i]++;                               // this link now skips one more node
+    }
+    n++;
+}
+
+int erase(int key) {
+    int upd[MAXL], x = 0;
+    for (int i = MAXL - 1; i >= 0; i--) {
+        while (nxt[x][i] != -1 && key_[nxt[x][i]] < key) x = nxt[x][i];
+        upd[i] = x;
+    }
+    int d = nxt[x][0];
+    if (d == -1 || key_[d] != key) return 0;
+    for (int i = 0; i < MAXL; i++) {
+        if (i < lvl[d]) { wid[upd[i]][i] += wid[d][i] - 1; nxt[upd[i]][i] = nxt[d][i]; }
+        else wid[upd[i]][i]--;
+    }
+    n--;
+    return 1;
+}
+
+int kth(int k) {                       // 0-based
+    int x = 0, pos = 0;
+    for (int i = MAXL - 1; i >= 0; i--)
+        while (nxt[x][i] != -1 && pos + wid[x][i] <= k + 1) { pos += wid[x][i]; x = nxt[x][i]; }
+    return key_[x];
+}
+
+int rank_of(int key) {                 // how many keys are < key
+    int x = 0, pos = 0;
+    for (int i = MAXL - 1; i >= 0; i--)
+        while (nxt[x][i] != -1 && key_[nxt[x][i]] < key) { pos += wid[x][i]; x = nxt[x][i]; }
+    return pos;
+}
+
+int main(void) {
+    reset();
+    int ks[8] = {30, 10, 50, 20, 40, 60, 70, 40};
+    for (int i = 0; i < 8; i++) insert(ks[i]);
+    printf("in order:");
+    for (int i = 0; i < n; i++) printf(" %d", kth(i));
+    printf("; below 40: %d, below 41: %d, below 5: %d\n", rank_of(40), rank_of(41), rank_of(5));
+    erase(40); erase(10); erase(99);
+    printf("after erasing 40, 10 and 99:");
+    for (int i = 0; i < n; i++) printf(" %d", kth(i));
+    printf("; below 45: %d\n", rank_of(45));
+
+    reset();
+    for (int i = 0; i < 100000; i++) insert((int)rnd(1000000));
+    for (int i = 0; i < 20000; i++) erase((int)rnd(1000000));
+    long long s = 0, r = 0;
+    for (int i = 0; i < 50000; i++) s += kth((int)rnd(n));
+    for (int i = 0; i < 50000; i++) r += rank_of((int)rnd(1000000));
+    printf("%d keys after 100000 inserts and 20000 erase attempts: smallest %d, middle %d; 50000 k-th lookups add up to %lld, 50000 ranks to %lld\n", n, kth(0), kth(n / 2), s, r);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdint>
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+uint64_t rs = 12345;
+long long rnd(long long m) { rs = rs * 6364136223846793005ULL + 1442695040888963407ULL; return (long long)((rs >> 33) % (uint64_t)m); }
+
+struct Indexed {
+    static const int MAXL = 20;
+    struct Node { int key; vector<int> next, width; };
+    vector<Node> nodes{{0, vector<int>(MAXL, -1), vector<int>(MAXL, 1)}};
+    int n = 0;
+    int coin_level() { int l = 1; while (l < MAXL && rnd(2) == 0) l++; return l; }
+    void insert(int key) {
+        int upd[MAXL], at[MAXL], x = 0, pos = 0;
+        for (int i = MAXL - 1; i >= 0; i--) {
+            while (nodes[x].next[i] != -1 && nodes[nodes[x].next[i]].key < key) { pos += nodes[x].width[i]; x = nodes[x].next[i]; }
+            upd[i] = x; at[i] = pos;
+        }
+        int l = coin_level();
+        nodes.push_back({key, vector<int>(l), vector<int>(l)});
+        int nd = nodes.size() - 1;
+        for (int i = 0; i < MAXL; i++) {
+            Node& u = nodes[upd[i]];
+            if (i < l) {
+                nodes[nd].next[i] = u.next[i]; u.next[i] = nd;
+                nodes[nd].width[i] = u.width[i] - (pos - at[i]);
+                u.width[i] = pos + 1 - at[i];
+            } else u.width[i]++;
+        }
+        n++;
+    }
+    bool erase(int key) {
+        int upd[MAXL], x = 0;
+        for (int i = MAXL - 1; i >= 0; i--) {
+            while (nodes[x].next[i] != -1 && nodes[nodes[x].next[i]].key < key) x = nodes[x].next[i];
+            upd[i] = x;
+        }
+        int d = nodes[x].next[0];
+        if (d == -1 || nodes[d].key != key) return false;
+        for (int i = 0; i < MAXL; i++) {
+            Node& u = nodes[upd[i]];
+            if (i < (int)nodes[d].next.size()) { u.width[i] += nodes[d].width[i] - 1; u.next[i] = nodes[d].next[i]; }
+            else u.width[i]--;
+        }
+        n--;
+        return true;
+    }
+    int kth(int k) const {
+        int x = 0, pos = 0;
+        for (int i = MAXL - 1; i >= 0; i--)
+            while (nodes[x].next[i] != -1 && pos + nodes[x].width[i] <= k + 1) { pos += nodes[x].width[i]; x = nodes[x].next[i]; }
+        return nodes[x].key;
+    }
+    int rank(int key) const {
+        int x = 0, pos = 0;
+        for (int i = MAXL - 1; i >= 0; i--)
+            while (nodes[x].next[i] != -1 && nodes[nodes[x].next[i]].key < key) { pos += nodes[x].width[i]; x = nodes[x].next[i]; }
+        return pos;
+    }
+};
+
+int main() {
+    Indexed S;
+    for (int k : {30, 10, 50, 20, 40, 60, 70, 40}) S.insert(k);
+    printf("in order:");
+    for (int i = 0; i < S.n; i++) printf(" %d", S.kth(i));
+    printf("; below 40: %d, below 41: %d, below 5: %d\n", S.rank(40), S.rank(41), S.rank(5));
+    S.erase(40); S.erase(10); S.erase(99);
+    printf("after erasing 40, 10 and 99:");
+    for (int i = 0; i < S.n; i++) printf(" %d", S.kth(i));
+    printf("; below 45: %d\n", S.rank(45));
+
+    Indexed B;
+    for (int i = 0; i < 100000; i++) B.insert(rnd(1000000));
+    for (int i = 0; i < 20000; i++) B.erase(rnd(1000000));
+    long long s = 0, r = 0;
+    for (int i = 0; i < 50000; i++) s += B.kth(rnd(B.n));
+    for (int i = 0; i < 50000; i++) r += B.rank(rnd(1000000));
+    printf("%d keys after 100000 inserts and 20000 erase attempts: smallest %d, middle %d; 50000 k-th lookups add up to %lld, 50000 ranks to %lld\n", B.n, B.kth(0), B.kth(B.n / 2), s, r);
+}
+```
+
+```python
+x = 12345
+def rnd(n):
+    global x
+    x = (x * 6364136223846793005 + 1442695040888963407) & ((1 << 64) - 1)
+    return (x >> 33) % n
+
+MAXL = 20
+
+def coin_level():
+    l = 1
+    while l < MAXL and rnd(2) == 0:
+        l += 1
+    return l
+
+
+class Node:
+    __slots__ = ("key", "next", "width")
+    def __init__(self, key, levels):
+        self.key, self.next, self.width = key, [None] * levels, [1] * levels
+
+
+class Indexed:
+    def __init__(self):
+        self.head = Node(None, MAXL)    # on every lane
+        self.n = 0
+
+    def insert(self, key):              # duplicates allowed
+        upd, at, node, pos = [None] * MAXL, [0] * MAXL, self.head, 0
+        for i in range(MAXL - 1, -1, -1):
+            while node.next[i] is not None and node.next[i].key < key:
+                pos += node.width[i]
+                node = node.next[i]
+            upd[i], at[i] = node, pos
+        l = coin_level()
+        new = Node(key, l)
+        for i in range(MAXL):
+            if i < l:
+                new.next[i], upd[i].next[i] = upd[i].next[i], new
+                new.width[i] = upd[i].width[i] - (pos - at[i])   # from the new node to the old next
+                upd[i].width[i] = pos + 1 - at[i]                 # from the update node to the new node
+            else:
+                upd[i].width[i] += 1                              # this link now skips one more node
+        self.n += 1
+
+    def erase(self, key):
+        upd, node = [None] * MAXL, self.head
+        for i in range(MAXL - 1, -1, -1):
+            while node.next[i] is not None and node.next[i].key < key:
+                node = node.next[i]
+            upd[i] = node
+        d = node.next[0]
+        if d is None or d.key != key:
+            return False
+        for i in range(MAXL):
+            if i < len(d.next):
+                upd[i].width[i] += d.width[i] - 1
+                upd[i].next[i] = d.next[i]
+            else:
+                upd[i].width[i] -= 1
+        self.n -= 1
+        return True
+
+    def kth(self, k):                   # 0-based
+        node, pos = self.head, 0
+        for i in range(MAXL - 1, -1, -1):
+            while node.next[i] is not None and pos + node.width[i] <= k + 1:
+                pos += node.width[i]
+                node = node.next[i]
+        return node.key
+
+    def rank(self, key):                # how many keys are < key
+        node, pos = self.head, 0
+        for i in range(MAXL - 1, -1, -1):
+            while node.next[i] is not None and node.next[i].key < key:
+                pos += node.width[i]
+                node = node.next[i]
+        return pos
+
+
+S = Indexed()
+for k in [30, 10, 50, 20, 40, 60, 70, 40]:
+    S.insert(k)
+print("in order:", *[S.kth(i) for i in range(S.n)], end="")
+print(f"; below 40: {S.rank(40)}, below 41: {S.rank(41)}, below 5: {S.rank(5)}")
+S.erase(40)
+S.erase(10)
+S.erase(99)
+print("after erasing 40, 10 and 99:", *[S.kth(i) for i in range(S.n)], end="")
+print(f"; below 45: {S.rank(45)}")
+
+B = Indexed()
+for _ in range(100000):
+    B.insert(rnd(1000000))
+for _ in range(20000):
+    B.erase(rnd(1000000))
+s = sum(B.kth(rnd(B.n)) for _ in range(50000))
+r = sum(B.rank(rnd(1000000)) for _ in range(50000))
+print(f"{B.n} keys after 100000 inserts and 20000 erase attempts: smallest {B.kth(0)}, middle {B.kth(B.n // 2)}; 50000 k-th lookups add up to {s}, 50000 ranks to {r}")
+```
+
+```text
+in order: 10 20 30 40 40 50 60 70; below 40: 3, below 41: 5, below 5: 0
+after erasing 40, 10 and 99: 20 30 40 50 60 70; below 45: 3
+98132 keys after 100000 inserts and 20000 erase attempts: smallest 18, middle 503027; 50000 k-th lookups add up to 25078961324, 50000 ranks to 2449099862
+```
+
+</Code>
+
+## <span class="sec-tag">Costs at a glance</span>Expected log n, simple code
+
+| Operation | Skip list (expected) | Sorted linked list | Sorted array |
+|---|---|---|---|
+| Search | O(log *n*) | O(*n*) | O(log *n*) |
+| Insert, delete | O(log *n*) | O(*n*) to find, O(1) to splice | O(*n*) |
+| k-th, rank (with widths) | O(log *n*) | O(*n*) | O(1), O(log *n*) |
+| Memory | about 2 pointers per key | 1 per key | none extra |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="The next one up">
+
+`ops` holds `("add", x)` (store `x`; adding a value already stored does nothing) and `("ceil", x)`: the smallest stored value that is at least `x`, or `-1` if there is none. Write `ceiling(ops)` returning the answers to the ceil operations. It must handle 60 000 operations.
+
+```python
+def ceiling(ops):
+    s = set()
+    out = []
+    for op, v in ops:
+        if op == "add":
+            s.add(v)
+        else:
+            out.append(min((y for y in s if y >= v), default=-1))
+    return out
+```
+
+```python
+ceiling([("add", 10), ("add", 30), ("ceil", 5), ("ceil", 10), ("ceil", 11), ("ceil", 31), ("add", 20), ("ceil", 11)]) ==> [10, 10, 30, -1, 20]
+ceiling([("ceil", 0)]) ==> [-1]
+ops = [("add", (i * 7919) % 1000003) if i % 2 == 0 else ("ceil", (i * 104729) % 1000003) for i in range(60000)]
+r = ceiling(ops)
+sum(r) ==> 14976563867
+r.count(-1) ==> 39
+r[-3:] ==> [197515, 406989, 616428]
+```
+
+<details>
+<summary>Solution</summary>
+
+A skip list's search already stops at the first node whose key is at least *x*: that is the ceiling. Insert only when that node doesn't hold *x* already. The starter scans every stored value for every query.
+
+<Code title="The next one up: solution">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+#define MAXN 64
+#define MAXL 16
+static int key_[MAXN], nxt[MAXN][MAXL], cnt = 1, levels = 1;
+
+int path(int key, int upd[]) {
+    int x = 0;
+    for (int i = levels - 1; i >= 0; i--) {
+        while (nxt[x][i] != -1 && key_[nxt[x][i]] < key) x = nxt[x][i];
+        upd[i] = x;
+    }
+    return nxt[x][0];
+}
+void add(int key) {
+    int upd[MAXL], n = path(key, upd);
+    if (n != -1 && key_[n] == key) return;
+    int l = 1;
+    while (l < MAXL && rand() % 2) l++;
+    for (int i = levels; i < l; i++) upd[i] = 0;
+    if (l > levels) levels = l;
+    int nd = cnt++;
+    key_[nd] = key;
+    for (int i = 0; i < l; i++) { nxt[nd][i] = nxt[upd[i]][i]; nxt[upd[i]][i] = nd; }
+}
+int ceil_of(int key) { int upd[MAXL], n = path(key, upd); return n == -1 ? -1 : key_[n]; }
+
+int main(void) {
+    for (int i = 0; i < MAXL; i++) nxt[0][i] = -1;
+    add(10); add(30);
+    printf("%d %d %d %d ", ceil_of(5), ceil_of(10), ceil_of(11), ceil_of(31));
+    add(20);
+    printf("%d\n", ceil_of(11));
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <random>
+#include <string>
+#include <utility>
+#include <vector>
+using namespace std;
+
+vector<int> ceiling(const vector<pair<string, int>>& ops) {
+    const int MAXL = 20;
+    struct Node { int key; vector<int> next; };
+    vector<Node> nodes{{0, vector<int>(MAXL, -1)}};
+    int levels = 1;
+    mt19937 gen(1);
+    vector<int> out;
+    for (auto& [kind, key] : ops) {
+        int upd[MAXL], x = 0;
+        for (int i = levels - 1; i >= 0; i--) {
+            while (nodes[x].next[i] != -1 && nodes[nodes[x].next[i]].key < key) x = nodes[x].next[i];
+            upd[i] = x;
+        }
+        int found = nodes[x].next[0];
+        if (kind == "ceil") { out.push_back(found == -1 ? -1 : nodes[found].key); continue; }
+        if (found != -1 && nodes[found].key == key) continue;
+        int l = 1;
+        while (l < MAXL && gen() % 2) l++;
+        for (int i = levels; i < l; i++) upd[i] = 0;
+        if (l > levels) levels = l;
+        nodes.push_back({key, vector<int>(l)});
+        int nd = nodes.size() - 1;
+        for (int i = 0; i < l; i++) { nodes[nd].next[i] = nodes[upd[i]].next[i]; nodes[upd[i]].next[i] = nd; }
+    }
+    return out;
+}
+
+int main() {
+    auto r = ceiling({{"add", 10}, {"add", 30}, {"ceil", 5}, {"ceil", 10}, {"ceil", 11}, {"ceil", 31}, {"add", 20}, {"ceil", 11}});
+    for (size_t i = 0; i < r.size(); i++) printf("%d%s", r[i], i + 1 < r.size() ? " " : "\n");
+}
+```
+
+```python
+import random
+
+def ceiling(ops):
+    MAXL = 20
+    head = [None, [None] * MAXL]          # a node is [key, next pointers]
+    levels = 1
+    out = []
+    for op, v in ops:
+        upd, node = [head] * MAXL, head
+        for i in range(levels - 1, -1, -1):
+            while node[1][i] is not None and node[1][i][0] < v:
+                node = node[1][i]
+            upd[i] = node
+        found = node[1][0]
+        if op == "ceil":
+            out.append(-1 if found is None else found[0])
+            continue
+        if found is not None and found[0] == v:
+            continue
+        l = 1
+        while l < MAXL and random.random() < 0.5:
+            l += 1
+        levels = max(levels, l)
+        new = [v, [None] * l]
+        for i in range(l):
+            new[1][i] = upd[i][1][i]
+            upd[i][1][i] = new
+    return out
+
+
+print(*ceiling([("add", 10), ("add", 30), ("ceil", 5), ("ceil", 10), ("ceil", 11), ("ceil", 31), ("add", 20), ("ceil", 11)]))
+```
+
+```text
+10 10 30 -1 20
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="How many in the range?">
+
+`ops` holds `("add", x)` (store `x` if it isn't stored yet), `("remove", x)` (remove it if stored) and `("count", lo, hi)`: how many stored values lie between `lo` and `hi`, inclusive. The ranges are narrow, so each answer is small. Write `between(ops)` returning the answers to the count operations. It must handle 100 000 operations.
+
+```python
+def between(ops):
+    s = set()
+    out = []
+    for op in ops:
+        if op[0] == "add":
+            s.add(op[1])
+        elif op[0] == "remove":
+            s.discard(op[1])
+        else:
+            out.append(sum(1 for y in s if op[1] <= y <= op[2]))
+    return out
+```
+
+```python
+between([("add", 5), ("add", 8), ("add", 1), ("count", 2, 8), ("remove", 8), ("count", 2, 8), ("add", 5), ("count", 0, 100), ("remove", 3), ("count", 1, 1)]) ==> [2, 1, 2, 1]
+between([("count", 0, 9)]) ==> [0]
+ops = [("add", (i * 7919) % 1000003) if i % 4 < 2 else ("remove", ((i - 2) * 7919) % 1000003) if i % 4 == 2 else ("count", (i * 104729) % 1000003, (i * 104729) % 1000003 + 2000) for i in range(100000)]
+r = between(ops)
+len(r) ==> 25000
+sum(r) ==> 624732
+r[-5:] ==> [50, 48, 53, 48, 52]
+```
+
+<details>
+<summary>Solution</summary>
+
+Search for `lo` in the skip list, then walk the bottom lane from there, counting until a key passes `hi`. That is O(log *n* + answer) per query. The starter looks at every stored value each time.
+
+<Code title="How many in the range?: solution">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+#define MAXN 64
+#define MAXL 16
+static int key_[MAXN], lvl[MAXN], nxt[MAXN][MAXL], cnt = 1, levels = 1;
+
+int path(int key, int upd[]) {
+    int x = 0;
+    for (int i = levels - 1; i >= 0; i--) {
+        while (nxt[x][i] != -1 && key_[nxt[x][i]] < key) x = nxt[x][i];
+        upd[i] = x;
+    }
+    return nxt[x][0];
+}
+void add(int key) {
+    int upd[MAXL], n = path(key, upd);
+    if (n != -1 && key_[n] == key) return;
+    int l = 1;
+    while (l < MAXL && rand() % 2) l++;
+    for (int i = levels; i < l; i++) upd[i] = 0;
+    if (l > levels) levels = l;
+    int nd = cnt++;
+    key_[nd] = key; lvl[nd] = l;
+    for (int i = 0; i < l; i++) { nxt[nd][i] = nxt[upd[i]][i]; nxt[upd[i]][i] = nd; }
+}
+void removek(int key) {
+    int upd[MAXL], n = path(key, upd);
+    if (n == -1 || key_[n] != key) return;
+    for (int i = 0; i < lvl[n]; i++) nxt[upd[i]][i] = nxt[n][i];
+}
+int count(int lo, int hi) {
+    int upd[MAXL], c = 0;
+    for (int x = path(lo, upd); x != -1 && key_[x] <= hi; x = nxt[x][0]) c++;
+    return c;
+}
+
+int main(void) {
+    for (int i = 0; i < MAXL; i++) nxt[0][i] = -1;
+    add(5); add(8); add(1);
+    printf("%d ", count(2, 8));
+    removek(8);
+    printf("%d ", count(2, 8));
+    add(5);
+    printf("%d ", count(0, 100));
+    removek(3);
+    printf("%d\n", count(1, 1));
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <random>
+#include <string>
+#include <tuple>
+#include <vector>
+using namespace std;
+
+vector<int> between(const vector<tuple<string, int, int>>& ops) {
+    const int MAXL = 20;
+    struct Node { int key; vector<int> next; };
+    vector<Node> nodes{{0, vector<int>(MAXL, -1)}};
+    int levels = 1;
+    mt19937 gen(1);
+    vector<int> out;
+    for (auto& [kind, a, b] : ops) {
+        int upd[MAXL], x = 0;
+        for (int i = levels - 1; i >= 0; i--) {
+            while (nodes[x].next[i] != -1 && nodes[nodes[x].next[i]].key < a) x = nodes[x].next[i];
+            upd[i] = x;
+        }
+        int f = nodes[x].next[0];
+        if (kind == "count") {
+            int c = 0;
+            for (int y = f; y != -1 && nodes[y].key <= b; y = nodes[y].next[0]) c++;
+            out.push_back(c);
+        } else if (kind == "remove") {
+            if (f == -1 || nodes[f].key != a) continue;
+            for (size_t i = 0; i < nodes[f].next.size(); i++) nodes[upd[i]].next[i] = nodes[f].next[i];
+        } else {
+            if (f != -1 && nodes[f].key == a) continue;
+            int l = 1;
+            while (l < MAXL && gen() % 2) l++;
+            for (int i = levels; i < l; i++) upd[i] = 0;
+            if (l > levels) levels = l;
+            nodes.push_back({a, vector<int>(l)});
+            int nd = nodes.size() - 1;
+            for (int i = 0; i < l; i++) { nodes[nd].next[i] = nodes[upd[i]].next[i]; nodes[upd[i]].next[i] = nd; }
+        }
+    }
+    return out;
+}
+
+int main() {
+    auto r = between({{"add", 5, 0}, {"add", 8, 0}, {"add", 1, 0}, {"count", 2, 8}, {"remove", 8, 0}, {"count", 2, 8}, {"add", 5, 0}, {"count", 0, 100}, {"remove", 3, 0}, {"count", 1, 1}});
+    for (size_t i = 0; i < r.size(); i++) printf("%d%s", r[i], i + 1 < r.size() ? " " : "\n");
+}
+```
+
+```python
+import random
+
+def between(ops):
+    MAXL = 20
+    head = [None, [None] * MAXL]          # a node is [key, next pointers]
+    levels = 1
+    out = []
+    for op in ops:
+        key = op[1]
+        upd, node = [head] * MAXL, head
+        for i in range(levels - 1, -1, -1):
+            while node[1][i] is not None and node[1][i][0] < key:
+                node = node[1][i]
+            upd[i] = node
+        f = node[1][0]
+        if op[0] == "count":
+            c = 0
+            while f is not None and f[0] <= op[2]:
+                c += 1
+                f = f[1][0]
+            out.append(c)
+        elif op[0] == "remove":
+            if f is not None and f[0] == key:
+                for i in range(len(f[1])):
+                    upd[i][1][i] = f[1][i]
+        elif f is None or f[0] != key:
+            l = 1
+            while l < MAXL and random.random() < 0.5:
+                l += 1
+            levels = max(levels, l)
+            new = [key, [None] * l]
+            for i in range(l):
+                new[1][i] = upd[i][1][i]
+                upd[i][1][i] = new
+    return out
+
+
+print(*between([("add", 5), ("add", 8), ("add", 1), ("count", 2, 8), ("remove", 8), ("count", 2, 8), ("add", 5), ("count", 0, 100), ("remove", 3), ("count", 1, 1)]))
+```
+
+```text
+2 1 2 1
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Places in the race">
+
+Runners' finishing times arrive one by one. `("record", t)` stores a time and reports the runner's current place: 1 plus the number of stored times strictly below `t`. `("drop", t)` removes one stored copy of `t` (a disqualification), if there is one, and reports nothing. Write `places(ops)` returning the reported places. It must handle 60 000 operations.
+
+```python
+def places(ops):
+    times = []
+    out = []
+    for op, t in ops:
+        if op == "record":
+            out.append(1 + sum(1 for y in times if y < t))
+            times.append(t)
+        elif t in times:
+            times.remove(t)
+    return out
+```
+
+```python
+places([("record", 50), ("record", 30), ("record", 40), ("record", 60), ("drop", 30), ("record", 35), ("record", 40)]) ==> [1, 1, 2, 4, 1, 2]
+places([("drop", 5), ("record", 5)]) ==> [1]
+ops = [("record", (i * 7919) % 1000003) if i % 5 < 4 else ("drop", ((i - 4) * 7919) % 1000003) for i in range(60000)]
+r = places(ops)
+len(r) ==> 48000
+sum(r) ==> 432689043
+r[-3:] ==> [3857, 4140, 4428]
+```
+
+<details>
+<summary>Solution</summary>
+
+An indexed skip list: the search for *t* adds up link widths, and that total is the number of stored times below *t*. Insert and delete fix the widths along the update nodes. The starter counts through every stored time for each runner.
+
+<Code title="Places in the race: solution">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+#define MAXN 64
+#define MAXL 16
+static int key_[MAXN], lvl[MAXN], nxt[MAXN][MAXL], wid[MAXN][MAXL], cnt = 1;
+
+int record(int key) {                          // inserts key and returns how many stored keys are below it, plus 1
+    int upd[MAXL], at[MAXL], x = 0, pos = 0;
+    for (int i = MAXL - 1; i >= 0; i--) {
+        while (nxt[x][i] != -1 && key_[nxt[x][i]] < key) { pos += wid[x][i]; x = nxt[x][i]; }
+        upd[i] = x; at[i] = pos;
+    }
+    int l = 1;
+    while (l < MAXL && rand() % 2) l++;
+    int nd = cnt++;
+    key_[nd] = key; lvl[nd] = l;
+    for (int i = 0; i < MAXL; i++) {
+        if (i < l) { nxt[nd][i] = nxt[upd[i]][i]; nxt[upd[i]][i] = nd; wid[nd][i] = wid[upd[i]][i] - (pos - at[i]); wid[upd[i]][i] = pos + 1 - at[i]; }
+        else wid[upd[i]][i]++;
+    }
+    return pos + 1;
+}
+void drop(int key) {
+    int upd[MAXL], x = 0;
+    for (int i = MAXL - 1; i >= 0; i--) {
+        while (nxt[x][i] != -1 && key_[nxt[x][i]] < key) x = nxt[x][i];
+        upd[i] = x;
+    }
+    int d = nxt[x][0];
+    if (d == -1 || key_[d] != key) return;
+    for (int i = 0; i < MAXL; i++) {
+        if (i < lvl[d]) { wid[upd[i]][i] += wid[d][i] - 1; nxt[upd[i]][i] = nxt[d][i]; }
+        else wid[upd[i]][i]--;
+    }
+}
+
+int main(void) {
+    for (int i = 0; i < MAXL; i++) { nxt[0][i] = -1; wid[0][i] = 1; }
+    int a = record(50), b = record(30), c = record(40), d = record(60);
+    printf("%d %d %d %d ", a, b, c, d);
+    drop(30);
+    printf("%d ", record(35));
+    printf("%d\n", record(40));
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <random>
+#include <string>
+#include <utility>
+#include <vector>
+using namespace std;
+
+vector<int> places(const vector<pair<string, int>>& ops) {
+    const int MAXL = 20;
+    struct Node { int key; vector<int> next, width; };
+    vector<Node> nodes{{0, vector<int>(MAXL, -1), vector<int>(MAXL, 1)}};
+    mt19937 gen(1);
+    vector<int> out;
+    for (auto& [kind, key] : ops) {
+        int upd[MAXL], at[MAXL], x = 0, pos = 0;
+        for (int i = MAXL - 1; i >= 0; i--) {
+            while (nodes[x].next[i] != -1 && nodes[nodes[x].next[i]].key < key) { pos += nodes[x].width[i]; x = nodes[x].next[i]; }
+            upd[i] = x; at[i] = pos;
+        }
+        if (kind == "record") {
+            int l = 1;
+            while (l < MAXL && gen() % 2) l++;
+            nodes.push_back({key, vector<int>(l), vector<int>(l)});
+            int nd = nodes.size() - 1;
+            for (int i = 0; i < MAXL; i++) {
+                Node& u = nodes[upd[i]];
+                if (i < l) { nodes[nd].next[i] = u.next[i]; u.next[i] = nd; nodes[nd].width[i] = u.width[i] - (pos - at[i]); u.width[i] = pos + 1 - at[i]; }
+                else u.width[i]++;
+            }
+            out.push_back(pos + 1);
+        } else {
+            int d = nodes[x].next[0];
+            if (d == -1 || nodes[d].key != key) continue;
+            for (int i = 0; i < MAXL; i++) {
+                Node& u = nodes[upd[i]];
+                if (i < (int)nodes[d].next.size()) { u.width[i] += nodes[d].width[i] - 1; u.next[i] = nodes[d].next[i]; }
+                else u.width[i]--;
+            }
+        }
+    }
+    return out;
+}
+
+int main() {
+    auto r = places({{"record", 50}, {"record", 30}, {"record", 40}, {"record", 60}, {"drop", 30}, {"record", 35}, {"record", 40}});
+    for (size_t i = 0; i < r.size(); i++) printf("%d%s", r[i], i + 1 < r.size() ? " " : "\n");
+}
+```
+
+```python
+import random
+
+def places(ops):
+    MAXL = 20
+    head = [None, [None] * MAXL, [1] * MAXL]    # a node is [key, next pointers, widths]
+    out = []
+    for op, t in ops:
+        upd, at, node, pos = [None] * MAXL, [0] * MAXL, head, 0
+        for i in range(MAXL - 1, -1, -1):
+            while node[1][i] is not None and node[1][i][0] < t:
+                pos += node[2][i]
+                node = node[1][i]
+            upd[i], at[i] = node, pos
+        if op == "record":
+            l = 1
+            while l < MAXL and random.random() < 0.5:
+                l += 1
+            new = [t, [None] * l, [1] * l]
+            for i in range(MAXL):
+                u = upd[i]
+                if i < l:
+                    new[1][i], u[1][i] = u[1][i], new
+                    new[2][i] = u[2][i] - (pos - at[i])
+                    u[2][i] = pos + 1 - at[i]
+                else:
+                    u[2][i] += 1
+            out.append(pos + 1)
+        else:
+            d = node[1][0]
+            if d is None or d[0] != t:
+                continue
+            for i in range(MAXL):
+                u = upd[i]
+                if i < len(d[1]):
+                    u[2][i] += d[2][i] - 1
+                    u[1][i] = d[1][i]
+                else:
+                    u[2][i] -= 1
+    return out
+
+
+print(*places([("record", 50), ("record", 30), ("record", 40), ("record", 60), ("drop", 30), ("record", 35), ("record", 40)]))
+```
+
+```text
+1 1 2 4 1 2
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'With coin flips of probability 1/2, about what fraction of nodes reach level 3?', o:['1/2','1/4','1/8','1/3'], a:1, w:'Two heads in a row.'},
+{q:'A search moves right on a lane while', o:['the next key is bigger','the next key is smaller than the target','the lane has more nodes','the level is odd'], a:1, w:'Otherwise it drops a lane.'},
+{q:'How many pointers does a skip list use per key on average (p = 1/2)?', o:['1','about 2','log n','n'], a:1, w:'1 + 1/2 + 1/4 + … = 2.'},
+{q:'What does a link\'s width count?', o:['Its level','The bottom-lane steps it skips','The key difference','Its memory'], a:1, w:'Adding widths along a search gives the rank.'},
+{q:'Compared with a treap, a skip list is', o:['always faster','also expected O(log n), with no rotations or tree shape at all','worst-case O(log n)','unable to delete'], a:1, w:'Both rely on randomness; neither guarantees the worst case.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. A different coin.** With probability *p* = 1/4 of going up a level, how do memory and search time change?
+
+<details>
+<summary>Answer</summary>
+
+Pointers per key drop to 1/(1 − *p*) ≈ 1.33. There are about log₄ *n* lanes, half as many, but you expect about 1/*p* = 4 moves per lane instead of 2, so searches take about the same time (log₄ *n* × 4 = 2 log₂ *n*), with more variation. Redis uses *p* = 1/4.
+
+</details>
+
+**2. Why cap the level?** What happens without `MAXL`, and how should it be chosen?
+
+<details>
+<summary>Answer</summary>
+
+Without a cap a node could, very rarely, get a huge level, and the head would need that many pointers. A cap of about log₂ of the largest *n* you expect (20 for a million keys, 32 for four billion) costs nothing in practice.
+
+</details>
+
+**3. Range listing.** How would you print every key between *lo* and *hi* in order?
+
+<details>
+<summary>Answer</summary>
+
+Search for *lo*, then follow the bottom lane while keys are at most *hi*. That costs O(log *n* + the number printed), the same as an in-order walk of a range in a balanced tree.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+The last stop on this line gives up exact answers to save huge amounts of memory: Bloom filters answer "have I seen this before?" with no false negatives and a tunable chance of a false yes, and their relatives count frequencies and estimate the number of distinct items in a stream.
