@@ -1,0 +1,644 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Randomised algorithms"
+module: g5
+meta: about 45 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "Sometimes the best move is to flip a coin. Random choices make a shuffle perfectly fair, let you sample evenly from a stream too long to store, stop any particular input from being slow for quicksort or quickselect, and estimate answers you can't compute exactly. The price is that results vary from run to run, so you need to know exactly what is guaranteed: always the right answer but sometimes slow (Las Vegas), or always fast but very occasionally wrong (Monte Carlo)."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>Randomness, used carefully
+
+<Fig name="g5-random" wide caption="<b>Left:</b> a Monte Carlo estimate. Of 400 random points in a unit square, the share inside the quarter circle approaches π/4, so four times that share estimates π. <b>Right:</b> two ways to shuffle 1 2 3, run 60 000 times each. Fisher-Yates (green) produces every order equally often; swapping each position with any position (red) looks just as random but favours some orders by about 25%." />
+
+Three ideas carry this stop:
+
+1. **Fair means every outcome is equally likely, and you can count to check.** Fisher-Yates makes *n* choices with *n*, *n* − 1, …, 1 options: *n*! equally likely paths for *n*! orders. The tempting "swap each item with a random position" has *n*ⁿ equally likely paths, which can't split evenly over *n*! orders.
+2. **Random pivots protect against bad inputs.** Quicksort and quickselect with the first element as pivot take O(*n*²) on sorted data. A random pivot makes every input behave like a typical one: expected O(*n* log *n*) and O(*n*), whoever chose the input.
+3. **Las Vegas versus Monte Carlo.** Randomised quicksort is Las Vegas: always correct, running time random. Estimating π, or Freivalds' check that A × B = C, is Monte Carlo: fast, but the answer is only probably right, and repeating it makes errors vanishingly rare.
+
+## <span class="sec-tag">The idea</span>Five small, powerful tricks
+
+### Fisher-Yates shuffle
+
+```text
+for i from n − 1 down to 1:
+    j = random integer from 0 to i     # inclusive
+    swap a[i], a[j]
+```
+
+### Reservoir sampling
+
+Pick one item uniformly from a stream whose length you don't know: keep the first item; when item number *i* arrives (counting from 1), replace your choice with it with probability 1/*i*. Each item ends up chosen with probability exactly 1/*n*. To keep *k* items, keep the first *k*, then let item *i* replace a random one of them with probability *k*/*i*.
+
+### Random pivots
+
+Pick the pivot uniformly from the current range, swap it to the end, and partition as usual. A bad split is now bad luck, not a property of the input, and long runs of bad luck are astronomically unlikely.
+
+### Estimating by sampling
+
+To estimate a share or an average, look at random samples. The error shrinks like 1/√*N*: four times as many samples halve it. Monte Carlo methods estimate areas, probabilities and integrals this way.
+
+### Randomised checks
+
+Freivalds' algorithm checks whether A × B = C for *n* × *n* matrices in O(*n*²) instead of O(*n*³): pick a random vector *r* of 0s and 1s and compare A(B*r*) with C*r*. If the product is wrong, each try catches it with probability at least 1/2, so 20 tries miss with probability under one in a million. Random hash functions (choosing the hash at random when the program starts) use the same idea to stop attackers from building inputs that collide.
+
+<Callout kind="core" title="Pseudo-random numbers">
+Computers usually generate "random" numbers with a formula from a starting seed, like the generator in these programs. That's what makes them repeatable for testing. For games and simulations it's fine; for passwords, keys or anything an attacker might predict, use the operating system's cryptographic generator instead.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>A shuffle, one swap at a time
+
+<Viz kind="shuffle" args="A B C D E" caption="Working from the end, each position swaps with a random position at or before it, and is then final (green). Type different items to get a different shuffle." />
+
+## <span class="sec-tag">The code</span>Fair shuffles, samples, estimates and pivots
+
+Every program uses the same small random number generator, so all three languages print exactly the same "random" results.
+
+<Code title="1. Fair and unfair shuffles, and reservoir sampling">
+
+```c
+#include <stdio.h>
+
+unsigned long long state = 42;
+unsigned long long rnd(unsigned long long n) {           // a 64-bit linear congruential generator
+    state = state * 6364136223846793005ULL + 1442695040888963407ULL;
+    return (state >> 33) % n;
+}
+
+int main(void) {
+    int codes[6] = {123, 132, 213, 231, 312, 321}, fair[6] = {0}, naive[6] = {0};
+    for (int t = 0; t < 60000; t++) {
+        int a[3] = {1, 2, 3}, b[3] = {1, 2, 3};
+        for (int i = 2; i >= 1; i--) { int j = rnd(i + 1), x = a[i]; a[i] = a[j]; a[j] = x; }   // Fisher-Yates
+        for (int i = 0; i < 3; i++) { int j = rnd(3), x = b[i]; b[i] = b[j]; b[j] = x; }        // swap with anyone
+        for (int k = 0; k < 6; k++) {
+            if (a[0] * 100 + a[1] * 10 + a[2] == codes[k]) fair[k]++;
+            if (b[0] * 100 + b[1] * 10 + b[2] == codes[k]) naive[k]++;
+        }
+    }
+    printf("order:        ");
+    for (int k = 0; k < 6; k++) printf("%6d", codes[k]);
+    printf("\nFisher-Yates: ");
+    for (int k = 0; k < 6; k++) printf("%6d", fair[k]);
+    printf("\nnaive:        ");
+    for (int k = 0; k < 6; k++) printf("%6d", naive[k]);
+
+    int kept[10] = {0};
+    for (int t = 0; t < 100000; t++) {                   // a stream 1, 2, ..., 10, sampled 100 000 times
+        int keep = 1;
+        for (int i = 2; i <= 10; i++) if (rnd(i) == 0) keep = i;   // replace with probability 1/i
+        kept[keep - 1]++;
+    }
+    printf("\nreservoir picks of 1..10:");
+    for (int k = 0; k < 10; k++) printf(" %d", kept[k]);
+    printf("\n");
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+unsigned long long state = 42;
+unsigned long long rnd(unsigned long long n) {
+    state = state * 6364136223846793005ULL + 1442695040888963407ULL;
+    return (state >> 33) % n;
+}
+
+int main() {
+    vector<int> codes{123, 132, 213, 231, 312, 321}, fair(6), naive(6);
+    for (int t = 0; t < 60000; t++) {
+        int a[3] = {1, 2, 3}, b[3] = {1, 2, 3};
+        for (int i = 2; i >= 1; i--) swap(a[i], a[rnd(i + 1)]);
+        for (int i = 0; i < 3; i++) swap(b[i], b[rnd(3)]);
+        for (int k = 0; k < 6; k++) {
+            fair[k] += a[0] * 100 + a[1] * 10 + a[2] == codes[k];
+            naive[k] += b[0] * 100 + b[1] * 10 + b[2] == codes[k];
+        }
+    }
+    printf("order:        ");
+    for (int c : codes) printf("%6d", c);
+    printf("\nFisher-Yates: ");
+    for (int c : fair) printf("%6d", c);
+    printf("\nnaive:        ");
+    for (int c : naive) printf("%6d", c);
+
+    vector<int> kept(10);
+    for (int t = 0; t < 100000; t++) {
+        int keep = 1;
+        for (int i = 2; i <= 10; i++) if (rnd(i) == 0) keep = i;
+        kept[keep - 1]++;
+    }
+    printf("\nreservoir picks of 1..10:");
+    for (int c : kept) printf(" %d", c);
+    printf("\n");
+}
+```
+
+```python
+state = 42
+
+
+def rnd(n):                               # a 64-bit linear congruential generator
+    global state
+    state = (state * 6364136223846793005 + 1442695040888963407) % 2**64
+    return (state >> 33) % n
+
+
+codes = [123, 132, 213, 231, 312, 321]
+fair, naive = [0] * 6, [0] * 6
+for _ in range(60000):
+    a, b = [1, 2, 3], [1, 2, 3]
+    for i in range(2, 0, -1):             # Fisher-Yates
+        j = rnd(i + 1)
+        a[i], a[j] = a[j], a[i]
+    for i in range(3):                    # swap with anyone
+        j = rnd(3)
+        b[i], b[j] = b[j], b[i]
+    fair[codes.index(a[0] * 100 + a[1] * 10 + a[2])] += 1
+    naive[codes.index(b[0] * 100 + b[1] * 10 + b[2])] += 1
+print("order:        " + "".join(f"{c:6d}" for c in codes))
+print("Fisher-Yates: " + "".join(f"{c:6d}" for c in fair))
+print("naive:        " + "".join(f"{c:6d}" for c in naive))
+
+kept = [0] * 10
+for _ in range(100000):                   # a stream 1, 2, ..., 10, sampled 100 000 times
+    keep = 1
+    for i in range(2, 11):
+        if rnd(i) == 0:                   # replace with probability 1/i
+            keep = i
+    kept[keep - 1] += 1
+print("reservoir picks of 1..10:", *kept)
+```
+
+```text
+order:           123   132   213   231   312   321
+Fisher-Yates:   9999  9950 10040  9941 10025 10045
+naive:          8854 10965 11119 11106  9097  8859
+reservoir picks of 1..10: 9959 9958 10106 10076 9949 9844 10075 9955 10042 10036
+```
+
+</Code>
+
+The naive shuffle has 3³ = 27 equally likely paths over 6 orders; 27 isn't divisible by 6, so it can't be fair, and the counts show orders 132, 213 and 231 coming up about 11 000 times against about 8 900 for the others. Every reservoir count is close to 10 000.
+
+<Code title="2. Estimating π, and quickselect with a random pivot">
+
+```c
+#include <stdio.h>
+
+unsigned long long state = 7;
+unsigned long long rnd(unsigned long long n) {
+    state = state * 6364136223846793005ULL + 1442695040888963407ULL;
+    return (state >> 33) % n;
+}
+
+long long comparisons;
+int quickselect(int *a, int n, int k, int random_pivot) {   // returns the k-th smallest (0-based)
+    int lo = 0, hi = n - 1;
+    while (lo < hi) {
+        int p = random_pivot ? lo + (int)rnd(hi - lo + 1) : lo;
+        int t = a[p]; a[p] = a[hi]; a[hi] = t;
+        int pivot = a[hi], store = lo;
+        for (int i = lo; i < hi; i++) {
+            comparisons++;
+            if (a[i] < pivot) { t = a[i]; a[i] = a[store]; a[store] = t; store++; }
+        }
+        t = a[store]; a[store] = a[hi]; a[hi] = t;
+        if (k == store) return a[store];
+        if (k < store) hi = store - 1; else lo = store + 1;
+    }
+    return a[lo];
+}
+
+int main(void) {
+    int n = 200000, inside = 0;
+    for (int i = 0; i < n; i++) {
+        double x = rnd(1 << 30) / (double)(1 << 30), y = rnd(1 << 30) / (double)(1 << 30);
+        if (x * x + y * y < 1) inside++;
+    }
+    printf("%d of %d darts inside: pi is about %.5f\n", inside, n, 4.0 * inside / n);
+
+    static int a[2000];
+    for (int pass = 0; pass < 2; pass++) {
+        for (int i = 0; i < 2000; i++) a[i] = i;         // already sorted: the worst case for a fixed pivot
+        comparisons = 0;
+        int m = quickselect(a, 2000, 1000, pass);
+        printf("median of 0..1999 with a %s pivot: %d after %lld comparisons\n", pass ? "random" : "first-element", m, comparisons);
+    }
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <numeric>
+#include <utility>
+#include <vector>
+using namespace std;
+
+unsigned long long state = 7;
+unsigned long long rnd(unsigned long long n) {
+    state = state * 6364136223846793005ULL + 1442695040888963407ULL;
+    return (state >> 33) % n;
+}
+
+long long comparisons;
+int quickselect(vector<int> a, int k, bool random_pivot) {
+    int lo = 0, hi = a.size() - 1;
+    while (lo < hi) {
+        int p = random_pivot ? lo + (int)rnd(hi - lo + 1) : lo;
+        swap(a[p], a[hi]);
+        int store = lo;
+        for (int i = lo; i < hi; i++) { comparisons++; if (a[i] < a[hi]) swap(a[i], a[store++]); }
+        swap(a[store], a[hi]);
+        if (k == store) return a[store];
+        if (k < store) hi = store - 1; else lo = store + 1;
+    }
+    return a[lo];
+}
+
+int main() {
+    int n = 200000, inside = 0;
+    for (int i = 0; i < n; i++) {
+        double x = rnd(1 << 30) / double(1 << 30), y = rnd(1 << 30) / double(1 << 30);
+        if (x * x + y * y < 1) inside++;
+    }
+    printf("%d of %d darts inside: pi is about %.5f\n", inside, n, 4.0 * inside / n);
+    vector<int> a(2000);
+    iota(a.begin(), a.end(), 0);
+    for (int pass = 0; pass < 2; pass++) {
+        comparisons = 0;
+        int m = quickselect(a, 1000, pass);
+        printf("median of 0..1999 with a %s pivot: %d after %lld comparisons\n", pass ? "random" : "first-element", m, comparisons);
+    }
+}
+```
+
+```python
+state = 7
+
+
+def rnd(n):
+    global state
+    state = (state * 6364136223846793005 + 1442695040888963407) % 2**64
+    return (state >> 33) % n
+
+
+def quickselect(a, k, random_pivot):      # the k-th smallest, 0-based
+    global comparisons
+    a = a[:]
+    lo, hi = 0, len(a) - 1
+    while lo < hi:
+        p = lo + rnd(hi - lo + 1) if random_pivot else lo
+        a[p], a[hi] = a[hi], a[p]
+        store = lo
+        for i in range(lo, hi):
+            comparisons += 1
+            if a[i] < a[hi]:
+                a[i], a[store] = a[store], a[i]
+                store += 1
+        a[store], a[hi] = a[hi], a[store]
+        if k == store:
+            return a[store]
+        if k < store:
+            hi = store - 1
+        else:
+            lo = store + 1
+    return a[lo]
+
+
+n, inside = 200000, 0
+for _ in range(n):
+    x, y = rnd(1 << 30) / (1 << 30), rnd(1 << 30) / (1 << 30)
+    if x * x + y * y < 1:
+        inside += 1
+print(f"{inside} of {n} darts inside: pi is about {4 * inside / n:.5f}")
+
+data = list(range(2000))                  # already sorted: the worst case for a fixed pivot
+for random_pivot in (False, True):
+    comparisons = 0
+    m = quickselect(data, 1000, random_pivot)
+    print(f"median of 0..1999 with a {'random' if random_pivot else 'first-element'} pivot: {m} after {comparisons} comparisons")
+```
+
+```text
+157155 of 200000 darts inside: pi is about 3.14310
+median of 0..1999 with a first-element pivot: 1000 after 1500499 comparisons
+median of 0..1999 with a random pivot: 1000 after 7032 comparisons
+```
+
+</Code>
+
+Two hundred thousand darts give π to about two decimal places; the error shrinks only like 1/√*N*, so each extra correct digit costs 100 times more darts. The pivot comparison is much more dramatic: on sorted input the fixed pivot needs 1.5 million comparisons to find the median of 2 000 numbers, the random one about 7 000.
+
+## <span class="sec-tag">Costs at a glance</span>What randomness buys
+
+| Technique | Cost | Guarantee |
+|---|---|---|
+| Fisher-Yates shuffle | O(*n*) | every order exactly equally likely |
+| Reservoir sampling | O(*n*) time, O(*k*) memory | every item equally likely |
+| Random-pivot quickselect | expected O(*n*) | always correct (Las Vegas) |
+| Random-pivot quicksort | expected O(*n* log *n*) | always correct (Las Vegas) |
+| Monte Carlo estimate | O(*N*) samples | error about 1/√*N* |
+| Freivalds' check, *t* tries | O(*t n*²) | wrong with probability ≤ 2⁻ᵗ |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="A weighted random pick">
+
+`weights` are positive whole numbers. To pick index *i* with probability `weights[i] / total`, a program draws a whole number `r` from 0 to total − 1 and returns the index whose share of that range contains `r` (index 0 owns the first `weights[0]` numbers, and so on). Write `pick(weights, r)`. It must be fast when called many times on a long list.
+
+```python
+def pick(weights, r):
+    return r % len(weights)
+```
+
+```python
+pick([1, 3, 2], 0) ==> 0
+pick([1, 3, 2], 1) ==> 1
+pick([1, 3, 2], 3) ==> 1
+pick([1, 3, 2], 4) ==> 2
+pick([1, 3, 2], 5) ==> 2
+pick([5], 4) ==> 0
+pick([2, 2, 2, 2], 7) ==> 3
+```
+
+<details>
+<summary>Solution</summary>
+
+Build running totals (prefix sums) once, then binary-search for the first total greater than `r`. With precomputed totals each pick is O(log *n*). The starter cycles through indexes, ignoring the weights.
+
+<Code title="A weighted random pick: solution">
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    int w[] = {1, 3, 2}, n = 3, pre[3], r = 3;
+    for (int i = 0, s = 0; i < n; i++) { s += w[i]; pre[i] = s; }   // running totals 1 4 6
+    int lo = 0, hi = n - 1;
+    while (lo < hi) {                                    // first total greater than r
+        int mid = (lo + hi) / 2;
+        if (pre[mid] > r) hi = mid; else lo = mid + 1;
+    }
+    printf("%d\n", lo);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <numeric>
+#include <vector>
+using namespace std;
+
+int pick(const vector<int>& w, int r) {
+    vector<int> pre(w.size());
+    partial_sum(w.begin(), w.end(), pre.begin());
+    return upper_bound(pre.begin(), pre.end(), r) - pre.begin();
+}
+
+int main() { printf("%d\n", pick({1, 3, 2}, 3)); }
+```
+
+```python
+from bisect import bisect_right
+from itertools import accumulate
+
+
+def pick(weights, r):
+    totals = list(accumulate(weights))    # build once and reuse for many picks
+    return bisect_right(totals, r)
+
+
+print(pick([1, 3, 2], 3))
+```
+
+```text
+1
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="Reservoir of one">
+
+A stream of items arrives one at a time. For item `i` (counting from 0) the program has already drawn a random whole number `draws[i]` between 0 and `i`; `draws[0]` is always 0. Write `reservoir(stream, draws)` returning the item kept at the end, using the rule that keeps every item with probability exactly 1/(i + 1): replace the kept item with item `i` when its draw is 0.
+
+```python
+def reservoir(stream, draws):
+    kept = stream[0]
+    for i in range(1, len(stream)):
+        if draws[i] <= 1:
+            kept = stream[i]
+    return kept
+```
+
+```python
+reservoir(["a"], [0]) ==> "a"
+reservoir(["a", "b", "c"], [0, 0, 1]) ==> "b"
+reservoir(["a", "b", "c"], [0, 1, 0]) ==> "c"
+reservoir(["a", "b", "c"], [0, 1, 2]) ==> "a"
+reservoir([10, 20, 30, 40], [0, 1, 1, 3]) ==> 10
+reservoir([10, 20, 30, 40], [0, 0, 2, 2]) ==> 20
+```
+
+<details>
+<summary>Solution</summary>
+
+Keep the first item; for each later item, replace the kept one exactly when the draw is 0, which happens with probability 1/(*i* + 1). The starter replaces on 0 or 1, which favours later items: item 1 would be kept with probability 1 before item 2 arrives.
+
+<Code title="Reservoir of one: solution">
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    int stream[] = {10, 20, 30, 40}, draws[] = {0, 0, 2, 2}, n = 4, kept = stream[0];
+    for (int i = 1; i < n; i++) if (draws[i] == 0) kept = stream[i];
+    printf("%d\n", kept);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+int reservoir(const vector<int>& stream, const vector<int>& draws) {
+    int kept = stream[0];
+    for (size_t i = 1; i < stream.size(); i++) if (draws[i] == 0) kept = stream[i];
+    return kept;
+}
+
+int main() { printf("%d\n", reservoir({10, 20, 30, 40}, {0, 0, 2, 2})); }
+```
+
+```python
+def reservoir(stream, draws):
+    kept = stream[0]
+    for i in range(1, len(stream)):
+        if draws[i] == 0:                 # probability 1 / (i + 1)
+            kept = stream[i]
+    return kept
+
+
+print(reservoir([10, 20, 30, 40], [0, 0, 2, 2]))
+```
+
+```text
+20
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Checking a product with random vectors">
+
+Write `probably_equal(A, B, C, vectors)` for square matrices given as lists of rows. For each 0/1 vector *r* in `vectors`, compare A(B*r*) with C*r*; return `False` as soon as one differs, otherwise `True`. Don't multiply A and B directly: each check must cost O(*n*²).
+
+```python
+def probably_equal(A, B, C, vectors):
+    n = len(A)
+    for i in range(n):
+        if sum(A[i][k] * B[k][i] for k in range(n)) != C[i][i]:
+            return False
+    return True
+```
+
+```python
+A = [[1, 2], [3, 4]]
+B = [[5, 6], [7, 8]]
+probably_equal(A, B, [[19, 22], [43, 50]], [[1, 0], [0, 1], [1, 1]]) ==> True
+probably_equal(A, B, [[19, 22], [44, 50]], [[1, 0], [1, 1]]) ==> False
+probably_equal(A, B, [[19, 23], [43, 50]], [[0, 1]]) ==> False
+probably_equal(A, B, [[19, 23], [43, 50]], [[1, 0]]) ==> True
+probably_equal([[2]], [[3]], [[6]], [[1]]) ==> True
+```
+
+<details>
+<summary>Solution</summary>
+
+For each vector, compute *s* = B*r*, then A*s* and C*r*, each a matrix times a vector in O(*n*²), and compare. Notice the fourth test: the product is wrong, but the vector [1, 0] doesn't look at the wrong entry, so the answer is a (wrong) True. That's the Monte Carlo trade-off; random vectors make such misses unlikely, and more vectors make them rarer. The starter only checks the diagonal of A × B, so it misses errors elsewhere.
+
+<Code title="Checking a product with random vectors: solution">
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    int n = 2, A[2][2] = {{1, 2}, {3, 4}}, B[2][2] = {{5, 6}, {7, 8}}, C[2][2] = {{19, 22}, {44, 50}};
+    int vecs[][2] = {{1, 0}, {1, 1}}, nv = 2, ok = 1;
+    for (int v = 0; v < nv && ok; v++) {
+        long long s[2] = {0}, left[2] = {0}, right[2] = {0};
+        for (int i = 0; i < n; i++) for (int k = 0; k < n; k++) s[i] += B[i][k] * vecs[v][k];   // s = B r
+        for (int i = 0; i < n; i++) for (int k = 0; k < n; k++) { left[i] += A[i][k] * s[k]; right[i] += C[i][k] * vecs[v][k]; }
+        for (int i = 0; i < n; i++) if (left[i] != right[i]) ok = 0;
+    }
+    printf("%s\n", ok ? "True" : "False");
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <vector>
+using namespace std;
+using M = vector<vector<long long>>;
+
+vector<long long> times(const M& X, const vector<long long>& r) {
+    vector<long long> out(X.size());
+    for (size_t i = 0; i < X.size(); i++) for (size_t k = 0; k < r.size(); k++) out[i] += X[i][k] * r[k];
+    return out;
+}
+
+bool probably_equal(const M& A, const M& B, const M& C, const M& vectors) {
+    for (auto& r : vectors) if (times(A, times(B, r)) != times(C, r)) return false;
+    return true;
+}
+
+int main() {
+    printf("%s\n", probably_equal({{1, 2}, {3, 4}}, {{5, 6}, {7, 8}}, {{19, 22}, {44, 50}}, {{1, 0}, {1, 1}}) ? "True" : "False");
+}
+```
+
+```python
+def probably_equal(A, B, C, vectors):
+    def times(X, r):                      # matrix times vector: O(n^2)
+        return [sum(x * y for x, y in zip(row, r)) for row in X]
+
+    return all(times(A, times(B, r)) == times(C, r) for r in vectors)
+
+
+print(probably_equal([[1, 2], [3, 4]], [[5, 6], [7, 8]], [[19, 22], [44, 50]], [[1, 0], [1, 1]]))
+```
+
+```text
+False
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'In Fisher-Yates, position i swaps with a random position from', o:['0 to n − 1','0 to i','i to n − 1','i − 1 to i + 1'], a:1, w:'Only from the items not yet placed.'},
+{q:'Why can\'t "swap each item with any position" be fair for 3 items?', o:['it is too slow','27 equally likely paths can\'t split evenly over 6 orders','it uses too few random numbers','it is fair'], a:1, w:'3³ = 27 is not divisible by 3! = 6.'},
+{q:'Reservoir sampling replaces its choice with item number i (counting from 1) with probability', o:['1/2','1/n','1/i','i/n'], a:2, w:'That makes every item end up chosen with probability 1/n.'},
+{q:'Randomised quicksort is', o:['Monte Carlo: fast but sometimes wrong','Las Vegas: always right, with random running time','neither','always O(n²)'], a:1, w:'The pivot choice changes speed, never the result.'},
+{q:'To halve the error of a Monte Carlo estimate, you need about', o:['twice as many samples','four times as many samples','half as many samples','the same number'], a:1, w:'The error shrinks like 1/√N.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. A random subset of size k.** How can you pick *k* of *n* items uniformly at random in O(*k*) time, if you may rearrange the array?
+
+<details>
+<summary>Answer</summary>
+
+Run just the first *k* steps of Fisher-Yates from the front: for *i* from 0 to *k* − 1, swap a[*i*] with a random a[*j*], *j* from *i* to *n* − 1. The first *k* positions are then a uniformly random subset (in random order).
+
+</details>
+
+**2. Reservoir of k.** Show that keeping item *i* (counting from 1, *i* > *k*) with probability *k*/*i* and replacing a random one of the *k* kept items keeps every item with probability *k*/*n*.
+
+<details>
+<summary>Answer</summary>
+
+Item *i* enters with probability *k*/*i*. Each later item *j* removes it with probability (*k*/*j*) × (1/*k*) = 1/*j*, so it survives step *j* with probability (*j* − 1)/*j*. Multiplying, *k*/*i* × *i*/(*i* + 1) × … × (*n* − 1)/*n* = *k*/*n*. The first *k* items work out the same way.
+
+</details>
+
+**3. Is this number prime?** The Miller-Rabin test (Maths line) says "composite" for sure, or "probably prime". Which kind of randomised algorithm is it, and how do you make it trustworthy?
+
+<details>
+<summary>Answer</summary>
+
+Monte Carlo: a "composite" answer is always right, but "probably prime" can be wrong for an unlucky choice of base, with probability at most 1/4 per base. Testing 20 random bases makes the error below 4⁻²⁰, far less likely than a hardware fault. (For numbers below 2⁶⁴ a fixed set of bases is known to be always right.)
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+That completes the Paradigms line. The next line, Dynamic programming, picks up where greedy left off: when the best choice now depends on choices later, remember the answers to smaller problems and build the big answer from them.

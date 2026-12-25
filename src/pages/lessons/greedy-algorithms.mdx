@@ -1,0 +1,651 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Greedy algorithms"
+module: g4
+meta: about 50 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "A greedy algorithm makes the choice that looks best right now, and never goes back on it. That's fast and simple, and for some problems it's exactly right: scheduling the most talks in one room, filling a bag with gold dust, building the shortest prefix code for compressing text. For others it's quietly wrong, and the trick is telling the two apart. The tool for that is the exchange argument: show that any best answer can be changed, step by step, into the greedy one without getting worse."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>Choosing the talks that end first
+
+<Fig name="g4-activities" wide caption="Nine talks want one room. Sort them by finishing time and walk down the list, taking each talk that starts after the last taken one ends. That greedy rule picks 5 talks, and no schedule can fit more. Choosing by earliest start, or by shortest length, can do worse." />
+
+Three ideas carry this stop:
+
+1. **Pick a rule, sort by it, sweep once.** Most greedy algorithms are a sort followed by a single pass: by finishing time for scheduling, by value per kilogram for the fractional knapsack, by weight for Huffman coding and for Kruskal's spanning tree.
+2. **Prove it with an exchange argument.** Take any optimal answer that differs from the greedy one at its first choice. Swap in the greedy choice and show the answer is still valid and no worse. Repeat, and the optimal answer becomes the greedy one.
+3. **When the proof fails, greedy usually does too.** Coins 1, 3 and 4 make 6 greedily as 4 + 1 + 1, but 3 + 3 uses fewer. The 0/1 knapsack (take an item whole or not at all) breaks greedy too. Those problems need dynamic programming.
+
+## <span class="sec-tag">The idea</span>Four greedy algorithms that work
+
+### Activity selection
+
+Sort by end time. Take a talk if it starts no earlier than the end of the last one taken. *Why it works:* some best schedule starts with the earliest-finishing talk, since swapping its first talk for that one frees up at least as much time. The rest is the same problem on what remains.
+
+### Fractional knapsack
+
+You may take any fraction of each item. Sort by value per weight and take the best items whole until the next one doesn't fit, then take the fraction that fills the bag. *Why:* any weight spent on a worse ratio could be moved to a better one without losing value.
+
+### Huffman coding
+
+Give frequent characters short codes and rare ones long codes, with no code a prefix of another so the bits decode without separators. Repeatedly join the two lightest trees into one (a min-heap makes that O(*n* log *n*)), and read each character's code from the path: left 0, right 1. *Why:* the two rarest characters can always sit deepest, as siblings, in some optimal tree.
+
+### Reachability sweeps
+
+Jump game: can you reach the end if `a[i]` is the longest jump from square *i*? Keep the furthest square reachable so far; if you ever stand beyond it, you're stuck. Gas station: if the total fuel is at least the total cost, a valid start exists, and it's just after the last point where the running balance went negative.
+
+<Callout kind="core" title="Greedy or not?">
+Greedy is suspect whenever an early choice can block better choices later and you can't take back part of it: whole items (0/1 knapsack), coin systems with odd denominations, shortest paths with negative edges. When in doubt, compare your greedy against brute force on many small random inputs.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Huffman joins the two lightest trees
+
+<Viz kind="huffman" args="abracadabra alakazam" caption="Each box is a tree with its total count. Every step joins the two lightest (orange). When one tree is left, each character's code is its path from the top. Try your own text; frequent letters end up with the shortest codes." />
+
+## <span class="sec-tag">The code</span>Schedules, knapsacks, coins and codes
+
+<Code title="1. Activity selection, the fractional knapsack, and a greedy that fails">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+typedef struct { int s, e; } Talk;
+int by_end(const void *a, const void *b) {
+    const Talk *x = a, *y = b;
+    return x->e != y->e ? x->e - y->e : x->s - y->s;
+}
+typedef struct { char name; double value, weight; } Item;
+int by_ratio(const void *a, const void *b) {             // best value per kilogram first
+    const Item *x = a, *y = b;
+    double r = y->value / y->weight - x->value / x->weight;
+    return (r > 0) - (r < 0);
+}
+
+int main(void) {
+    Talk t[] = {{9, 10}, {1, 3}, {2, 5}, {4, 6}, {6, 8}, {5, 9}, {8, 10}, {3, 4}, {7, 9}};
+    int n = 9, end = -1, count = 0;
+    qsort(t, n, sizeof(Talk), by_end);
+    printf("talks chosen:");
+    for (int i = 0; i < n; i++)
+        if (t[i].s >= end) { printf(" %d-%d", t[i].s, t[i].e); end = t[i].e; count++; }
+    printf("  (%d talks)\n", count);
+
+    Item it[] = {{'A', 24, 4}, {'B', 30, 6}, {'C', 18, 2}, {'D', 20, 5}};
+    double room = 10, total = 0;
+    qsort(it, 4, sizeof(Item), by_ratio);
+    printf("fractional knapsack, 10 kg:");
+    for (int i = 0; i < 4 && room > 0; i++) {
+        double take = it[i].weight < room ? it[i].weight : room;
+        total += it[i].value * take / it[i].weight;
+        room -= take;
+        printf(" %.0f kg of %c", take, it[i].name);
+    }
+    printf(", value %.2f\n", total);
+
+    int coins[] = {4, 3, 1}, amount = 6, left = amount, used = 0;
+    printf("coins 1, 3, 4 for %d: greedy takes", amount);
+    for (int i = 0; i < 3; i++) while (left >= coins[i]) { left -= coins[i]; used++; printf(" %d", coins[i]); }
+    int best[7] = {0};                                    // fewest coins for each amount, by trying every last coin
+    for (int a = 1; a <= amount; a++) {
+        best[a] = 1 << 20;
+        for (int i = 0; i < 3; i++) if (coins[i] <= a && best[a - coins[i]] + 1 < best[a]) best[a] = best[a - coins[i]] + 1;
+    }
+    printf(" (%d coins), but %d coins are enough\n", used, best[amount]);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <utility>
+#include <vector>
+using namespace std;
+
+int main() {
+    vector<pair<int, int>> t{{9, 10}, {1, 3}, {2, 5}, {4, 6}, {6, 8}, {5, 9}, {8, 10}, {3, 4}, {7, 9}};
+    sort(t.begin(), t.end(), [](auto& a, auto& b) { return make_pair(a.second, a.first) < make_pair(b.second, b.first); });
+    int end = -1, count = 0;
+    printf("talks chosen:");
+    for (auto [s, e] : t) if (s >= end) { printf(" %d-%d", s, e); end = e; count++; }
+    printf("  (%d talks)\n", count);
+
+    struct Item { char name; double value, weight; };
+    vector<Item> it{{'A', 24, 4}, {'B', 30, 6}, {'C', 18, 2}, {'D', 20, 5}};
+    sort(it.begin(), it.end(), [](auto& a, auto& b) { return a.value / a.weight > b.value / b.weight; });
+    double room = 10, total = 0;
+    printf("fractional knapsack, 10 kg:");
+    for (auto& x : it) {
+        if (room <= 0) break;
+        double take = min(x.weight, room);
+        total += x.value * take / x.weight;
+        room -= take;
+        printf(" %.0f kg of %c", take, x.name);
+    }
+    printf(", value %.2f\n", total);
+
+    vector<int> coins{4, 3, 1};
+    int amount = 6, left = amount, used = 0;
+    printf("coins 1, 3, 4 for %d: greedy takes", amount);
+    for (int c : coins) while (left >= c) { left -= c; used++; printf(" %d", c); }
+    vector<int> best(amount + 1, 1 << 20);
+    best[0] = 0;
+    for (int a = 1; a <= amount; a++) for (int c : coins) if (c <= a) best[a] = min(best[a], best[a - c] + 1);
+    printf(" (%d coins), but %d coins are enough\n", used, best[amount]);
+}
+```
+
+```python
+talks = [(9, 10), (1, 3), (2, 5), (4, 6), (6, 8), (5, 9), (8, 10), (3, 4), (7, 9)]
+end, chosen = -1, []
+for s, e in sorted(talks, key=lambda t: (t[1], t[0])):   # earliest finish first
+    if s >= end:
+        chosen.append(f"{s}-{e}")
+        end = e
+print("talks chosen:", *chosen, f" ({len(chosen)} talks)")
+
+items = [("A", 24, 4), ("B", 30, 6), ("C", 18, 2), ("D", 20, 5)]
+room, total, parts = 10, 0.0, []
+for name, value, weight in sorted(items, key=lambda x: x[1] / x[2], reverse=True):   # best value per kilogram
+    if room <= 0:
+        break
+    take = min(weight, room)
+    total += value * take / weight
+    room -= take
+    parts.append(f"{take} kg of {name}")
+print("fractional knapsack, 10 kg:", " ".join(parts) + f", value {total:.2f}")
+
+coins, amount = [4, 3, 1], 6
+left, taken = amount, []
+for c in coins:
+    while left >= c:
+        left -= c
+        taken.append(c)
+best = [0] + [float("inf")] * amount      # fewest coins for each amount, trying every last coin
+for a in range(1, amount + 1):
+    best[a] = min(best[a - c] + 1 for c in coins if c <= a)
+print(f"coins 1, 3, 4 for {amount}: greedy takes", *taken, f"({len(taken)} coins), but {best[amount]} coins are enough")
+```
+
+```text
+talks chosen: 1-3 3-4 4-6 6-8 8-10  (5 talks)
+fractional knapsack, 10 kg: 2 kg of C 4 kg of A 4 kg of B, value 62.00
+coins 1, 3, 4 for 6: greedy takes 4 1 1 (3 coins), but 2 coins are enough
+```
+
+</Code>
+
+The coin check at the end is a tiny piece of dynamic programming: it tries every possible last coin instead of trusting the biggest one. That's the idea the next line builds on.
+
+<Code title="2. Huffman coding">
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+typedef struct { int w, id, left, right; char ch; } Node;
+Node node[64];
+int heap[64], hn, nn;
+
+int lighter(int a, int b) { return node[a].w != node[b].w ? node[a].w < node[b].w : node[a].id < node[b].id; }
+void push(int x) {
+    int i = hn++;
+    heap[i] = x;
+    while (i && lighter(heap[i], heap[(i - 1) / 2])) { int t = heap[i]; heap[i] = heap[(i - 1) / 2]; heap[(i - 1) / 2] = t; i = (i - 1) / 2; }
+}
+int pop(void) {
+    int top = heap[0];
+    heap[0] = heap[--hn];
+    for (int i = 0;;) {
+        int l = 2 * i + 1, r = l + 1, m = i;
+        if (l < hn && lighter(heap[l], heap[m])) m = l;
+        if (r < hn && lighter(heap[r], heap[m])) m = r;
+        if (m == i) break;
+        int t = heap[i]; heap[i] = heap[m]; heap[m] = t; i = m;
+    }
+    return top;
+}
+
+char code[128][32];
+void walk(int x, char *path, int len) {
+    if (node[x].left < 0) { path[len] = 0; strcpy(code[(int)node[x].ch], len ? path : "0"); return; }
+    path[len] = '0'; walk(node[x].left, path, len + 1);
+    path[len] = '1'; walk(node[x].right, path, len + 1);
+}
+
+int main(void) {
+    const char *text = "abracadabra alakazam";
+    int freq[128] = {0};
+    for (const char *p = text; *p; p++) freq[(int)*p]++;
+    for (int c = 0; c < 128; c++)                        // characters in order, so ids break ties the same way everywhere
+        if (freq[c]) { node[nn] = (Node){freq[c], nn, -1, -1, (char)c}; push(nn); nn++; }
+    while (hn > 1) {                                     // join the two lightest trees
+        int a = pop(), b = pop();
+        node[nn] = (Node){node[a].w + node[b].w, nn, a, b, 0};
+        push(nn); nn++;
+    }
+    char path[32];
+    walk(heap[0], path, 0);
+    int bits = 0;
+    for (int c = 0; c < 128; c++)
+        if (freq[c]) {
+            printf("%s  x%d  %s\n", c == ' ' ? "space" : (char[]){(char)c, ' ', ' ', ' ', ' ', 0}, freq[c], code[c]);
+            bits += freq[c] * (int)strlen(code[c]);
+        }
+    printf("%d bits instead of %d with 8 bits per character\n", bits, 8 * (int)strlen(text));
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <functional>
+#include <map>
+#include <queue>
+#include <string>
+#include <tuple>
+#include <vector>
+using namespace std;
+
+struct Node { int w, id, left, right; char ch; };
+
+int main() {
+    string text = "abracadabra alakazam";
+    map<char, int> freq;
+    for (char c : text) freq[c]++;
+    vector<Node> node;
+    priority_queue<pair<int, int>, vector<pair<int, int>>, greater<>> pq;   // (weight, id)
+    for (auto [c, f] : freq) { node.push_back({f, (int)node.size(), -1, -1, c}); pq.push({f, (int)node.size() - 1}); }
+    while (pq.size() > 1) {
+        int a = pq.top().second; pq.pop();
+        int b = pq.top().second; pq.pop();
+        node.push_back({node[a].w + node[b].w, (int)node.size(), a, b, 0});
+        pq.push({node.back().w, (int)node.size() - 1});
+    }
+    map<char, string> code;
+    function<void(int, string)> walk = [&](int x, string path) {
+        if (node[x].left < 0) { code[node[x].ch] = path.empty() ? "0" : path; return; }
+        walk(node[x].left, path + "0");
+        walk(node[x].right, path + "1");
+    };
+    walk(pq.top().second, "");
+    int bits = 0;
+    for (auto [c, f] : freq) {
+        printf("%s  x%d  %s\n", c == ' ' ? "space" : (string(1, c) + "    ").c_str(), f, code[c].c_str());
+        bits += f * code[c].size();
+    }
+    printf("%d bits instead of %d with 8 bits per character\n", bits, 8 * (int)text.size());
+}
+```
+
+```python
+import heapq
+from collections import Counter
+
+text = "abracadabra alakazam"
+freq = Counter(text)
+heap, uid = [], 0
+for ch in sorted(freq):                   # characters in order, so ids break ties the same way everywhere
+    heap.append((freq[ch], uid, ch))
+    uid += 1
+heapq.heapify(heap)
+while len(heap) > 1:                      # join the two lightest trees
+    a, b = heapq.heappop(heap), heapq.heappop(heap)
+    heapq.heappush(heap, (a[0] + b[0], uid, (a, b)))
+    uid += 1
+
+code = {}
+
+
+def walk(tree, path):
+    if isinstance(tree[2], str):
+        code[tree[2]] = path or "0"
+        return
+    walk(tree[2][0], path + "0")
+    walk(tree[2][1], path + "1")
+
+
+walk(heap[0], "")
+for ch in sorted(freq):
+    print(f"{'space' if ch == ' ' else ch + '    '}  x{freq[ch]}  {code[ch]}")
+bits = sum(freq[ch] * len(code[ch]) for ch in freq)
+print(f"{bits} bits instead of {8 * len(text)} with 8 bits per character")
+```
+
+```text
+space  x1  11110
+a      x9  0
+b      x2  1101
+c      x1  11111
+d      x1  1000
+k      x1  1001
+l      x1  1010
+m      x1  1011
+r      x2  1110
+z      x1  1100
+55 bits instead of 160 with 8 bits per character
+```
+
+</Code>
+
+The letter a appears 9 times out of 20 and gets a 1-bit code; the rare letters get 4 or 5 bits. No code is the start of another, so a stream like 0110100… can be read back one character at a time by walking the tree.
+
+## <span class="sec-tag">Costs at a glance</span>Usually a sort and a sweep
+
+| Problem | Greedy rule | Time |
+|---|---|---|
+| Activity selection | earliest finish | O(*n* log *n*) |
+| Fractional knapsack | best value per weight | O(*n* log *n*) |
+| Huffman coding | join the two lightest | O(*n* log *n*) with a heap |
+| Jump game, gas station | keep a running best | O(*n*) |
+| 0/1 knapsack, odd coins | greedy fails | use DP instead |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="Most meetings in one room">
+
+Each meeting is `(start, end)`; one may start at the moment another ends. Write `most_meetings(meetings)` returning the largest number that can be held in a single room without overlapping.
+
+```python
+def most_meetings(meetings):
+    end, count = float("-inf"), 0
+    for s, e in sorted(meetings):
+        if s >= end:
+            count += 1
+            end = e
+    return count
+```
+
+```python
+most_meetings([(9, 10), (1, 3), (2, 5), (4, 6), (6, 8), (5, 9), (8, 10), (3, 4), (7, 9)]) ==> 5
+most_meetings([(0, 10), (1, 2), (3, 4)]) ==> 2
+most_meetings([(1, 2)]) ==> 1
+most_meetings([(1, 3), (3, 5), (5, 7)]) ==> 3
+most_meetings([(0, 5), (1, 2), (2, 3), (3, 4), (6, 8), (4, 9)]) ==> 4
+most_meetings([(5, 6), (1, 7), (2, 3), (3, 5)]) ==> 3
+```
+
+<details>
+<summary>Solution</summary>
+
+Sort by end time, not start time. The starter takes the earliest-starting meeting first, so one long meeting from 0 to 10 blocks the two short ones inside it.
+
+<Code title="Most meetings in one room: solution">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+int by_end(const void *a, const void *b) { const int *x = a, *y = b; return x[1] - y[1]; }
+
+int main(void) {
+    int m[][2] = {{0, 10}, {1, 2}, {3, 4}}, n = 3, end = -1000000, count = 0;
+    qsort(m, n, sizeof m[0], by_end);
+    for (int i = 0; i < n; i++) if (m[i][0] >= end) { count++; end = m[i][1]; }
+    printf("%d\n", count);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <climits>
+#include <cstdio>
+#include <utility>
+#include <vector>
+using namespace std;
+
+int most_meetings(vector<pair<int, int>> m) {
+    sort(m.begin(), m.end(), [](auto& a, auto& b) { return a.second < b.second; });
+    int end = INT_MIN, count = 0;
+    for (auto [s, e] : m) if (s >= end) { count++; end = e; }
+    return count;
+}
+
+int main() { printf("%d\n", most_meetings({{0, 10}, {1, 2}, {3, 4}})); }
+```
+
+```python
+def most_meetings(meetings):
+    end, count = float("-inf"), 0
+    for s, e in sorted(meetings, key=lambda m: m[1]):   # earliest finish first
+        if s >= end:
+            count += 1
+            end = e
+    return count
+
+
+print(most_meetings([(0, 10), (1, 2), (3, 4)]))
+```
+
+```text
+2
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="Can you reach the end?">
+
+You stand on square 0 of `jumps`; from square *i* you may jump forward any distance from 1 to `jumps[i]`. Write `reaches_end(jumps)`: can you get to the last square?
+
+```python
+def reaches_end(jumps):
+    i = 0
+    while i < len(jumps) - 1:
+        if jumps[i] == 0:
+            return False
+        i += jumps[i]
+    return True
+```
+
+```python
+reaches_end([2, 3, 1, 1, 4]) ==> True
+reaches_end([3, 2, 1, 0, 4]) ==> False
+reaches_end([0]) ==> True
+reaches_end([2, 0, 0]) ==> True
+reaches_end([2, 5, 0, 0, 0, 0, 1]) ==> True
+reaches_end([3, 0, 8, 2, 0, 0, 1]) ==> True
+reaches_end([1, 0, 1]) ==> False
+```
+
+<details>
+<summary>Solution</summary>
+
+Sweep once, keeping the furthest square reachable so far. If the current square is beyond it, you're stuck. The starter always takes the longest jump, which can land on a 0 when a shorter jump would have reached a square with a long jump.
+
+<Code title="Can you reach the end: solution">
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    int a[] = {2, 5, 0, 0, 0, 0, 1}, n = 7, far = 0, ok = 1;
+    for (int i = 0; i < n; i++) {
+        if (i > far) { ok = 0; break; }                 // can't even stand here
+        if (i + a[i] > far) far = i + a[i];
+    }
+    printf("%s\n", ok ? "True" : "False");
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+bool reaches_end(const vector<int>& a) {
+    int far = 0;
+    for (int i = 0; i < (int)a.size(); i++) {
+        if (i > far) return false;
+        far = max(far, i + a[i]);
+    }
+    return true;
+}
+
+int main() { printf("%s\n", reaches_end({2, 5, 0, 0, 0, 0, 1}) ? "True" : "False"); }
+```
+
+```python
+def reaches_end(jumps):
+    far = 0
+    for i, j in enumerate(jumps):
+        if i > far:                       # can't even stand here
+            return False
+        far = max(far, i + j)
+    return True
+
+
+print(reaches_end([2, 5, 0, 0, 0, 0, 1]))
+```
+
+```text
+True
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Where to start the round trip">
+
+Petrol stations stand in a circle. Station *i* gives `fuel[i]` units, and driving from it to the next station uses `cost[i]`. The tank starts empty. Write `start_station(fuel, cost)` returning the station to start from to drive all the way round, or −1 if no start works. The tests have at most one working start.
+
+```python
+def start_station(fuel, cost):
+    if sum(fuel) < sum(cost):
+        return -1
+    return max(range(len(fuel)), key=lambda i: fuel[i] - cost[i])
+```
+
+```python
+start_station([2, 3, 4], [3, 4, 3]) ==> -1
+start_station([5], [4]) ==> 0
+start_station([3, 1, 1], [1, 2, 2]) ==> 0
+start_station([9, 1, 6, 8, 4, 2], [1, 8, 8, 4, 2, 6]) ==> 3
+start_station([8, 5, 5, 2, 2, 5], [5, 5, 7, 1, 5, 4]) ==> 5
+start_station([6, 2, 4], [1, 8, 2]) ==> 2
+start_station([5, 0, 3, 1], [3, 0, 6, 0]) ==> 3
+```
+
+<details>
+<summary>Solution</summary>
+
+If total fuel is less than total cost, no start works. Otherwise sweep once with a running balance; whenever it drops below zero, no station from the current start up to here can work, so the next station becomes the new candidate. The starter picks the station with the biggest single surplus, which may still run dry later on the way round.
+
+<Code title="Where to start the round trip: solution">
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    int fuel[] = {9, 1, 6, 8, 4, 2}, cost[] = {1, 8, 8, 4, 2, 6}, n = 6, total = 0, tank = 0, start = 0;
+    for (int i = 0; i < n; i++) {
+        total += fuel[i] - cost[i];
+        tank += fuel[i] - cost[i];
+        if (tank < 0) { tank = 0; start = i + 1; }      // ran dry: start after here
+    }
+    printf("%d\n", total < 0 ? -1 : start);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+int start_station(const vector<int>& fuel, const vector<int>& cost) {
+    int total = 0, tank = 0, start = 0;
+    for (size_t i = 0; i < fuel.size(); i++) {
+        total += fuel[i] - cost[i];
+        tank += fuel[i] - cost[i];
+        if (tank < 0) { tank = 0; start = i + 1; }
+    }
+    return total < 0 ? -1 : start;
+}
+
+int main() { printf("%d\n", start_station({9, 1, 6, 8, 4, 2}, {1, 8, 8, 4, 2, 6})); }
+```
+
+```python
+def start_station(fuel, cost):
+    if sum(fuel) < sum(cost):
+        return -1
+    tank, start = 0, 0
+    for i in range(len(fuel)):
+        tank += fuel[i] - cost[i]
+        if tank < 0:                      # ran dry: no start up to here works
+            tank, start = 0, i + 1
+    return start
+
+
+print(start_station([9, 1, 6, 8, 4, 2], [1, 8, 8, 4, 2, 6]))
+```
+
+```text
+3
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'For activity selection, the greedy rule that is always optimal is', o:['shortest talk first','earliest start first','earliest finish first','fewest overlaps first'], a:2, w:'Finishing first leaves the most room for the rest.'},
+{q:'With coins 1, 3 and 4, greedy makes 6 as', o:['3 + 3','4 + 1 + 1','4 + 2','1 × 6'], a:1, w:'It takes the biggest coin first and ends up with 3 coins instead of 2.'},
+{q:'Why does greedy work for the fractional knapsack but not the 0/1 knapsack?', o:['it doesn\'t work for either','with fractions, weight can always move to a better ratio; with whole items, a good item may not fit','the 0/1 version has more items','fractions are faster'], a:1, w:'Indivisible items break the exchange argument.'},
+{q:'Huffman coding repeatedly joins', o:['the two heaviest trees','the two lightest trees','any two trees','characters in alphabetical order'], a:1, w:'Rare characters end up deepest, with the longest codes.'},
+{q:'An exchange argument shows that', o:['greedy is always fast','any optimal answer can be turned into the greedy one without getting worse','two arrays can be swapped','the input is sorted'], a:1, w:'That is the standard way to prove a greedy rule correct.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Fewest rooms.** Every meeting must happen; what is the fewest rooms needed?
+
+<details>
+<summary>Answer</summary>
+
+Sort meetings by start time and keep a min-heap of end times of rooms in use. For each meeting, if the earliest-ending room is free by its start, reuse it (pop); then push this meeting's end. The heap's largest size is the answer, which equals the most meetings happening at any one moment.
+
+</details>
+
+**2. Coin systems.** For which coin sets does "largest coin first" always give the fewest coins?
+
+<details>
+<summary>Answer</summary>
+
+Such sets are called *canonical*; most real currencies (1, 2, 5, 10, 20, 50, …) are. There's no simple rule for spotting them, but a known test says that if greedy fails at all, it fails for some amount below the sum of the two largest coins, so you can check all amounts up to there against the DP answer.
+
+</details>
+
+**3. Where's the exchange?** Prove that taking the earliest-finishing talk first is safe.
+
+<details>
+<summary>Answer</summary>
+
+Let talk *g* finish first of all talks, and take any optimal schedule. Its first talk *f* finishes no earlier than *g*. Replace *f* with *g*: *g* ends no later, so it can't overlap the second talk in the schedule. The schedule is still valid and has the same size. Now apply the same argument to the talks starting after *g* ends.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+The last stop on this line adds randomness on purpose: shuffling fairly, sampling from a stream you can't store, choosing random pivots so no input is slow, and estimating answers by throwing random darts.

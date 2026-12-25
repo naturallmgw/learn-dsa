@@ -1,0 +1,631 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Complete search"
+module: g1
+meta: about 40 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "The most reliable algorithm there is: try every possibility and keep the best. Complete search (brute force) is often dismissed, but it is simple to get right, it is the yardstick every clever method is checked against, and for small inputs it is all you need. The skill is in generating the possibilities cleanly (every subset, every ordering, every choice of k items) and in counting how many there are, so you know before you start whether it will finish in time."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>Two ways to list every subset
+
+<Fig name="g1-subsets" wide caption="<b>Left:</b> recursion makes one decision per item, take it or leave it, so three items give a tree with 2 × 2 × 2 = 8 leaves, one per subset. <b>Right:</b> the same 8 subsets as the numbers 0 to 7 in binary. Bit j of the number says whether item j is in the subset." />
+
+Three ideas carry this stop:
+
+1. **Count before you code.** *n* items have 2*ⁿ* subsets, *n*! orderings and C(*n*, *k*) ways to choose *k*. A computer does very roughly 10⁸ simple steps a second (C and C++; Python is 10 to 50 times slower). So 2²⁰ ≈ 10⁶ subsets is instant, 2⁴⁰ is hopeless, and 10! ≈ 3.6 million orderings is fine but 15! is not.
+2. **Subsets are numbers.** Loop a mask from 0 to 2*ⁿ* − 1; bit *j* tells you whether item *j* is in. No recursion, and easy to combine with bit tricks.
+3. **Orderings and choices are recursion.** Build the answer one position at a time; at each step, try every option that is still allowed, recurse, then undo. That pattern, choose, explore, un-choose, is the backbone of backtracking (next stop).
+
+## <span class="sec-tag">The idea</span>Generators for the three classic families
+
+```text
+subsets:       for mask in 0 .. 2^n − 1:  subset = { item j : bit j of mask is 1 }
+permutations:  build(pos): if pos == n: output
+                           for each unused item x: use x at pos; build(pos + 1); unuse x
+combinations:  pick(start, chosen): if |chosen| == k: output
+                                    for i in start .. n − 1: pick(i + 1, chosen + [item i])
+```
+
+Producing combinations with `start` increasing means each set appears once, in sorted order, without listing the same set twice as A, B and again as B, A.
+
+### When brute force is enough
+
+| Possibilities | Fine up to about |
+|---|---|
+| 2*ⁿ* (subsets) | *n* ≈ 20 to 25 |
+| *n*! (orderings) | *n* ≈ 10 to 11 |
+| *n*³ (triples) | *n* ≈ 500 |
+| *n*² (pairs) | *n* ≈ 10 000 |
+
+Divide those by about 10 for Python. When the count is too big, the later stops on this line and the DP line show how to avoid looking at most of the possibilities.
+
+### Meet in the middle
+
+For subsets of 40 items, 2⁴⁰ is too many, but 2²⁰ is fine. Split the items into two halves, list all subset sums of each half (about a million each), sort one list, and for each sum in the other list binary-search for a partner. That's about 2 × 2²⁰ × 20 steps instead of 2⁴⁰.
+
+<Callout kind="core" title="Brute force as a referee">
+Even when you write a clever solution, keep a brute-force version for small inputs. Run both on thousands of random tests and compare: it's the fastest way to find bugs in the clever one. Every challenge on this site was checked this way.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Counting through the masks
+
+<Viz kind="subsets" args="3 5 8 2 sum 10" caption="Each frame is one mask. Orange boxes are the items whose bit is 1; green means the subset adds up to the target. Try letters (a b c d) to just list subsets, or your own numbers with a target." />
+
+## <span class="sec-tag">The code</span>Generating and counting
+
+<Code title="1. Subsets, permutations and combinations">
+
+```c
+#include <stdio.h>
+
+const char *items = "abc";
+int n = 3;
+char buf[8];
+
+void subsets_rec(int i, int len) {                     // take item i first, then leave it
+    if (i == n) { buf[len] = 0; printf(" {%s}", buf); return; }
+    buf[len] = items[i];
+    subsets_rec(i + 1, len + 1);
+    subsets_rec(i + 1, len);
+}
+
+int used[8];
+void perms(int pos) {
+    if (pos == n) { buf[n] = 0; printf(" %s", buf); return; }
+    for (int i = 0; i < n; i++) {
+        if (used[i]) continue;
+        used[i] = 1; buf[pos] = items[i];              // choose
+        perms(pos + 1);                                // explore
+        used[i] = 0;                                   // un-choose
+    }
+}
+
+const char *letters = "ABCDE";
+int count = 0;
+void combos(int start, int len, int k) {
+    if (len == k) { buf[k] = 0; printf(" %s", buf); count++; return; }
+    for (int i = start; i < 5; i++) { buf[len] = letters[i]; combos(i + 1, len + 1, k); }
+}
+
+int main(void) {
+    printf("subsets by bits:     ");
+    for (int mask = 0; mask < (1 << n); mask++) {
+        printf(" {");
+        for (int j = 0; j < n; j++) if (mask >> j & 1) printf("%c", items[j]);
+        printf("}");
+    }
+    printf("\nsubsets by recursion:");
+    subsets_rec(0, 0);
+    printf("\npermutations:");
+    perms(0);
+    printf("\nchoose 3 of ABCDE:");
+    combos(0, 0, 3);
+    printf("  (%d)\n", count);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <functional>
+#include <string>
+using namespace std;
+
+int main() {
+    string items = "abc";
+    int n = items.size();
+    printf("subsets by bits:     ");
+    for (int mask = 0; mask < (1 << n); mask++) {
+        string s;
+        for (int j = 0; j < n; j++) if (mask >> j & 1) s += items[j];
+        printf(" {%s}", s.c_str());
+    }
+
+    printf("\nsubsets by recursion:");
+    string cur;
+    function<void(int)> rec = [&](int i) {
+        if (i == n) { printf(" {%s}", cur.c_str()); return; }
+        cur.push_back(items[i]); rec(i + 1); cur.pop_back();   // take it
+        rec(i + 1);                                            // leave it
+    };
+    rec(0);
+
+    printf("\npermutations:");
+    string p = items;                                          // sorted, so next_permutation lists them all in order
+    do printf(" %s", p.c_str()); while (next_permutation(p.begin(), p.end()));
+
+    printf("\nchoose 3 of ABCDE:");
+    string letters = "ABCDE", pick;
+    int count = 0;
+    function<void(int)> combos = [&](int start) {
+        if (pick.size() == 3) { printf(" %s", pick.c_str()); count++; return; }
+        for (int i = start; i < 5; i++) { pick.push_back(letters[i]); combos(i + 1); pick.pop_back(); }
+    };
+    combos(0);
+    printf("  (%d)\n", count);
+}
+```
+
+```python
+from itertools import combinations, permutations
+
+items = "abc"
+n = len(items)
+
+print("subsets by bits:     ", *("{" + "".join(items[j] for j in range(n) if mask >> j & 1) + "}" for mask in range(1 << n)))
+
+out = []
+
+
+def subsets_rec(i, cur):
+    if i == n:
+        out.append("{" + cur + "}")
+        return
+    subsets_rec(i + 1, cur + items[i])    # take item i
+    subsets_rec(i + 1, cur)               # leave it
+
+
+subsets_rec(0, "")
+print("subsets by recursion:", *out)
+
+perms, used = [], [False] * n
+
+
+def build(cur):
+    if len(cur) == n:
+        perms.append(cur)
+        return
+    for i in range(n):
+        if not used[i]:
+            used[i] = True                # choose
+            build(cur + items[i])         # explore
+            used[i] = False               # un-choose
+
+
+build("")
+print("permutations:", *perms)
+assert perms == ["".join(p) for p in permutations(items)]   # the library agrees
+
+picks = ["".join(c) for c in combinations("ABCDE", 3)]
+print("choose 3 of ABCDE:", *picks, f" ({len(picks)})")
+```
+
+```text
+subsets by bits:      {} {a} {b} {ab} {c} {ac} {bc} {abc}
+subsets by recursion: {abc} {ab} {ac} {a} {bc} {b} {c} {}
+permutations: abc acb bac bca cab cba
+choose 3 of ABCDE: ABC ABD ABE ACD ACE ADE BCD BCE BDE CDE  (10)
+```
+
+</Code>
+
+Python's `itertools` has `permutations`, `combinations` and `product` built in, and C++ has `next_permutation`. Writing them yourself once is worth it: the same recursion shape solves problems no library covers.
+
+<Code title="2. Counting the cost: 2²⁰ subsets in about a second">
+
+```c
+#include <stdio.h>
+
+int a[20] = {3, 34, 4, 12, 5, 2, 7, 19, 8, 1, 15, 22, 6, 9, 11, 13, 17, 10, 14, 16};
+int sum[1 << 20];
+
+int main(void) {
+    long long two = 1, fact = 1;
+    for (int n = 1; n <= 20; n++) {
+        two *= 2; fact *= n;
+        if (n % 5 == 0) printf("n = %2d: 2^n = %8lld subsets, n! = %20lld orderings\n", n, two, fact);
+    }
+    int n = 20, target = 50, hits = 0;
+    for (int mask = 1; mask < (1 << n); mask++) {
+        int low = __builtin_ctz(mask);                    // lowest set bit
+        sum[mask] = sum[mask & (mask - 1)] + a[low];      // reuse the sum without that bit
+        if (sum[mask] == target) hits++;
+    }
+    printf("%d of the %d subsets of the 20 numbers add up to %d\n", hits, 1 << n, target);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+int main() {
+    long long two = 1, fact = 1;
+    for (int n = 1; n <= 20; n++) {
+        two *= 2; fact *= n;
+        if (n % 5 == 0) printf("n = %2d: 2^n = %8lld subsets, n! = %20lld orderings\n", n, two, fact);
+    }
+    vector<int> a{3, 34, 4, 12, 5, 2, 7, 19, 8, 1, 15, 22, 6, 9, 11, 13, 17, 10, 14, 16};
+    int n = a.size(), target = 50, hits = 0;
+    vector<int> sum(1 << n);
+    for (int mask = 1; mask < (1 << n); mask++) {
+        sum[mask] = sum[mask & (mask - 1)] + a[__builtin_ctz(mask)];
+        if (sum[mask] == target) hits++;
+    }
+    printf("%d of the %d subsets of the 20 numbers add up to %d\n", hits, 1 << n, target);
+}
+```
+
+```python
+two = fact = 1
+for n in range(1, 21):
+    two *= 2
+    fact *= n
+    if n % 5 == 0:
+        print(f"n = {n:2d}: 2^n = {two:8d} subsets, n! = {fact:20d} orderings")
+
+a = [3, 34, 4, 12, 5, 2, 7, 19, 8, 1, 15, 22, 6, 9, 11, 13, 17, 10, 14, 16]
+n, target = len(a), 50
+total = [0] * (1 << n)
+hits = 0
+for mask in range(1, 1 << n):
+    low = (mask & -mask).bit_length() - 1    # lowest set bit
+    total[mask] = total[mask & (mask - 1)] + a[low]   # reuse the sum without that bit
+    if total[mask] == target:
+        hits += 1
+print(f"{hits} of the {1 << n} subsets of the 20 numbers add up to {target}")
+```
+
+```text
+n =  5: 2^n =       32 subsets, n! =                  120 orderings
+n = 10: 2^n =     1024 subsets, n! =              3628800 orderings
+n = 15: 2^n =    32768 subsets, n! =        1307674368000 orderings
+n = 20: 2^n =  1048576 subsets, n! =  2432902008176640000 orderings
+1637 of the 1048576 subsets of the 20 numbers add up to 50
+```
+
+</Code>
+
+Each subset's sum is built from a smaller subset's sum in one step, so the whole job is about a million additions rather than twenty million. Python still takes about a second; C does it in a few milliseconds.
+
+## <span class="sec-tag">Costs at a glance</span>How fast the counts grow
+
+| *n* | 2*ⁿ* | *n*! |
+|---|---|---|
+| 5 | 32 | 120 |
+| 10 | 1 024 | 3 628 800 |
+| 15 | 32 768 | 1.3 × 10¹² |
+| 20 | 1 048 576 | 2.4 × 10¹⁸ |
+| 30 | 1.07 × 10⁹ | 2.7 × 10³² |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="Every subset">
+
+Write `subsets(items)` returning a list of every subset of the list `items`, each subset as a list that keeps the items in their original order. Any order of the subsets themselves is fine.
+
+```python
+def subsets(items):
+    out = [[]]
+    for i in range(len(items)):
+        for j in range(i + 1, len(items) + 1):
+            out.append(items[i:j])
+    return out
+```
+
+```python
+subsets([1, 2]) ~~> [[], [1], [2], [1, 2]]
+subsets([]) ~~> [[]]
+subsets(["a", "b", "c"]) ~~> [[], ["a"], ["b"], ["c"], ["a", "b"], ["a", "c"], ["b", "c"], ["a", "b", "c"]]
+len(subsets(list(range(10)))) ==> 1024
+```
+
+<details>
+<summary>Solution</summary>
+
+Loop over masks from 0 to 2*ⁿ* − 1 and take the items whose bits are set. The starter only produces slices (runs of neighbouring items), so it never makes ["a", "c"].
+
+<Code title="Every subset: solution">
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    const char *items[] = {"a", "b", "c"};
+    int n = 3;
+    for (int mask = 0; mask < (1 << n); mask++) {
+        printf("[");
+        for (int j = 0, first = 1; j < n; j++) if (mask >> j & 1) { printf(first ? "%s" : " %s", items[j]); first = 0; }
+        printf("] ");
+    }
+    printf("\n");
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <string>
+#include <vector>
+using namespace std;
+
+vector<vector<string>> subsets(const vector<string>& items) {
+    int n = items.size();
+    vector<vector<string>> out;
+    for (int mask = 0; mask < (1 << n); mask++) {
+        vector<string> s;
+        for (int j = 0; j < n; j++) if (mask >> j & 1) s.push_back(items[j]);
+        out.push_back(s);
+    }
+    return out;
+}
+
+int main() {
+    for (auto& s : subsets({"a", "b", "c"})) {
+        printf("[");
+        for (size_t i = 0; i < s.size(); i++) printf(i ? " %s" : "%s", s[i].c_str());
+        printf("] ");
+    }
+    printf("\n");
+}
+```
+
+```python
+def subsets(items):
+    n = len(items)
+    return [[items[j] for j in range(n) if mask >> j & 1] for mask in range(1 << n)]
+
+
+for s in subsets(["a", "b", "c"]):
+    print("[" + " ".join(s) + "]", end=" ")
+print()
+```
+
+```text
+[] [a] [b] [a b] [c] [a c] [b c] [a b c] 
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="Arrangements without repeats">
+
+Write `arrangements(word)` returning a sorted list of every distinct rearrangement of the letters of `word`. Repeated letters mean some rearrangements look the same; list each only once.
+
+```python
+from itertools import permutations
+
+def arrangements(word):
+    return sorted("".join(p) for p in permutations(word))
+```
+
+```python
+arrangements("abc") ==> ["abc", "acb", "bac", "bca", "cab", "cba"]
+arrangements("aab") ==> ["aab", "aba", "baa"]
+arrangements("zz") ==> ["zz"]
+arrangements("") ==> [""]
+len(arrangements("aabbcc")) ==> 90
+arrangements("tot") ==> ["ott", "tot", "tto"]
+```
+
+<details>
+<summary>Solution</summary>
+
+Sort the letters, then build arrangements letter by letter, and at each position skip a letter that equals the previous one when that previous copy is unused. This makes identical letters always appear in the same relative order, so each arrangement is built once. (Collecting into a set also works, but wastes time making the duplicates first.) The starter makes every ordering, duplicates included.
+
+<Code title="Arrangements without repeats: solution">
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+char w[16], buf[16];
+int n, used[16];
+
+void build(int pos) {
+    if (pos == n) { buf[n] = 0; printf("%s ", buf); return; }
+    for (int i = 0; i < n; i++) {
+        if (used[i] || (i > 0 && w[i] == w[i - 1] && !used[i - 1])) continue;   // same letter: use copies in order
+        used[i] = 1; buf[pos] = w[i];
+        build(pos + 1);
+        used[i] = 0;
+    }
+}
+
+int main(void) {
+    strcpy(w, "aab");                                   // already sorted
+    n = strlen(w);
+    build(0);
+    printf("\n");
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <string>
+#include <vector>
+using namespace std;
+
+vector<string> arrangements(string w) {
+    sort(w.begin(), w.end());
+    vector<string> out;
+    do out.push_back(w); while (next_permutation(w.begin(), w.end()));   // skips repeats by itself
+    return out;
+}
+
+int main() {
+    for (auto& s : arrangements("aab")) printf("%s ", s.c_str());
+    printf("\n");
+}
+```
+
+```python
+def arrangements(word):
+    w = sorted(word)
+    n, used, out = len(w), [False] * len(w), []
+
+    def build(cur):
+        if len(cur) == n:
+            out.append(cur)
+            return
+        for i in range(n):
+            if used[i] or (i > 0 and w[i] == w[i - 1] and not used[i - 1]):
+                continue                  # same letter: use the copies in order
+            used[i] = True
+            build(cur + w[i])
+            used[i] = False
+
+    build("")
+    return out
+
+
+print(*arrangements("aab"), "")
+```
+
+```text
+aab aba baa 
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Closest subset sum">
+
+Write `closest(nums, target)` returning the smallest possible |sum − target| over all subsets of `nums` (the empty subset counts, with sum 0). There are at most 20 numbers.
+
+```python
+def closest(nums, target):
+    total = 0
+    for x in sorted(nums, reverse=True):
+        if total + x <= target:
+            total += x
+    return abs(target - total)
+```
+
+```python
+closest([5, 9, 13], 21) ==> 1
+closest([3, 34, 4, 12, 5, 2], 9) ==> 0
+closest([7, 7, 7], 15) ==> 1
+closest([1], 100) ==> 99
+closest([10, 20, 30], 0) ==> 0
+closest([8, 6, 5], 11) ==> 0
+closest([2, 3, 9, 12], 20) ==> 1
+```
+
+<details>
+<summary>Solution</summary>
+
+Try all 2*ⁿ* subsets (fine for *n* ≤ 20) and keep the best difference, going over the target as well as under. The starter is greedy: it grabs the largest numbers that still fit, so it never considers 6 + 5 = 11 once 8 is taken, and never goes over the target.
+
+<Code title="Closest subset sum: solution">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+int main(void) {
+    int nums[] = {8, 6, 5}, n = 3, target = 11, best = -1;
+    for (int mask = 0; mask < (1 << n); mask++) {
+        int s = 0;
+        for (int j = 0; j < n; j++) if (mask >> j & 1) s += nums[j];
+        int d = abs(s - target);
+        if (best < 0 || d < best) best = d;
+    }
+    printf("%d\n", best);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <cstdlib>
+#include <vector>
+using namespace std;
+
+int closest(const vector<int>& nums, int target) {
+    int n = nums.size(), best = abs(target);
+    vector<int> sum(1 << n);
+    for (int mask = 1; mask < (1 << n); mask++) {
+        sum[mask] = sum[mask & (mask - 1)] + nums[__builtin_ctz(mask)];
+        best = min(best, abs(sum[mask] - target));
+    }
+    return best;
+}
+
+int main() { printf("%d\n", closest({8, 6, 5}, 11)); }
+```
+
+```python
+def closest(nums, target):
+    n = len(nums)
+    total = [0] * (1 << n)
+    best = abs(target)                    # the empty subset
+    for mask in range(1, 1 << n):
+        low = (mask & -mask).bit_length() - 1
+        total[mask] = total[mask & (mask - 1)] + nums[low]
+        best = min(best, abs(total[mask] - target))
+    return best
+
+
+print(closest([8, 6, 5], 11))
+```
+
+```text
+0
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'How many subsets does a set of 20 items have?', o:['20','400','about a million (2²⁰)','20!'], a:2, w:'Two choices per item: 2²⁰ = 1 048 576.'},
+{q:'For which n is listing all n! orderings reasonable in C?', o:['n = 10','n = 20','n = 30','any n'], a:0, w:'10! is about 3.6 million; 20! is about 2.4 × 10¹⁸.'},
+{q:'Mask 6 (binary 110) over items [a, b, c] means', o:['{a, b}','{b, c}','{a, c}','{c}'], a:1, w:'Bits 1 and 2 are set: items b and c.'},
+{q:'In the combinations generator, why does the loop start at "start" rather than 0?', o:['for speed only','so each set is produced once, in increasing order','to allow repeats','it must start at 0'], a:1, w:'Otherwise {A, B} and {B, A} both appear.'},
+{q:'Meet in the middle makes 40 items feasible because', o:['it uses a heap','2 × 2²⁰ is far smaller than 2⁴⁰','it is greedy','it skips subsets'], a:1, w:'Two lists of a million instead of a trillion subsets.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Gray code.** List all subsets so that each one differs from the previous by exactly one item. How do you get the mask for step *i*?
+
+<details>
+<summary>Answer</summary>
+
+Use `i ^ (i >> 1)`. Consecutive values of this "Gray code" differ in exactly one bit, so each step adds or removes a single item, which lets you update a running sum in O(1) instead of recomputing it.
+
+</details>
+
+**2. Next arrangement.** Describe how `next_permutation` finds the next ordering in dictionary order without generating all of them.
+
+<details>
+<summary>Answer</summary>
+
+From the right, find the first position *i* with a[*i*] < a[*i* + 1]. If none, this is the last ordering. Otherwise find the rightmost a[*j*] > a[*i*], swap them, and reverse everything after position *i*. Each call is O(*n*), and it handles repeated letters correctly.
+
+</details>
+
+**3. Is brute force enough?** Inputs: 18 tasks, pick any group of them to maximise score, under a time limit of 1 second in Python. Yes or no, and why?
+
+<details>
+<summary>Answer</summary>
+
+Yes, probably. 2¹⁸ ≈ 262 000 groups; if scoring a group is O(1) with the incremental trick, that's well under a second even in Python. If scoring a group costs O(18) each time, it's about 4.7 million steps, still roughly a second. Count first; then decide.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+Complete search tries everything. Backtracking tries everything *that could still work*: it builds an answer step by step and abandons a partial answer the moment it breaks a rule. That's how N-queens and Sudoku solvers finish in a blink.

@@ -1,0 +1,831 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Divide and conquer"
+module: g3
+meta: about 50 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "Split the problem into smaller pieces of the same kind, solve each piece the same way, and combine the answers. You've met this already in merge sort and binary search. This stop makes the pattern a tool you can reach for: raising a number to a huge power in about 60 multiplications, multiplying long numbers faster than the school method, and finding the closest two of a million points without comparing every pair. The whole art is in making the combine step cheap."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>Split, solve, combine
+
+<Fig name="g3-closest" wide caption="Finding the closest pair of points. Split the points by a vertical line and solve each half recursively: the best pairs inside the halves are 78 apart (left) and 94 apart (right). A closer pair would have to cross the line, so its points must lie within 78 of it. Checking only that thin strip finds the true answer, a pair 40 apart that crosses the line." />
+
+Three ideas carry this stop:
+
+1. **Three steps every time.** Divide the input (often in half), conquer each part by recursion, combine the partial answers. A tiny input is solved directly.
+2. **The cost is set by the combine step.** If you split into 2 halves and combine in O(*n*), the total is O(*n* log *n*): log *n* levels, each doing O(*n*) work, as in merge sort. Combine in O(1) and halve once per level (binary search, fast power) and it's O(log *n*).
+3. **Fewer subproblems beat smaller ones.** Karatsuba multiplies two *n*-digit numbers with 3 half-size multiplications instead of 4. That small change turns O(*n*²) into O(*n*^1.585).
+
+## <span class="sec-tag">The idea</span>Four classic divide-and-conquer algorithms
+
+### Fast exponentiation
+
+*aᵇ* = (*a*^(*b*/2))² when *b* is even, and *a* × *a*^(*b* − 1) when it's odd. Or, without recursion, read *b* in binary and keep squaring *a*. Either way, about 2 log₂ *b* multiplications: 3 to the power 10¹⁸ takes 83.
+
+### Karatsuba multiplication
+
+Split each number into a high and low half: *x* = *x*₁·*B* + *x*₀, *y* = *y*₁·*B* + *y*₀. Then
+
+```text
+z2 = x1 · y1
+z0 = x0 · y0
+z1 = (x0 + x1) · (y0 + y1) − z2 − z0        # one multiplication instead of two
+x · y = z2 · B² + z1 · B + z0
+```
+
+### Maximum subarray
+
+The best run of neighbouring numbers is entirely in the left half, entirely in the right half, or crosses the middle. The crossing one is the best suffix of the left plus the best prefix of the right, found in O(*n*). Total O(*n* log *n*). (Kadane's O(*n*) scan from the DP line is faster, but the divide-and-conquer view generalises to segment trees.)
+
+### Closest pair of points
+
+Sort by *x*, split at the middle, solve each half, and let *d* be the smaller answer. Only points within *d* of the split line can do better. Sort that strip by *y*; each point needs comparing only with the next few points above it (at most 7, by a packing argument), so the combine step is O(*n* log *n*) or O(*n*), and the whole is O(*n* log² *n*) or O(*n* log *n*).
+
+<Callout kind="core" title="The master theorem, in one line">
+If a problem of size n makes a calls on size n/b and does O(n^d) extra work: when a < b^d the extra work dominates, O(n^d); when a = b^d every level costs the same, O(n^d log n); when a > b^d the leaves dominate, O(n^(log_b a)). Merge sort: a = 2, b = 2, d = 1, so O(n log n). Karatsuba: a = 3, b = 2, d = 1, so O(n^1.585).
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Powers by repeated squaring
+
+<Viz kind="fast-power" args="3 13 1000" caption="The exponent is read in binary from its lowest bit. The current power is squared at every step, and multiplied into the result where the bit is 1. Try a huge exponent such as 2 1000000000 97 and count the multiplications." />
+
+## <span class="sec-tag">The code</span>Powers, products and points
+
+<Code title="1. Fast exponentiation and Karatsuba multiplication">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+long long mults = 0;
+
+long long power_mod(long long a, long long b, long long m) {
+    long long r = 1 % m;
+    a %= m;
+    while (b) {
+        if (b & 1) { r = r * a % m; mults++; }          // this bit is set: multiply it in
+        b >>= 1;
+        if (b) { a = a * a % m; mults++; }               // square for the next bit
+    }
+    return r;
+}
+
+long long digit_mults = 0;
+void karatsuba(const long long *x, const long long *y, int n, long long *out) {   // out has 2n slots
+    memset(out, 0, sizeof(long long) * 2 * n);
+    if (n == 1) { out[0] = x[0] * y[0]; digit_mults++; return; }
+    int h = n / 2;
+    long long *z0 = malloc(sizeof(long long) * n), *z2 = malloc(sizeof(long long) * n), *z1 = malloc(sizeof(long long) * n);
+    long long *sx = malloc(sizeof(long long) * h), *sy = malloc(sizeof(long long) * h);
+    karatsuba(x, y, h, z0);                              // low halves
+    karatsuba(x + h, y + h, h, z2);                      // high halves
+    for (int i = 0; i < h; i++) { sx[i] = x[i] + x[i + h]; sy[i] = y[i] + y[i + h]; }
+    karatsuba(sx, sy, h, z1);                            // (x0 + x1)(y0 + y1)
+    for (int i = 0; i < n; i++) {
+        out[i] += z0[i];
+        out[i + n] += z2[i];
+        out[i + h] += z1[i] - z0[i] - z2[i];
+    }
+    free(z0); free(z1); free(z2); free(sx); free(sy);
+}
+
+void print_number(long long *d, int len) {               // d is little-endian base 10, not yet carried
+    long long carry = 0;
+    char s[300];
+    int k = 0;
+    for (int i = 0; i < len; i++) { long long v = d[i] + carry; s[k++] = '0' + v % 10; carry = v / 10; }
+    while (carry) { s[k++] = '0' + carry % 10; carry /= 10; }
+    while (k > 1 && s[k - 1] == '0') k--;
+    while (k) putchar(s[--k]);
+    putchar('\n');
+}
+
+int main(void) {
+    long long r = power_mod(3, 1000000000000000000LL, 1000000007);
+    printf("3^(10^18) mod 1000000007 = %lld using %lld multiplications\n", r, mults);
+
+    const char *X = "3141592653589793238462643383279502884197169399375105820974944592";
+    const char *Y = "2718281828459045235360287471352662497757247093699959574966967627";
+    int n = 64;
+    long long x[64], y[64], school[128] = {0}, kara[128];
+    for (int i = 0; i < n; i++) { x[i] = X[n - 1 - i] - '0'; y[i] = Y[n - 1 - i] - '0'; }
+    long long school_mults = 0;
+    for (int i = 0; i < n; i++) for (int j = 0; j < n; j++) { school[i + j] += x[i] * y[j]; school_mults++; }
+    karatsuba(x, y, n, kara);
+    printf("schoolbook: %lld digit multiplications\nKaratsuba:  %lld digit multiplications\nproduct: ", school_mults, digit_mults);
+    print_number(kara, 2 * n);
+    int same = 1;
+    long long c1 = 0, c2 = 0;
+    for (int i = 0; i < 2 * n; i++) { long long a = school[i] + c1, b = kara[i] + c2; if (a % 10 != b % 10) same = 0; c1 = a / 10; c2 = b / 10; }
+    printf("same as the schoolbook answer: %s\n", same ? "yes" : "no");
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <string>
+#include <vector>
+using namespace std;
+using V = vector<long long>;
+
+long long mults = 0, digit_mults = 0;
+
+long long power_mod(long long a, long long b, long long m) {
+    long long r = 1 % m;
+    a %= m;
+    while (b) {
+        if (b & 1) { r = r * a % m; mults++; }
+        b >>= 1;
+        if (b) { a = a * a % m; mults++; }
+    }
+    return r;
+}
+
+V karatsuba(const V& x, const V& y) {                    // little-endian digits, size a power of 2
+    int n = x.size();
+    V out(2 * n);
+    if (n == 1) { out[0] = x[0] * y[0]; digit_mults++; return out; }
+    int h = n / 2;
+    V x0(x.begin(), x.begin() + h), x1(x.begin() + h, x.end()), y0(y.begin(), y.begin() + h), y1(y.begin() + h, y.end());
+    V z0 = karatsuba(x0, y0), z2 = karatsuba(x1, y1), sx(h), sy(h);
+    for (int i = 0; i < h; i++) { sx[i] = x0[i] + x1[i]; sy[i] = y0[i] + y1[i]; }
+    V z1 = karatsuba(sx, sy);
+    for (int i = 0; i < n; i++) { out[i] += z0[i]; out[i + n] += z2[i]; out[i + h] += z1[i] - z0[i] - z2[i]; }
+    return out;
+}
+
+string digits(const V& d) {
+    string s;
+    long long carry = 0;
+    for (long long v : d) { v += carry; s += char('0' + v % 10); carry = v / 10; }
+    while (carry) { s += char('0' + carry % 10); carry /= 10; }
+    while (s.size() > 1 && s.back() == '0') s.pop_back();
+    return string(s.rbegin(), s.rend());
+}
+
+int main() {
+    long long r = power_mod(3, 1000000000000000000LL, 1000000007);
+    printf("3^(10^18) mod 1000000007 = %lld using %lld multiplications\n", r, mults);
+    string X = "3141592653589793238462643383279502884197169399375105820974944592";
+    string Y = "2718281828459045235360287471352662497757247093699959574966967627";
+    int n = X.size();
+    V x(n), y(n), school(2 * n);
+    for (int i = 0; i < n; i++) { x[i] = X[n - 1 - i] - '0'; y[i] = Y[n - 1 - i] - '0'; }
+    long long school_mults = 0;
+    for (int i = 0; i < n; i++) for (int j = 0; j < n; j++) { school[i + j] += x[i] * y[j]; school_mults++; }
+    V k = karatsuba(x, y);
+    printf("schoolbook: %lld digit multiplications\nKaratsuba:  %lld digit multiplications\nproduct: %s\n", school_mults, digit_mults, digits(k).c_str());
+    printf("same as the schoolbook answer: %s\n", digits(k) == digits(school) ? "yes" : "no");
+}
+```
+
+```python
+def power_mod(a, b, m):
+    global mults
+    r, a = 1 % m, a % m
+    while b:
+        if b & 1:                         # this bit is set: multiply it in
+            r = r * a % m
+            mults += 1
+        b >>= 1
+        if b:                             # square for the next bit
+            a = a * a % m
+            mults += 1
+    return r
+
+
+def karatsuba(x, y):                      # little-endian digit lists, length a power of 2
+    global digit_mults
+    n = len(x)
+    if n == 1:
+        digit_mults += 1
+        return [x[0] * y[0], 0]
+    h = n // 2
+    x0, x1, y0, y1 = x[:h], x[h:], y[:h], y[h:]
+    z0, z2 = karatsuba(x0, y0), karatsuba(x1, y1)
+    z1 = karatsuba([a + b for a, b in zip(x0, x1)], [a + b for a, b in zip(y0, y1)])
+    out = [0] * (2 * n)
+    for i in range(n):
+        out[i] += z0[i]
+        out[i + n] += z2[i]
+        out[i + h] += z1[i] - z0[i] - z2[i]
+    return out
+
+
+def digits(d):
+    carry, s = 0, []
+    for v in d:
+        v += carry
+        s.append(v % 10)
+        carry = v // 10
+    while carry:
+        s.append(carry % 10)
+        carry //= 10
+    while len(s) > 1 and s[-1] == 0:
+        s.pop()
+    return "".join(map(str, reversed(s)))
+
+
+mults = digit_mults = 0
+print(f"3^(10^18) mod 1000000007 = {power_mod(3, 10**18, 1000000007)} using {mults} multiplications")
+X = "3141592653589793238462643383279502884197169399375105820974944592"
+Y = "2718281828459045235360287471352662497757247093699959574966967627"
+x, y = [int(c) for c in reversed(X)], [int(c) for c in reversed(Y)]
+school = [0] * 128
+for i in range(64):
+    for j in range(64):
+        school[i + j] += x[i] * y[j]
+k = karatsuba(x, y)
+print(f"schoolbook: {64 * 64} digit multiplications")
+print(f"Karatsuba:  {digit_mults} digit multiplications")
+print("product:", digits(k))
+print("same as the schoolbook answer:", "yes" if digits(k) == digits(school) == str(int(X) * int(Y)) else "no")
+```
+
+```text
+3^(10^18) mod 1000000007 = 246336683 using 83 multiplications
+schoolbook: 4096 digit multiplications
+Karatsuba:  729 digit multiplications
+product: 8539734222673567065463550869546574495034888535765114961879601127067743044893204848617875072216249073013374895871952806582723184
+same as the schoolbook answer: yes
+```
+
+</Code>
+
+Karatsuba needs 3⁶ = 729 single-digit multiplications for 64-digit numbers against 64² = 4 096. Real libraries use bigger chunks than single digits, and switch to even faster FFT-based methods for numbers with tens of thousands of digits.
+
+<Code title="2. The closest pair of 1000 points">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+typedef struct { long long x, y; } Pt;
+long long checks = 0;
+
+long long dist2(Pt a, Pt b) { checks++; return (a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y); }
+int by_x(const void *a, const void *b) { const Pt *p = a, *q = b; return p->x != q->x ? (p->x > q->x) - (p->x < q->x) : (p->y > q->y) - (p->y < q->y); }
+int by_y(const void *a, const void *b) { const Pt *p = a, *q = b; return p->y != q->y ? (p->y > q->y) - (p->y < q->y) : (p->x > q->x) - (p->x < q->x); }
+
+Pt bestA, bestB;
+long long closest(Pt *p, int n) {                        // p is sorted by x
+    long long best = -1;
+    if (n <= 3) {
+        for (int i = 0; i < n; i++)
+            for (int j = i + 1; j < n; j++) {
+                long long d = dist2(p[i], p[j]);
+                if (best < 0 || d < best) best = d;
+            }
+        return best;
+    }
+    int mid = n / 2;
+    long long midx = p[mid].x, l = closest(p, mid), r = closest(p + mid, n - mid);
+    best = l <= r ? l : r;
+    Pt *strip = malloc(sizeof(Pt) * n);
+    int k = 0;
+    for (int i = 0; i < n; i++) if ((p[i].x - midx) * (p[i].x - midx) < best) strip[k++] = p[i];   // only near the line
+    qsort(strip, k, sizeof(Pt), by_y);
+    for (int i = 0; i < k; i++)
+        for (int j = i + 1; j < k && (strip[j].y - strip[i].y) * (strip[j].y - strip[i].y) < best; j++) {
+            long long d = dist2(strip[i], strip[j]);
+            if (d < best) best = d;
+        }
+    free(strip);
+    return best;
+}
+
+int main(void) {
+    int n = 1000;
+    Pt p[1000];
+    unsigned long long s = 12345;                        // the same pseudo-random points in every language
+    for (int i = 0; i < n; i++) {
+        s = (s * 1103515245ULL + 12345) % 2147483648ULL; p[i].x = s % 100000;
+        s = (s * 1103515245ULL + 12345) % 2147483648ULL; p[i].y = s % 100000;
+    }
+    long long brute = -1;
+    int bi = 0, bj = 0;
+    for (int i = 0; i < n; i++)
+        for (int j = i + 1; j < n; j++) {
+            long long d = dist2(p[i], p[j]);
+            if (brute < 0 || d < brute) { brute = d; bi = i; bj = j; }
+        }
+    printf("every pair:         %lld distance checks, best squared distance %lld\n", checks, brute);
+    Pt a = p[bi], b = p[bj];
+    if (by_x(&a, &b) > 0) { Pt t = a; a = b; b = t; }
+    checks = 0;
+    qsort(p, n, sizeof(Pt), by_x);
+    long long dc = closest(p, n);
+    printf("divide and conquer: %lld distance checks, best squared distance %lld\n", checks, dc);
+    printf("the pair: (%lld, %lld) and (%lld, %lld)\n", a.x, a.y, b.x, b.y);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <utility>
+#include <vector>
+using namespace std;
+using Pt = pair<long long, long long>;
+
+long long checks = 0;
+long long dist2(const Pt& a, const Pt& b) { checks++; long long dx = a.first - b.first, dy = a.second - b.second; return dx * dx + dy * dy; }
+
+long long closest(vector<Pt>::iterator lo, vector<Pt>::iterator hi) {   // sorted by x
+    int n = hi - lo;
+    long long best = -1;
+    if (n <= 3) {
+        for (auto i = lo; i != hi; ++i)
+            for (auto j = i + 1; j != hi; ++j) { long long d = dist2(*i, *j); if (best < 0 || d < best) best = d; }
+        return best;
+    }
+    auto mid = lo + n / 2;
+    long long midx = mid->first, l = closest(lo, mid), r = closest(mid, hi);
+    best = min(l, r);
+    vector<Pt> strip;
+    for (auto i = lo; i != hi; ++i) if ((i->first - midx) * (i->first - midx) < best) strip.push_back(*i);
+    sort(strip.begin(), strip.end(), [](const Pt& a, const Pt& b) { return make_pair(a.second, a.first) < make_pair(b.second, b.first); });
+    for (size_t i = 0; i < strip.size(); i++)
+        for (size_t j = i + 1; j < strip.size() && (strip[j].second - strip[i].second) * (strip[j].second - strip[i].second) < best; j++)
+            best = min(best, dist2(strip[i], strip[j]));
+    return best;
+}
+
+int main() {
+    int n = 1000;
+    vector<Pt> p(n);
+    unsigned long long s = 12345;
+    for (auto& q : p) {
+        s = (s * 1103515245ULL + 12345) % 2147483648ULL; q.first = s % 100000;
+        s = (s * 1103515245ULL + 12345) % 2147483648ULL; q.second = s % 100000;
+    }
+    long long brute = -1;
+    Pt a, b;
+    for (int i = 0; i < n; i++)
+        for (int j = i + 1; j < n; j++) { long long d = dist2(p[i], p[j]); if (brute < 0 || d < brute) { brute = d; a = p[i]; b = p[j]; } }
+    printf("every pair:         %lld distance checks, best squared distance %lld\n", checks, brute);
+    if (b < a) swap(a, b);
+    checks = 0;
+    sort(p.begin(), p.end());
+    long long dc = closest(p.begin(), p.end());
+    printf("divide and conquer: %lld distance checks, best squared distance %lld\n", checks, dc);
+    printf("the pair: (%lld, %lld) and (%lld, %lld)\n", a.first, a.second, b.first, b.second);
+}
+```
+
+```python
+checks = 0
+
+
+def dist2(a, b):
+    global checks
+    checks += 1
+    return (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2
+
+
+def closest(p):                           # p is sorted by x
+    n = len(p)
+    if n <= 3:
+        return min(dist2(p[i], p[j]) for i in range(n) for j in range(i + 1, n))
+    mid = n // 2
+    midx = p[mid][0]
+    best = min(closest(p[:mid]), closest(p[mid:]))
+    strip = sorted((q for q in p if (q[0] - midx) ** 2 < best), key=lambda q: (q[1], q[0]))   # only near the line
+    for i in range(len(strip)):
+        for j in range(i + 1, len(strip)):
+            if (strip[j][1] - strip[i][1]) ** 2 >= best:
+                break                     # everything further up is too far
+            best = min(best, dist2(strip[i], strip[j]))
+    return best
+
+
+s, pts = 12345, []                        # the same pseudo-random points in every language
+for _ in range(1000):
+    s = (s * 1103515245 + 12345) % 2147483648
+    x = s % 100000
+    s = (s * 1103515245 + 12345) % 2147483648
+    pts.append((x, s % 100000))
+
+brute, pair = None, None
+for i in range(len(pts)):
+    for j in range(i + 1, len(pts)):
+        d = dist2(pts[i], pts[j])
+        if brute is None or d < brute:
+            brute, pair = d, sorted([pts[i], pts[j]])
+print(f"every pair:         {checks} distance checks, best squared distance {brute}")
+checks = 0
+dc = closest(sorted(pts))
+print(f"divide and conquer: {checks} distance checks, best squared distance {dc}")
+print(f"the pair: ({pair[0][0]}, {pair[0][1]}) and ({pair[1][0]}, {pair[1][1]})")
+```
+
+```text
+every pair:         499500 distance checks, best squared distance 3240
+divide and conquer: 1125 distance checks, best squared distance 3240
+the pair: (78834, 20387) and (78852, 20333)
+```
+
+</Code>
+
+Squared distances keep everything in whole numbers, so there's no rounding to worry about; take a square root only if you need the actual distance (here √3240 ≈ 56.9).
+
+## <span class="sec-tag">Costs at a glance</span>What the combine step costs
+
+| Algorithm | Recurrence | Time |
+|---|---|---|
+| Binary search | T(n) = T(n/2) + O(1) | O(log *n*) |
+| Fast power | T(b) = T(b/2) + O(1) | O(log *b*) multiplications |
+| Merge sort, max subarray | T(n) = 2T(n/2) + O(n) | O(*n* log *n*) |
+| Closest pair (re-sorting the strip) | T(n) = 2T(n/2) + O(n log n) | O(*n* log² *n*) |
+| Karatsuba | T(n) = 3T(n/2) + O(n) | O(*n*^1.585) |
+| Schoolbook multiplication | | O(*n*²) |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="Best run of numbers">
+
+Write `best_run(nums)` returning the largest sum of a non-empty run of neighbouring numbers in `nums`.
+
+```python
+def best_run(nums):
+    total = sum(x for x in nums if x > 0)
+    return total if total > 0 else 0
+```
+
+```python
+best_run([-2, 1, -3, 4, -1, 2, 1, -5, 4]) ==> 6
+best_run([5]) ==> 5
+best_run([-3, -1, -2]) ==> -1
+best_run([2, -1, 2]) ==> 3
+best_run([3, -10, 4, -1, 5]) ==> 8
+best_run([-1]) ==> -1
+```
+
+<details>
+<summary>Solution</summary>
+
+Divide and conquer: the best run is in the left half, in the right half, or crosses the middle (best suffix of the left plus best prefix of the right). The starter adds up every positive number, even ones that aren't next to each other, and returns 0 when all numbers are negative although the run must contain at least one.
+
+<Code title="Best run of numbers: solution">
+
+```c
+#include <stdio.h>
+
+int a[] = {3, -10, 4, -1, 5};
+long long best(int lo, int hi) {                        // inclusive range
+    if (lo == hi) return a[lo];
+    int mid = (lo + hi) / 2;
+    long long l = best(lo, mid), r = best(mid + 1, hi), s = 0, left = a[mid], right = a[mid + 1];
+    for (int i = mid; i >= lo; i--) { s += a[i]; if (s > left) left = s; }          // best run ending at mid
+    s = 0;
+    for (int i = mid + 1; i <= hi; i++) { s += a[i]; if (s > right) right = s; }    // best run starting after mid
+    long long m = l > r ? l : r;
+    return m > left + right ? m : left + right;
+}
+
+int main(void) {
+    printf("%lld\n", best(0, 4));
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+long long best(const vector<int>& a, int lo, int hi) {
+    if (lo == hi) return a[lo];
+    int mid = (lo + hi) / 2;
+    long long s = 0, left = a[mid], right = a[mid + 1];
+    for (int i = mid; i >= lo; i--) { s += a[i]; left = max(left, s); }
+    s = 0;
+    for (int i = mid + 1; i <= hi; i++) { s += a[i]; right = max(right, s); }
+    return max({best(a, lo, mid), best(a, mid + 1, hi), left + right});
+}
+
+int main() {
+    vector<int> a{3, -10, 4, -1, 5};
+    printf("%lld\n", best(a, 0, a.size() - 1));
+}
+```
+
+```python
+def best_run(nums):
+    def best(lo, hi):                     # inclusive range
+        if lo == hi:
+            return nums[lo]
+        mid = (lo + hi) // 2
+        s, left = 0, nums[mid]
+        for i in range(mid, lo - 1, -1):  # best run ending at mid
+            s += nums[i]
+            left = max(left, s)
+        s, right = 0, nums[mid + 1]
+        for i in range(mid + 1, hi + 1):  # best run starting just after mid
+            s += nums[i]
+            right = max(right, s)
+        return max(best(lo, mid), best(mid + 1, hi), left + right)
+
+    return best(0, len(nums) - 1)
+
+
+print(best_run([3, -10, 4, -1, 5]))
+```
+
+```text
+8
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="Huge powers">
+
+Write `power_mod(a, b, m)` returning *a*ᵇ mod *m*, for exponents up to 10¹⁸ (without using Python's built-in three-argument `pow`).
+
+```python
+def power_mod(a, b, m):
+    r = 1 % m
+    for _ in range(b):
+        r = r * a % m
+    return r
+```
+
+```python
+power_mod(2, 10, 1000) ==> 24
+power_mod(7, 0, 13) ==> 1
+power_mod(5, 3, 1) ==> 0
+power_mod(3, 10**18, 1000000007) ==> 246336683
+power_mod(10, 10**17 + 3, 999999937) ==> pow(10, 10**17 + 3, 999999937)
+```
+
+<details>
+<summary>Solution</summary>
+
+Square and multiply: about 2 log₂ *b* steps, roughly 120 for 10¹⁸. The starter multiplies *b* times, which would take longer than the age of the universe. Note `1 % m` so that *m* = 1 gives 0.
+
+<Code title="Huge powers: solution">
+
+```c
+#include <stdio.h>
+
+unsigned long long power_mod(unsigned long long a, unsigned long long b, unsigned long long m) {
+    unsigned long long r = 1 % m;
+    a %= m;
+    while (b) {
+        if (b & 1) r = (unsigned __int128)r * a % m;   // 128-bit product: safe for any 64-bit m
+        a = (unsigned __int128)a * a % m;
+        b >>= 1;
+    }
+    return r;
+}
+
+int main(void) {
+    printf("%llu\n", power_mod(3, 1000000000000000000ULL, 1000000007));
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+
+unsigned long long power_mod(unsigned long long a, unsigned long long b, unsigned long long m) {
+    unsigned long long r = 1 % m;
+    a %= m;
+    while (b) {
+        if (b & 1) r = (unsigned __int128)r * a % m;
+        a = (unsigned __int128)a * a % m;
+        b >>= 1;
+    }
+    return r;
+}
+
+int main() { printf("%llu\n", power_mod(3, 1000000000000000000ULL, 1000000007)); }
+```
+
+```python
+def power_mod(a, b, m):
+    r, a = 1 % m, a % m
+    while b:
+        if b & 1:
+            r = r * a % m
+        a = a * a % m
+        b >>= 1
+    return r
+
+
+print(power_mod(3, 10**18, 1000000007))
+```
+
+```text
+246336683
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Closest pair, quickly">
+
+Write `closest_pair(points)` returning the smallest squared distance between two of the given `(x, y)` points (there are at least two). It must handle 20 000 points in a few seconds.
+
+```python
+def closest_pair(points):
+    best = None
+    for i in range(len(points)):
+        for j in range(i + 1, len(points)):
+            (a, b), (c, d) = points[i], points[j]
+            dist = (a - c) ** 2 + (b - d) ** 2
+            if best is None or dist < best:
+                best = dist
+    return best
+```
+
+```python
+closest_pair([(0, 0), (3, 4)]) ==> 25
+closest_pair([(0, 0), (5, 5), (1, 1), (9, 9)]) ==> 2
+closest_pair([(1, 1), (1, 1), (4, 5)]) ==> 0
+closest_pair([(0, 0), (10, 0), (5, 1), (20, 20), (6, 1)]) ==> 1
+P = [((i * 7919) % 100003, (i * i) % 100019) for i in range(20000)]
+closest_pair(P) ==> 13
+```
+
+<details>
+<summary>Solution</summary>
+
+Sort by *x*, split, solve both halves, then check the strip around the split line sorted by *y*, stopping each inner loop once the vertical gap alone is too big. The starter compares all 200 million pairs of the big test, far too slow.
+
+<Code title="Closest pair, quickly: solution">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+typedef struct { long long x, y; } Pt;
+int by_x(const void *a, const void *b) { const Pt *p = a, *q = b; return p->x != q->x ? (p->x > q->x) - (p->x < q->x) : (p->y > q->y) - (p->y < q->y); }
+int by_y(const void *a, const void *b) { const Pt *p = a, *q = b; return (p->y > q->y) - (p->y < q->y); }
+
+long long closest(Pt *p, int n) {
+    long long best = -1;
+    if (n <= 3) {
+        for (int i = 0; i < n; i++)
+            for (int j = i + 1; j < n; j++) {
+                long long dx = p[i].x - p[j].x, dy = p[i].y - p[j].y, d = dx * dx + dy * dy;
+                if (best < 0 || d < best) best = d;
+            }
+        return best;
+    }
+    int mid = n / 2;
+    long long midx = p[mid].x, l = closest(p, mid), r = closest(p + mid, n - mid);
+    best = l < r ? l : r;
+    Pt *s = malloc(sizeof(Pt) * n);
+    int k = 0;
+    for (int i = 0; i < n; i++) if ((p[i].x - midx) * (p[i].x - midx) < best) s[k++] = p[i];
+    qsort(s, k, sizeof(Pt), by_y);
+    for (int i = 0; i < k; i++)
+        for (int j = i + 1; j < k && (s[j].y - s[i].y) * (s[j].y - s[i].y) < best; j++) {
+            long long dx = s[i].x - s[j].x, dy = s[i].y - s[j].y, d = dx * dx + dy * dy;
+            if (d < best) best = d;
+        }
+    free(s);
+    return best;
+}
+
+int main(void) {
+    static Pt p[20000];
+    for (long long i = 0; i < 20000; i++) { p[i].x = (i * 7919) % 100003; p[i].y = (i * i) % 100019; }
+    qsort(p, 20000, sizeof(Pt), by_x);
+    printf("%lld\n", closest(p, 20000));
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <utility>
+#include <vector>
+using namespace std;
+using Pt = pair<long long, long long>;
+
+long long closest(vector<Pt>::iterator lo, vector<Pt>::iterator hi) {
+    int n = hi - lo;
+    auto d2 = [](const Pt& a, const Pt& b) { long long dx = a.first - b.first, dy = a.second - b.second; return dx * dx + dy * dy; };
+    if (n <= 3) {
+        long long best = -1;
+        for (auto i = lo; i != hi; ++i) for (auto j = i + 1; j != hi; ++j) if (best < 0 || d2(*i, *j) < best) best = d2(*i, *j);
+        return best;
+    }
+    auto mid = lo + n / 2;
+    long long midx = mid->first, best = min(closest(lo, mid), closest(mid, hi));
+    vector<Pt> s;
+    for (auto i = lo; i != hi; ++i) if ((i->first - midx) * (i->first - midx) < best) s.push_back(*i);
+    sort(s.begin(), s.end(), [](const Pt& a, const Pt& b) { return a.second < b.second; });
+    for (size_t i = 0; i < s.size(); i++)
+        for (size_t j = i + 1; j < s.size() && (s[j].second - s[i].second) * (s[j].second - s[i].second) < best; j++) best = min(best, d2(s[i], s[j]));
+    return best;
+}
+
+int main() {
+    vector<Pt> p;
+    for (long long i = 0; i < 20000; i++) p.push_back({(i * 7919) % 100003, (i * i) % 100019});
+    sort(p.begin(), p.end());
+    printf("%lld\n", closest(p.begin(), p.end()));
+}
+```
+
+```python
+import sys
+
+sys.setrecursionlimit(10000)
+
+
+def closest_pair(points):
+    def solve(p):                         # p sorted by x
+        n = len(p)
+        if n <= 3:
+            return min((p[i][0] - p[j][0]) ** 2 + (p[i][1] - p[j][1]) ** 2 for i in range(n) for j in range(i + 1, n))
+        mid = n // 2
+        midx = p[mid][0]
+        best = min(solve(p[:mid]), solve(p[mid:]))
+        strip = sorted((q for q in p if (q[0] - midx) ** 2 < best), key=lambda q: q[1])
+        for i in range(len(strip)):
+            for j in range(i + 1, len(strip)):
+                if (strip[j][1] - strip[i][1]) ** 2 >= best:
+                    break
+                best = min(best, (strip[i][0] - strip[j][0]) ** 2 + (strip[i][1] - strip[j][1]) ** 2)
+        return best
+
+    return solve(sorted(points))
+
+
+print(closest_pair([((i * 7919) % 100003, (i * i) % 100019) for i in range(20000)]))
+```
+
+```text
+13
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'What are the three steps of divide and conquer?', o:['choose, explore, un-choose','divide, conquer each part by recursion, combine','sort, scan, return','guess, verify, repeat'], a:1, w:'Split, solve the parts the same way, merge the answers.'},
+{q:'About how many multiplications does fast exponentiation need for an exponent b?', o:['b','√b','about 2 log₂ b','b log b'], a:2, w:'One squaring per bit, plus one multiply per set bit.'},
+{q:'Karatsuba is faster than schoolbook multiplication because it', o:['uses fewer digits','makes 3 half-size multiplications instead of 4','avoids carrying','sorts the digits'], a:1, w:'T(n) = 3T(n/2) + O(n) gives O(n^1.585).'},
+{q:'In the closest-pair algorithm with best distance d from the halves, which points go in the strip?', o:['all of them','those within d of the split line','those in the left half','the 7 closest to the origin'], a:1, w:'Only a pair that crosses the line can still win, and both its points are within d of it.'},
+{q:'T(n) = 2T(n/2) + O(n) solves to', o:['O(n)','O(n log n)','O(n²)','O(log n)'], a:1, w:'log n levels, each doing O(n) work.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Counting inversions.** An inversion is a pair *i* < *j* with a[*i*] > a[*j*]. How does merge sort count them in O(*n* log *n*)?
+
+<details>
+<summary>Answer</summary>
+
+Count inversions inside each half recursively, then count those crossing the middle while merging: whenever an element from the right half is taken before the remaining elements of the left half, it forms an inversion with every one of them, so add how many are left on the left side. The merge is still O(*n*).
+
+</details>
+
+**2. Matrix powers.** How can fast exponentiation compute the 10¹⁸-th Fibonacci number modulo a prime?
+
+<details>
+<summary>Answer</summary>
+
+The matrix [[1, 1], [1, 0]] raised to the *n*-th power contains F(*n* + 1), F(*n*) and F(*n* − 1). Square-and-multiply works for matrices exactly as for numbers, so about 120 multiplications of 2 × 2 matrices (each 8 number multiplications) give the answer, all done modulo the prime. The Maths line returns to this.
+
+</details>
+
+**3. Why 7?** In the closest-pair strip, why does each point need comparing only with a few points above it?
+
+<details>
+<summary>Answer</summary>
+
+Points on the same side of the line are at least *d* apart. A *d* × 2*d* rectangle above a point, spanning the strip, splits into eight *d*/2 × *d*/2 squares, and each square holds at most one point (two in one square would be closer than *d*). So at most 7 other points can be within *d* vertically, and the inner loop stops quickly.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+Divide and conquer splits a problem into independent parts. Greedy algorithms don't split at all: they make the choice that looks best right now and never reconsider. The next stop shows when that is provably right, and when it fails badly.

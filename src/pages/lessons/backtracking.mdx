@@ -1,0 +1,723 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Backtracking"
+module: g2
+meta: about 50 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "Backtracking is complete search with good manners. It builds an answer one choice at a time, and the moment a partial answer breaks a rule it gives up on that branch and undoes its last choice, instead of finishing a doomed attempt. That one habit, choose, explore, un-choose, with a check before going deeper, turns hopeless searches into fast ones: eight queens on a chessboard, a Sudoku, a word hidden in a grid of letters."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>Stepping back from dead ends
+
+<Fig name="g2-queens" wide caption="Placing 4 queens so that none attacks another, one row at a time. In steps 2 and 3 every square of the next row is attacked (red), so the search takes back its last queen and tries the next column. Eventually it moves the first queen too, and step 6 is a solution. Most of the 4⁴ = 256 ways to put one queen in each row are never even looked at." />
+
+Three ideas carry this stop:
+
+1. **Choose, explore, un-choose.** At each step, try one option, recurse, then undo it exactly, so the next option starts from the same state. Forgetting the undo is the most common backtracking bug.
+2. **Prune early.** Check the rules as soon as a choice is made, not when the answer is complete. Rejecting a bad partial answer skips its whole subtree, which is where all the speed comes from.
+3. **Keep the checks cheap.** For queens, remember which columns and diagonals are taken in arrays, so testing a square is O(1) instead of scanning the board. For Sudoku, keep which digits each row, column and box already uses.
+
+## <span class="sec-tag">The idea</span>The template
+
+```text
+solve(state):
+    if state is a complete answer: record it (or stop, if one is enough)
+    for each choice that is allowed right now:      # pruning happens here
+        apply the choice to state
+        solve(state)
+        undo the choice
+```
+
+### N queens
+
+Put one queen per row. A queen at row *r*, column *c* sits on the "/" diagonal *r* + *c* and the "\\" diagonal *r* − *c* + *n* − 1. Three boolean arrays (columns, both kinds of diagonal) make each check O(1).
+
+### Sudoku
+
+Find an empty cell, try each digit that its row, column and 3 × 3 box don't already use, recurse, and erase the digit if the recursion fails. A good extra trick is to fill the cell with the *fewest* options first; even without it, most newspaper puzzles fall in a few thousand steps.
+
+### Brackets and words
+
+Valid bracket strings of length 2*n*: you may add "(" while fewer than *n* are open, and ")" while it would close one. Word search: start from each square that matches the first letter, step to a neighbour that matches the next letter, and mark squares as used on the way down so a square isn't reused.
+
+<Callout kind="core" title="One answer or all of them?">
+If you only need one solution, return true as soon as you find it and let every caller stop. If you need all of them (or a count), keep going after recording each one. The template is the same; only the base case changes.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Queens, one row at a time
+
+<Viz kind="queens" args="4" caption="Orange queens are placed; a red square is a column that was tried and found attacked. When a row has no safe square, the queen above is taken back. Try 6 or 8 (only the first steps are drawn for big boards)." />
+
+## <span class="sec-tag">The code</span>Queens, Sudoku and brackets
+
+<Code title="1. N queens: counting solutions and showing one">
+
+```c
+#include <stdio.h>
+
+int n, col[16], diag1[32], diag2[32], q[16], count, saved[16];
+
+void place(int r) {
+    if (r == n) {                                       // a full board: record it
+        if (count++ == 0) for (int i = 0; i < n; i++) saved[i] = q[i];
+        return;
+    }
+    for (int c = 0; c < n; c++) {
+        if (col[c] || diag1[r + c] || diag2[r - c + n - 1]) continue;   // attacked: prune
+        col[c] = diag1[r + c] = diag2[r - c + n - 1] = 1; q[r] = c;     // choose
+        place(r + 1);                                                    // explore
+        col[c] = diag1[r + c] = diag2[r - c + n - 1] = 0;               // un-choose
+    }
+}
+
+int main(void) {
+    for (n = 1; n <= 8; n++) {
+        count = 0;
+        place(0);
+        printf("%d queens: %d solution%s\n", n, count, count == 1 ? "" : "s");
+    }
+    printf("the first 8-queens solution found:\n");
+    for (int r = 0; r < 8; r++) {
+        printf(" ");
+        for (int c = 0; c < 8; c++) printf(" %c", saved[r] == c ? 'Q' : '.');
+        printf("\n");
+    }
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <functional>
+#include <vector>
+using namespace std;
+
+int main() {
+    vector<int> saved;
+    for (int n = 1; n <= 8; n++) {
+        vector<bool> col(n), d1(2 * n), d2(2 * n);
+        vector<int> q(n);
+        int count = 0;
+        function<void(int)> place = [&](int r) {
+            if (r == n) { if (count++ == 0 && n == 8) saved = q; return; }
+            for (int c = 0; c < n; c++) {
+                if (col[c] || d1[r + c] || d2[r - c + n - 1]) continue;
+                col[c] = d1[r + c] = d2[r - c + n - 1] = true; q[r] = c;
+                place(r + 1);
+                col[c] = d1[r + c] = d2[r - c + n - 1] = false;
+            }
+        };
+        place(0);
+        printf("%d queens: %d solution%s\n", n, count, count == 1 ? "" : "s");
+    }
+    printf("the first 8-queens solution found:\n");
+    for (int r = 0; r < 8; r++) {
+        printf(" ");
+        for (int c = 0; c < 8; c++) printf(" %c", saved[r] == c ? 'Q' : '.');
+        printf("\n");
+    }
+}
+```
+
+```python
+def queens(n):
+    col, d1, d2 = [False] * n, [False] * (2 * n), [False] * (2 * n)
+    q, found = [0] * n, []
+
+    def place(r):
+        if r == n:                        # a full board: record it
+            found.append(q[:])
+            return
+        for c in range(n):
+            if col[c] or d1[r + c] or d2[r - c + n - 1]:
+                continue                  # attacked: prune
+            col[c] = d1[r + c] = d2[r - c + n - 1] = True   # choose
+            q[r] = c
+            place(r + 1)                  # explore
+            col[c] = d1[r + c] = d2[r - c + n - 1] = False  # un-choose
+
+    place(0)
+    return found
+
+
+for n in range(1, 9):
+    k = len(queens(n))
+    print(f"{n} queens: {k} solution{'' if k == 1 else 's'}")
+print("the first 8-queens solution found:")
+for c in queens(8)[0]:
+    print(" ", *("Q" if j == c else "." for j in range(8)))
+```
+
+```text
+1 queens: 1 solution
+2 queens: 0 solutions
+3 queens: 0 solutions
+4 queens: 2 solutions
+5 queens: 10 solutions
+6 queens: 4 solutions
+7 queens: 40 solutions
+8 queens: 92 solutions
+the first 8-queens solution found:
+  Q . . . . . . .
+  . . . . Q . . .
+  . . . . . . . Q
+  . . . . . Q . .
+  . . Q . . . . .
+  . . . . . . Q .
+  . Q . . . . . .
+  . . . Q . . . .
+```
+
+</Code>
+
+There's no formula for these counts; backtracking with O(1) checks is how they are computed, even for boards of 20 or more.
+
+<Code title="2. A Sudoku solver, and every valid bracket string">
+
+```c
+#include <stdio.h>
+
+const char *puzzle[9] = {"16.79.5.2", ".2.......", "7......3.", "..63.7..5", "37..2....", "9...6..8.", "....7.8..", "8952...7.", "...8...14"};
+int g[9][9], rowUse[9][10], colUse[9][10], boxUse[9][10], tries;
+
+int solve(int cell) {
+    while (cell < 81 && g[cell / 9][cell % 9]) cell++;  // next empty cell
+    if (cell == 81) return 1;
+    int r = cell / 9, c = cell % 9, b = r / 3 * 3 + c / 3;
+    for (int d = 1; d <= 9; d++) {
+        if (rowUse[r][d] || colUse[c][d] || boxUse[b][d]) continue;
+        tries++;
+        g[r][c] = d; rowUse[r][d] = colUse[c][d] = boxUse[b][d] = 1;
+        if (solve(cell + 1)) return 1;                  // one answer is enough
+        g[r][c] = 0; rowUse[r][d] = colUse[c][d] = boxUse[b][d] = 0;
+    }
+    return 0;
+}
+
+char buf[16];
+void brackets(int len, int open, int closed, int n) {
+    if (len == 2 * n) { buf[len] = 0; printf(" %s", buf); return; }
+    if (open < n) { buf[len] = '('; brackets(len + 1, open + 1, closed, n); }
+    if (closed < open) { buf[len] = ')'; brackets(len + 1, open, closed + 1, n); }
+}
+
+int main(void) {
+    for (int r = 0; r < 9; r++)
+        for (int c = 0; c < 9; c++)
+            if (puzzle[r][c] != '.') {
+                int d = puzzle[r][c] - '0';
+                g[r][c] = d; rowUse[r][d] = colUse[c][d] = boxUse[r / 3 * 3 + c / 3][d] = 1;
+            }
+    solve(0);
+    printf("solved after %d digit placements:\n", tries);
+    for (int r = 0; r < 9; r++) {
+        printf(" ");
+        for (int c = 0; c < 9; c++) printf("%d%s", g[r][c], c % 3 == 2 && c < 8 ? " | " : "");
+        printf("\n");
+    }
+    printf("valid brackets for n = 3:");
+    brackets(0, 0, 0, 3);
+    printf("\n");
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <functional>
+#include <string>
+#include <vector>
+using namespace std;
+
+int main() {
+    vector<string> puzzle{"16.79.5.2", ".2.......", "7......3.", "..63.7..5", "37..2....", "9...6..8.", "....7.8..", "8952...7.", "...8...14"};
+    int g[9][9] = {}, tries = 0;
+    bool rowUse[9][10] = {}, colUse[9][10] = {}, boxUse[9][10] = {};
+    for (int r = 0; r < 9; r++)
+        for (int c = 0; c < 9; c++)
+            if (puzzle[r][c] != '.') {
+                int d = puzzle[r][c] - '0';
+                g[r][c] = d; rowUse[r][d] = colUse[c][d] = boxUse[r / 3 * 3 + c / 3][d] = true;
+            }
+    function<bool(int)> solve = [&](int cell) {
+        while (cell < 81 && g[cell / 9][cell % 9]) cell++;
+        if (cell == 81) return true;
+        int r = cell / 9, c = cell % 9, b = r / 3 * 3 + c / 3;
+        for (int d = 1; d <= 9; d++) {
+            if (rowUse[r][d] || colUse[c][d] || boxUse[b][d]) continue;
+            tries++;
+            g[r][c] = d; rowUse[r][d] = colUse[c][d] = boxUse[b][d] = true;
+            if (solve(cell + 1)) return true;
+            g[r][c] = 0; rowUse[r][d] = colUse[c][d] = boxUse[b][d] = false;
+        }
+        return false;
+    };
+    solve(0);
+    printf("solved after %d digit placements:\n", tries);
+    for (int r = 0; r < 9; r++) {
+        printf(" ");
+        for (int c = 0; c < 9; c++) printf("%d%s", g[r][c], c % 3 == 2 && c < 8 ? " | " : "");
+        printf("\n");
+    }
+
+    printf("valid brackets for n = 3:");
+    string s;
+    function<void(int, int)> brackets = [&](int open, int closed) {
+        if ((int)s.size() == 6) { printf(" %s", s.c_str()); return; }
+        if (open < 3) { s += '('; brackets(open + 1, closed); s.pop_back(); }
+        if (closed < open) { s += ')'; brackets(open, closed + 1); s.pop_back(); }
+    };
+    brackets(0, 0);
+    printf("\n");
+}
+```
+
+```python
+puzzle = ["16.79.5.2", ".2.......", "7......3.", "..63.7..5", "37..2....", "9...6..8.", "....7.8..", "8952...7.", "...8...14"]
+g = [[0 if ch == "." else int(ch) for ch in row] for row in puzzle]
+row_use = [set() for _ in range(9)]
+col_use = [set() for _ in range(9)]
+box_use = [set() for _ in range(9)]
+for r in range(9):
+    for c in range(9):
+        if g[r][c]:
+            row_use[r].add(g[r][c]); col_use[c].add(g[r][c]); box_use[r // 3 * 3 + c // 3].add(g[r][c])
+tries = 0
+
+
+def solve(cell):
+    global tries
+    while cell < 81 and g[cell // 9][cell % 9]:
+        cell += 1                         # next empty cell
+    if cell == 81:
+        return True
+    r, c = divmod(cell, 9)
+    b = r // 3 * 3 + c // 3
+    for d in range(1, 10):
+        if d in row_use[r] or d in col_use[c] or d in box_use[b]:
+            continue
+        tries += 1
+        g[r][c] = d; row_use[r].add(d); col_use[c].add(d); box_use[b].add(d)
+        if solve(cell + 1):               # one answer is enough
+            return True
+        g[r][c] = 0; row_use[r].discard(d); col_use[c].discard(d); box_use[b].discard(d)
+    return False
+
+
+solve(0)
+print(f"solved after {tries} digit placements:")
+for row in g:
+    print("", " | ".join("".join(map(str, row[i:i + 3])) for i in (0, 3, 6)))
+
+out = []
+
+
+def brackets(s, opened, closed, n):
+    if len(s) == 2 * n:
+        out.append(s)
+        return
+    if opened < n:
+        brackets(s + "(", opened + 1, closed, n)
+    if closed < opened:
+        brackets(s + ")", opened, closed + 1, n)
+
+
+brackets("", 0, 0, 3)
+print("valid brackets for n = 3:", *out)
+```
+
+```text
+solved after 1525 digit placements:
+ 163 | 798 | 542
+ 524 | 136 | 798
+ 789 | 542 | 136
+ 416 | 387 | 925
+ 378 | 925 | 461
+ 952 | 461 | 387
+ 241 | 673 | 859
+ 895 | 214 | 673
+ 637 | 859 | 214
+valid brackets for n = 3: ((())) (()()) (())() ()(()) ()()()
+```
+
+</Code>
+
+The bracket generator never builds an invalid string at all: the two `if` tests are the pruning, so every leaf of its search is an answer.
+
+## <span class="sec-tag">Costs at a glance</span>Hard to predict, easy to improve
+
+| Problem | Without pruning | With pruning |
+|---|---|---|
+| 8 queens | 8⁸ ≈ 16.8 million boards | about 2 000 placements |
+| Sudoku (typical) | 9⁵⁰ or so | thousands of placements |
+| Brackets, *n* = 10 | 2²⁰ strings | 16 796 answers, nothing wasted |
+| Word search | 4ᴸ paths per start | stops at the first wrong letter |
+
+Backtracking's worst case is still exponential. What you control is how early bad branches die: check rules as soon as possible, try the most constrained choice first, and stop at the first answer when one is enough.
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="Valid brackets">
+
+Write `brackets(n)` returning a sorted list of every string of `n` pairs of round brackets that is correctly matched.
+
+```python
+def brackets(n):
+    if n == 0:
+        return [""]
+    return sorted({"(" * n + ")" * n, "()" * n})
+```
+
+```python
+brackets(1) ==> ["()"]
+brackets(0) ==> [""]
+brackets(2) ==> ["(())", "()()"]
+brackets(3) ==> ["((()))", "(()())", "(())()", "()(())", "()()()"]
+len(brackets(5)) ==> 42
+```
+
+<details>
+<summary>Solution</summary>
+
+Backtrack: add "(" while fewer than *n* are open, add ")" while there are more opened than closed. Adding "(" before ")" produces the strings in sorted order already. The starter only knows two shapes, fully nested and fully flat.
+
+<Code title="Valid brackets: solution">
+
+```c
+#include <stdio.h>
+
+char buf[32];
+void go(int len, int open, int closed, int n) {
+    if (len == 2 * n) { buf[len] = 0; printf("%s ", buf); return; }
+    if (open < n) { buf[len] = '('; go(len + 1, open + 1, closed, n); }
+    if (closed < open) { buf[len] = ')'; go(len + 1, open, closed + 1, n); }
+}
+
+int main(void) {
+    go(0, 0, 0, 3);
+    printf("\n");
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <functional>
+#include <string>
+#include <vector>
+using namespace std;
+
+vector<string> brackets(int n) {
+    vector<string> out;
+    string s;
+    function<void(int, int)> go = [&](int open, int closed) {
+        if ((int)s.size() == 2 * n) { out.push_back(s); return; }
+        if (open < n) { s += '('; go(open + 1, closed); s.pop_back(); }
+        if (closed < open) { s += ')'; go(open, closed + 1); s.pop_back(); }
+    };
+    go(0, 0);
+    return out;
+}
+
+int main() {
+    for (auto& s : brackets(3)) printf("%s ", s.c_str());
+    printf("\n");
+}
+```
+
+```python
+def brackets(n):
+    out = []
+
+    def go(s, opened, closed):
+        if len(s) == 2 * n:
+            out.append(s)
+            return
+        if opened < n:
+            go(s + "(", opened + 1, closed)
+        if closed < opened:
+            go(s + ")", opened, closed + 1)
+
+    go("", 0, 0)
+    return out
+
+
+print(*brackets(3), "")
+```
+
+```text
+((())) (()()) (())() ()(()) ()()() 
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="Word search">
+
+`board` is a list of equal-length strings. Write `found(board, word)`: can `word` be spelled by moving between squares that share a side (up, down, left, right), using each square at most once?
+
+```python
+def found(board, word):
+    lines = list(board) + ["".join(row[c] for row in board) for c in range(len(board[0]))]
+    return any(word in line or word[::-1] in line for line in lines)
+```
+
+```python
+B = ["CATS", "OXEN", "DOGS"]
+found(B, "CAT") ==> True
+found(B, "COD") ==> True
+found(B, "TACO") ==> True
+found(B, "CODOG") ==> True
+found(B, "DOGSNEXO") ==> True
+found(B, "SEN") ==> False
+found(B, "OXEO") ==> False
+found(B, "CATCH") ==> False
+```
+
+<details>
+<summary>Solution</summary>
+
+Start a backtracking search at every square that matches the first letter. Step to a neighbour that matches the next letter, mark the square as used while you're below it, and unmark it when you come back. The starter only reads straight lines, so it misses words that turn a corner, such as TACO.
+
+<Code title="Word search: solution">
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+const char *B[] = {"CATS", "OXEN", "DOGS"};
+int R = 3, C = 4, used[3][4];
+
+int go(int r, int c, const char *w) {
+    if (!*w) return 1;                                  // every letter matched
+    if (r < 0 || r >= R || c < 0 || c >= C || used[r][c] || B[r][c] != *w) return 0;
+    used[r][c] = 1;
+    int ok = go(r + 1, c, w + 1) || go(r - 1, c, w + 1) || go(r, c + 1, w + 1) || go(r, c - 1, w + 1);
+    used[r][c] = 0;                                     // un-choose
+    return ok;
+}
+
+int main(void) {
+    const char *w = "TACO";
+    int ok = 0;
+    for (int r = 0; r < R && !ok; r++)
+        for (int c = 0; c < C && !ok; c++) ok = go(r, c, w);
+    printf("%s\n", ok ? "True" : "False");
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <functional>
+#include <string>
+#include <vector>
+using namespace std;
+
+bool found(const vector<string>& B, const string& w) {
+    int R = B.size(), C = B[0].size();
+    vector<vector<bool>> used(R, vector<bool>(C));
+    function<bool(int, int, size_t)> go = [&](int r, int c, size_t i) {
+        if (i == w.size()) return true;
+        if (r < 0 || r >= R || c < 0 || c >= C || used[r][c] || B[r][c] != w[i]) return false;
+        used[r][c] = true;
+        bool ok = go(r + 1, c, i + 1) || go(r - 1, c, i + 1) || go(r, c + 1, i + 1) || go(r, c - 1, i + 1);
+        used[r][c] = false;
+        return ok;
+    };
+    for (int r = 0; r < R; r++)
+        for (int c = 0; c < C; c++)
+            if (go(r, c, 0)) return true;
+    return false;
+}
+
+int main() { printf("%s\n", found({"CATS", "OXEN", "DOGS"}, "TACO") ? "True" : "False"); }
+```
+
+```python
+def found(board, word):
+    R, C = len(board), len(board[0])
+    used = [[False] * C for _ in range(R)]
+
+    def go(r, c, i):
+        if i == len(word):
+            return True                   # every letter matched
+        if not (0 <= r < R and 0 <= c < C) or used[r][c] or board[r][c] != word[i]:
+            return False
+        used[r][c] = True
+        ok = go(r + 1, c, i + 1) or go(r - 1, c, i + 1) or go(r, c + 1, i + 1) or go(r, c - 1, i + 1)
+        used[r][c] = False                # un-choose
+        return ok
+
+    return any(go(r, c, 0) for r in range(R) for c in range(C))
+
+
+print(found(["CATS", "OXEN", "DOGS"], "TACO"))
+```
+
+```text
+True
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Count the queens">
+
+Write `count_queens(n)`: in how many ways can `n` queens be placed on an `n` × `n` board so that no two share a row, a column or a diagonal?
+
+```python
+def count_queens(n):
+    from itertools import permutations
+    return sum(1 for _ in permutations(range(n)))
+```
+
+```python
+count_queens(1) ==> 1
+count_queens(2) ==> 0
+count_queens(3) ==> 0
+count_queens(4) ==> 2
+count_queens(6) ==> 4
+count_queens(8) ==> 92
+```
+
+<details>
+<summary>Solution</summary>
+
+Backtrack row by row with arrays for taken columns and both diagonals, counting complete boards. The starter counts every arrangement with one queen per row and column (*n*!), forgetting the diagonals.
+
+<Code title="Count the queens: solution">
+
+```c
+#include <stdio.h>
+
+int n, col[16], d1[32], d2[32];
+int place(int r) {
+    if (r == n) return 1;
+    int total = 0;
+    for (int c = 0; c < n; c++) {
+        if (col[c] || d1[r + c] || d2[r - c + n - 1]) continue;
+        col[c] = d1[r + c] = d2[r - c + n - 1] = 1;
+        total += place(r + 1);
+        col[c] = d1[r + c] = d2[r - c + n - 1] = 0;
+    }
+    return total;
+}
+
+int main(void) {
+    n = 6;
+    printf("%d\n", place(0));
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <functional>
+#include <vector>
+using namespace std;
+
+int count_queens(int n) {
+    vector<bool> col(n), d1(2 * n), d2(2 * n);
+    function<int(int)> place = [&](int r) {
+        if (r == n) return 1;
+        int total = 0;
+        for (int c = 0; c < n; c++) {
+            if (col[c] || d1[r + c] || d2[r - c + n - 1]) continue;
+            col[c] = d1[r + c] = d2[r - c + n - 1] = true;
+            total += place(r + 1);
+            col[c] = d1[r + c] = d2[r - c + n - 1] = false;
+        }
+        return total;
+    };
+    return place(0);
+}
+
+int main() { printf("%d\n", count_queens(6)); }
+```
+
+```python
+def count_queens(n):
+    col, d1, d2 = [False] * n, [False] * (2 * n), [False] * (2 * n)
+
+    def place(r):
+        if r == n:
+            return 1
+        total = 0
+        for c in range(n):
+            if col[c] or d1[r + c] or d2[r - c + n - 1]:
+                continue
+            col[c] = d1[r + c] = d2[r - c + n - 1] = True
+            total += place(r + 1)
+            col[c] = d1[r + c] = d2[r - c + n - 1] = False
+        return total
+
+    return place(0)
+
+
+print(count_queens(6))
+```
+
+```text
+4
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'What are the three steps of the backtracking pattern?', o:['sort, search, return','choose, explore, un-choose','split, solve, merge','guess, check, repeat forever'], a:1, w:'Undo each choice so the next one starts from the same state.'},
+{q:'Why does pruning make backtracking fast?', o:['it uses less memory','rejecting a partial answer skips its whole subtree','it sorts the choices','it avoids recursion'], a:1, w:'One early "no" saves every completion of that partial answer.'},
+{q:'Queens at (r1, c1) and (r2, c2) share a "/" diagonal when', o:['r1 = r2','c1 = c2','r1 + c1 = r2 + c2','r1 − c1 = r2 − c2'], a:2, w:'Along "/" the sum of row and column stays the same.'},
+{q:'In the bracket generator, a ")" may be added when', o:['always','the string is empty','more brackets have been opened than closed','fewer than n are open'], a:2, w:'Otherwise it would close nothing.'},
+{q:'In word search, why mark a square as used on the way down and unmark it on the way back?', o:['to save memory','so a square isn\'t used twice in one word, but stays free for other attempts','to sort the board','it is not needed'], a:1, w:'The mark belongs to the current path only.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Most constrained first.** In Sudoku, why does filling the empty cell with the fewest allowed digits first usually make the search much faster?
+
+<details>
+<summary>Answer</summary>
+
+A cell with one option is a forced move with no branching at all, and a cell with zero options means the current branch is already dead, discovered as early as possible. Picking cells with many options first creates a wide tree whose mistakes are found deep down. This "minimum remaining values" rule is standard in constraint solvers.
+
+</details>
+
+**2. Combination sum.** Find all ways to pick numbers from a list (each at most once) that add up to a target. Where is the pruning?
+
+<details>
+<summary>Answer</summary>
+
+Sort the list and recurse with a start index, as for combinations. Stop the loop as soon as a number is bigger than what's left of the target (all later ones are bigger too), and skip a number equal to the previous one at the same level to avoid duplicate answers.
+
+</details>
+
+**3. Symmetry.** The 8-queens board has 92 solutions but only 12 "really different" ones. How could you use symmetry to halve the search?
+
+<details>
+<summary>Answer</summary>
+
+Mirroring left to right maps solutions to solutions. Only search first-row queens in the left half of the board, double the count, and handle the middle column separately when *n* is odd. Using rotations too saves more, but the bookkeeping gets harder.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+Backtracking explores choices one at a time. Divide and conquer splits a problem into independent halves, solves each, and combines the answers, which is how merge sort works and how we'll find the closest pair of points and multiply huge numbers quickly.
