@@ -1,0 +1,921 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Practice set 1: arrays, strings and hashing"
+module: l4
+meta: about 60 minutes · 12 problems · 2 programs · 3 challenges · 5 quiz questions
+lede: "Twelve short problems of the kind that open most interviews: arrays, strings and hash maps. Each has a statement and a hint to open only when you are stuck. Try each one on paper first: name the pattern, say the cost, then write it. The full solutions follow in C, C++ and Python, with a line on the reasoning behind each, and the challenges ask you to scale three of them to large inputs."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>Twelve problems, twelve ideas
+
+<Fig name="l4-set" wide caption="Each problem below is cracked by one idea from the course. The labels give the game away, so cover them if you want to practise spotting the pattern yourself." />
+
+Three ideas carry this stop:
+
+1. **Try before you look.** Give each problem five minutes on paper. Even a wrong attempt makes the solution stick far better than reading it cold.
+2. **Brute force first, then improve.** Almost all of these have an obvious O(*n*²) answer. Say it, then ask what repeated work it does and which structure would remove it.
+3. **Hash maps turn searches into lookups.** Half the set is "remember what you have seen so far", and the other half is sorting, a stack, or two pointers.
+
+## <span class="sec-tag">The idea</span>The problems
+
+**1. Two sum.** Given an unsorted array and a target, return the positions of two numbers that add up to the target. Example: 2 7 11 15 with target 9 gives positions 0 and 1.
+
+<details>
+<summary>Hint</summary>
+
+For each number *x*, you need to know whether target − *x* appeared earlier. A hash map from value to position answers that in O(1).
+
+</details>
+
+**2. Anagram check.** Do two words use exactly the same letters? "listen" and "silent" do; "rat" and "car" don't.
+
+<details>
+<summary>Hint</summary>
+
+Count each letter in the first word, subtract counts for the second, and check every count is zero. O(*n*), no sorting needed.
+
+</details>
+
+**3. Group anagrams.** Group words that are anagrams of each other: eat tea tan ate nat bat gives [eat tea ate] [tan nat] [bat].
+
+<details>
+<summary>Hint</summary>
+
+Two words are anagrams exactly when their sorted letters match. Use the sorted letters as a hash-map key and collect each group's words under it.
+
+</details>
+
+**4. Product of the others.** Replace every element by the product of all the other elements, without division: 1 2 3 4 gives 24 12 8 6.
+
+<details>
+<summary>Hint</summary>
+
+The answer at *i* is (product of everything left of *i*) × (product of everything right of *i*). One pass from the left and one from the right.
+
+</details>
+
+**5. Best subarray.** Find the largest sum of a contiguous non-empty subarray: −2 1 −3 4 −1 2 1 −5 4 gives 6, from 4 −1 2 1.
+
+<details>
+<summary>Hint</summary>
+
+Walk left to right keeping the best sum of a subarray that ends here. If that running sum ever drops to zero or below, it can only hurt what follows: start again.
+
+</details>
+
+**6. Longest run.** Find the length of the longest run of consecutive integers present in an unsorted array: 100 4 200 1 3 2 gives 4 (1 2 3 4).
+
+<details>
+<summary>Hint</summary>
+
+Put everything in a hash set. Only start counting at a number whose predecessor is missing; then count upward. Each number is visited a constant number of times.
+
+</details>
+
+**7. Brackets.** Is a string of round, square and curly brackets balanced? `([]{})` is; `(]` and `((` are not.
+
+<details>
+<summary>Hint</summary>
+
+Push each opener on a stack; each closer must match the top. At the end the stack must be empty.
+
+</details>
+
+**8. Merge intervals.** Merge overlapping intervals: [1,3] [2,6] [8,10] [15,18] gives [1,6] [8,10] [15,18].
+
+<details>
+<summary>Hint</summary>
+
+Sort by start. Then each interval either overlaps the last merged one (extend its end) or starts a new one.
+
+</details>
+
+**9. Rotate.** Rotate an array right by *k* places in place: 1 2 3 4 5 6 7 with *k* = 3 gives 5 6 7 1 2 3 4.
+
+<details>
+<summary>Hint</summary>
+
+Reverse the whole array, then reverse the first *k* elements and the remaining ones separately. O(*n*) time, O(1) extra space.
+
+</details>
+
+**10. First unique letter.** Return the position of the first letter that occurs only once, or −1: "leetcode" gives 0, "loveleetcode" gives 2, "aabb" gives −1.
+
+<details>
+<summary>Hint</summary>
+
+Two passes: count every letter, then return the first position whose count is 1.
+
+</details>
+
+**11. Most water.** Vertical lines of the given heights stand at positions 0, 1, 2, …; pick two that, with the floor, hold the most water: 1 8 6 2 5 4 8 3 7 gives 49.
+
+<details>
+<summary>Hint</summary>
+
+Start with the two outermost lines. The shorter one limits the water, and moving the taller one inward can never help, so always move the shorter one in.
+
+</details>
+
+**12. Compress.** Run-length encode a string, writing a count only when it is more than 1: "aaabccdddd" gives "a3bc2d4".
+
+<details>
+<summary>Hint</summary>
+
+Walk the string, counting how long each run of one letter lasts; when the letter changes, write the letter and (if over 1) the count.
+
+</details>
+
+## <span class="sec-tag">Watch it run</span>The best subarray
+
+<Viz kind="kadane" args="-2 1 -3 4 -1 2 1 -5 4" caption="The blue run restarts whenever its sum stops being positive; green marks the best seen so far. Try 5 -9 6 -2 3 and -3 -1 -2." />
+
+## <span class="sec-tag">The code</span>All twelve solutions
+
+<Code title="1. Problems 1 to 6: hashing, counting, prefix products, Kadane">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+// 1. two sum: a small hash map from value to position
+#define HS 64
+int hk[HS], hv[HS], hu[HS];
+int find_pos(int key) { unsigned h = (unsigned)key * 2654435761u % HS; while (hu[h]) { if (hk[h] == key) return hv[h]; h = (h + 1) % HS; } return -1; }
+void store(int key, int pos) { unsigned h = (unsigned)key * 2654435761u % HS; while (hu[h] && hk[h] != key) h = (h + 1) % HS; hu[h] = 1; hk[h] = key; hv[h] = pos; }
+
+// 2. anagram check by counting
+int is_anagram(const char* a, const char* b) {
+    int count[26] = {0};
+    if (strlen(a) != strlen(b)) return 0;
+    for (; *a; a++, b++) { count[*a - 'a']++; count[*b - 'a']--; }
+    for (int i = 0; i < 26; i++) if (count[i]) return 0;
+    return 1;
+}
+
+// 3. group anagrams: the sorted letters are the key
+int by_char(const void* x, const void* y) { return *(const char*)x - *(const char*)y; }
+
+// 6. longest run: a hash set
+#define SS 64
+int sk[SS], su[SS];
+void set_add(int x) { unsigned h = (unsigned)x * 2654435761u % SS; while (su[h] && sk[h] != x) h = (h + 1) % SS; su[h] = 1; sk[h] = x; }
+int set_has(int x) { unsigned h = (unsigned)x * 2654435761u % SS; while (su[h]) { if (sk[h] == x) return 1; h = (h + 1) % SS; } return 0; }
+
+int main(void) {
+    int a[4] = {2, 7, 11, 15}, target = 9;
+    for (int i = 0; i < 4; i++) {
+        int j = find_pos(target - a[i]);
+        if (j >= 0) { printf("1. two sum: 2 7 11 15 with target 9 -> positions %d and %d\n", j, i); break; }
+        store(a[i], i);
+    }
+
+    printf("2. anagrams: listen/silent %s, rat/car %s\n", is_anagram("listen", "silent") ? "yes" : "no", is_anagram("rat", "car") ? "yes" : "no");
+
+    const char* words[6] = {"eat", "tea", "tan", "ate", "nat", "bat"};
+    char keys[6][8]; int group[6], ng = 0; char gkey[6][8];
+    for (int i = 0; i < 6; i++) {
+        strcpy(keys[i], words[i]);
+        qsort(keys[i], strlen(keys[i]), 1, by_char);
+        int g = 0;
+        while (g < ng && strcmp(gkey[g], keys[i])) g++;
+        if (g == ng) strcpy(gkey[ng++], keys[i]);
+        group[i] = g;
+    }
+    printf("3. group anagrams:");
+    for (int g = 0; g < ng; g++) {
+        printf(" [");
+        int first = 1;
+        for (int i = 0; i < 6; i++) if (group[i] == g) { printf(first ? "%s" : " %s", words[i]); first = 0; }
+        printf("]");
+    }
+    printf("\n");
+
+    int b[4] = {1, 2, 3, 4}, out[4], p = 1;
+    for (int i = 0; i < 4; i++) { out[i] = p; p *= b[i]; }
+    p = 1;
+    for (int i = 3; i >= 0; i--) { out[i] *= p; p *= b[i]; }
+    printf("4. product of the others: 1 2 3 4 -> %d %d %d %d\n", out[0], out[1], out[2], out[3]);
+
+    int c[9] = {-2, 1, -3, 4, -1, 2, 1, -5, 4}, cur = 0, best = c[0], start = 0, bs = 0, be = 0;
+    for (int i = 0; i < 9; i++) {
+        if (cur > 0) cur += c[i]; else { cur = c[i]; start = i; }
+        if (cur > best) { best = cur; bs = start; be = i; }
+    }
+    printf("5. best subarray: -2 1 -3 4 -1 2 1 -5 4 -> %d from", best);
+    for (int i = bs; i <= be; i++) printf(" %d", c[i]);
+    printf("\n");
+
+    int d[6] = {100, 4, 200, 1, 3, 2}, longest = 0;
+    for (int i = 0; i < 6; i++) set_add(d[i]);
+    for (int i = 0; i < 6; i++) if (!set_has(d[i] - 1)) { int len = 1; while (set_has(d[i] + len)) len++; if (len > longest) longest = len; }
+    printf("6. longest run: 100 4 200 1 3 2 -> %d\n", longest);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+using namespace std;
+
+int main() {
+    vector<int> a = {2, 7, 11, 15};
+    unordered_map<int, int> seen;
+    for (int i = 0; i < (int)a.size(); i++) {
+        auto it = seen.find(9 - a[i]);
+        if (it != seen.end()) { printf("1. two sum: 2 7 11 15 with target 9 -> positions %d and %d\n", it->second, i); break; }
+        seen[a[i]] = i;
+    }
+
+    auto anagram = [](const string& x, const string& y) {
+        if (x.size() != y.size()) return false;
+        int count[26] = {0};
+        for (size_t i = 0; i < x.size(); i++) { count[x[i] - 'a']++; count[y[i] - 'a']--; }
+        return all_of(count, count + 26, [](int c) { return c == 0; });
+    };
+    printf("2. anagrams: listen/silent %s, rat/car %s\n", anagram("listen", "silent") ? "yes" : "no", anagram("rat", "car") ? "yes" : "no");
+
+    vector<string> words = {"eat", "tea", "tan", "ate", "nat", "bat"};
+    unordered_map<string, int> group_of;
+    vector<vector<string>> groups;
+    for (auto& w : words) {
+        string k = w;
+        sort(k.begin(), k.end());
+        auto [it, fresh] = group_of.try_emplace(k, groups.size());
+        if (fresh) groups.push_back({});
+        groups[it->second].push_back(w);
+    }
+    printf("3. group anagrams:");
+    for (auto& g : groups) { printf(" ["); for (size_t i = 0; i < g.size(); i++) printf(i ? " %s" : "%s", g[i].c_str()); printf("]"); }
+    printf("\n");
+
+    vector<int> b = {1, 2, 3, 4}, out(4);
+    int p = 1;
+    for (int i = 0; i < 4; i++) { out[i] = p; p *= b[i]; }
+    p = 1;
+    for (int i = 3; i >= 0; i--) { out[i] *= p; p *= b[i]; }
+    printf("4. product of the others: 1 2 3 4 -> %d %d %d %d\n", out[0], out[1], out[2], out[3]);
+
+    vector<int> c = {-2, 1, -3, 4, -1, 2, 1, -5, 4};
+    int cur = 0, best = c[0], start = 0, bs = 0, be = 0;
+    for (int i = 0; i < (int)c.size(); i++) {
+        if (cur > 0) cur += c[i]; else { cur = c[i]; start = i; }
+        if (cur > best) { best = cur; bs = start; be = i; }
+    }
+    printf("5. best subarray: -2 1 -3 4 -1 2 1 -5 4 -> %d from", best);
+    for (int i = bs; i <= be; i++) printf(" %d", c[i]);
+    printf("\n");
+
+    vector<int> d = {100, 4, 200, 1, 3, 2};
+    unordered_set<int> s(d.begin(), d.end());
+    int longest = 0;
+    for (int x : s) if (!s.count(x - 1)) { int len = 1; while (s.count(x + len)) len++; longest = max(longest, len); }
+    printf("6. longest run: 100 4 200 1 3 2 -> %d\n", longest);
+}
+```
+
+```python
+from collections import Counter
+
+# 1. two sum: remember each value's position
+seen = {}
+for i, x in enumerate([2, 7, 11, 15]):
+    if 9 - x in seen:
+        print(f"1. two sum: 2 7 11 15 with target 9 -> positions {seen[9 - x]} and {i}")
+        break
+    seen[x] = i
+
+# 2. anagram check: equal letter counts
+yes = lambda b: "yes" if b else "no"
+print(f"2. anagrams: listen/silent {yes(Counter('listen') == Counter('silent'))}, rat/car {yes(Counter('rat') == Counter('car'))}")
+
+# 3. group anagrams: sorted letters as the key (dicts keep insertion order)
+groups = {}
+for w in ["eat", "tea", "tan", "ate", "nat", "bat"]:
+    groups.setdefault("".join(sorted(w)), []).append(w)
+print("3. group anagrams:", *["[" + " ".join(g) + "]" for g in groups.values()])
+
+# 4. product of the others: prefix products times suffix products
+b = [1, 2, 3, 4]
+out, p = [1] * len(b), 1
+for i in range(len(b)):
+    out[i], p = p, p * b[i]
+p = 1
+for i in reversed(range(len(b))):
+    out[i], p = out[i] * p, p * b[i]
+print("4. product of the others: 1 2 3 4 ->", *out)
+
+# 5. best subarray: Kadane
+c = [-2, 1, -3, 4, -1, 2, 1, -5, 4]
+cur, best, start, span = 0, c[0], 0, (0, 0)
+for i, x in enumerate(c):
+    if cur > 0:
+        cur += x
+    else:
+        cur, start = x, i
+    if cur > best:
+        best, span = cur, (start, i)
+print(f"5. best subarray: -2 1 -3 4 -1 2 1 -5 4 -> {best} from", *c[span[0]:span[1] + 1])
+
+# 6. longest run: start only where the predecessor is missing
+s, longest = {100, 4, 200, 1, 3, 2}, 0
+for x in s:
+    if x - 1 not in s:
+        n = 1
+        while x + n in s:
+            n += 1
+        longest = max(longest, n)
+print("6. longest run: 100 4 200 1 3 2 ->", longest)
+```
+
+```text
+1. two sum: 2 7 11 15 with target 9 -> positions 0 and 1
+2. anagrams: listen/silent yes, rat/car no
+3. group anagrams: [eat tea ate] [tan nat] [bat]
+4. product of the others: 1 2 3 4 -> 24 12 8 6
+5. best subarray: -2 1 -3 4 -1 2 1 -5 4 -> 6 from 4 -1 2 1
+6. longest run: 100 4 200 1 3 2 -> 4
+```
+
+</Code>
+
+<Code title="2. Problems 7 to 12: a stack, sorting, reversals, counting, two pointers, runs">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+int balanced(const char* s) {
+    char st[64]; int top = 0;
+    for (; *s; s++) {
+        if (strchr("([{", *s)) st[top++] = *s;
+        else {
+            char want = *s == ')' ? '(' : *s == ']' ? '[' : '{';
+            if (!top || st[--top] != want) return 0;
+        }
+    }
+    return top == 0;
+}
+
+typedef struct { int a, b; } Iv;
+int by_start(const void* x, const void* y) { return ((const Iv*)x)->a - ((const Iv*)y)->a; }
+
+void reverse(int* a, int i, int j) { while (i < j) { int t = a[i]; a[i++] = a[j]; a[j--] = t; } }
+
+int first_unique(const char* s) {
+    int count[26] = {0};
+    for (const char* p = s; *p; p++) count[*p - 'a']++;
+    for (int i = 0; s[i]; i++) if (count[s[i] - 'a'] == 1) return i;
+    return -1;
+}
+
+int main(void) {
+    printf("7. brackets: ([]{}) %s, (] %s, (( %s\n", balanced("([]{})") ? "balanced" : "not", balanced("(]") ? "balanced" : "not", balanced("((") ? "balanced" : "not");
+
+    Iv iv[4] = {{8, 10}, {1, 3}, {15, 18}, {2, 6}}, out[4];
+    int n = 0;
+    qsort(iv, 4, sizeof(Iv), by_start);
+    for (int i = 0; i < 4; i++) {
+        if (n && iv[i].a <= out[n - 1].b) { if (iv[i].b > out[n - 1].b) out[n - 1].b = iv[i].b; }
+        else out[n++] = iv[i];
+    }
+    printf("8. merge intervals: [1,3] [2,6] [8,10] [15,18] ->");
+    for (int i = 0; i < n; i++) printf(" [%d,%d]", out[i].a, out[i].b);
+    printf("\n");
+
+    int r[7] = {1, 2, 3, 4, 5, 6, 7}, k = 3;
+    reverse(r, 0, 6); reverse(r, 0, k - 1); reverse(r, k, 6);
+    printf("9. rotate 1 2 3 4 5 6 7 right by 3 ->");
+    for (int i = 0; i < 7; i++) printf(" %d", r[i]);
+    printf("\n");
+
+    printf("10. first unique letter: leetcode %d, loveleetcode %d, aabb %d\n", first_unique("leetcode"), first_unique("loveleetcode"), first_unique("aabb"));
+
+    int h[9] = {1, 8, 6, 2, 5, 4, 8, 3, 7}, i = 0, j = 8, best = 0;
+    while (i < j) {
+        int water = (j - i) * (h[i] < h[j] ? h[i] : h[j]);
+        if (water > best) best = water;
+        if (h[i] < h[j]) i++; else j--;
+    }
+    printf("11. most water: 1 8 6 2 5 4 8 3 7 -> %d\n", best);
+
+    const char* s = "aaabccdddd";
+    char enc[32]; int len = 0;
+    for (int p = 0; s[p];) {
+        int q = p;
+        while (s[q] == s[p]) q++;
+        enc[len++] = s[p];
+        if (q - p > 1) len += sprintf(enc + len, "%d", q - p);
+        p = q;
+    }
+    enc[len] = 0;
+    printf("12. compress: aaabccdddd -> %s\n", enc);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <string>
+#include <utility>
+#include <vector>
+using namespace std;
+
+bool balanced(const string& s) {
+    string st;
+    for (char c : s) {
+        if (c == '(' || c == '[' || c == '{') st += c;
+        else {
+            char want = c == ')' ? '(' : c == ']' ? '[' : '{';
+            if (st.empty() || st.back() != want) return false;
+            st.pop_back();
+        }
+    }
+    return st.empty();
+}
+
+int first_unique(const string& s) {
+    int count[26] = {0};
+    for (char c : s) count[c - 'a']++;
+    for (size_t i = 0; i < s.size(); i++) if (count[s[i] - 'a'] == 1) return i;
+    return -1;
+}
+
+int main() {
+    auto b = [](bool x) { return x ? "balanced" : "not"; };
+    printf("7. brackets: ([]{}) %s, (] %s, (( %s\n", b(balanced("([]{})")), b(balanced("(]")), b(balanced("((")));
+
+    vector<pair<int, int>> iv = {{8, 10}, {1, 3}, {15, 18}, {2, 6}}, out;
+    sort(iv.begin(), iv.end());
+    for (auto& [a, e] : iv) {
+        if (!out.empty() && a <= out.back().second) out.back().second = max(out.back().second, e);
+        else out.push_back({a, e});
+    }
+    printf("8. merge intervals: [1,3] [2,6] [8,10] [15,18] ->");
+    for (auto& [a, e] : out) printf(" [%d,%d]", a, e);
+    printf("\n");
+
+    vector<int> r = {1, 2, 3, 4, 5, 6, 7};
+    int k = 3;
+    reverse(r.begin(), r.end()); reverse(r.begin(), r.begin() + k); reverse(r.begin() + k, r.end());
+    printf("9. rotate 1 2 3 4 5 6 7 right by 3 ->");
+    for (int x : r) printf(" %d", x);
+    printf("\n");
+
+    printf("10. first unique letter: leetcode %d, loveleetcode %d, aabb %d\n", first_unique("leetcode"), first_unique("loveleetcode"), first_unique("aabb"));
+
+    vector<int> h = {1, 8, 6, 2, 5, 4, 8, 3, 7};
+    int i = 0, j = h.size() - 1, best = 0;
+    while (i < j) {
+        best = max(best, (j - i) * min(h[i], h[j]));
+        if (h[i] < h[j]) i++; else j--;
+    }
+    printf("11. most water: 1 8 6 2 5 4 8 3 7 -> %d\n", best);
+
+    string s = "aaabccdddd", enc;
+    for (size_t p = 0; p < s.size();) {
+        size_t q = p;
+        while (q < s.size() && s[q] == s[p]) q++;
+        enc += s[p];
+        if (q - p > 1) enc += to_string(q - p);
+        p = q;
+    }
+    printf("12. compress: aaabccdddd -> %s\n", enc.c_str());
+}
+```
+
+```python
+from collections import Counter
+
+
+def balanced(s):                        # 7. a stack of openers
+    pairs, st = {")": "(", "]": "[", "}": "{"}, []
+    for c in s:
+        if c in "([{":
+            st.append(c)
+        elif not st or st.pop() != pairs[c]:
+            return False
+    return not st
+
+
+b = lambda s: "balanced" if balanced(s) else "not"
+print(f"7. brackets: ([]{{}}) {b('([]{})')}, (] {b('(]')}, (( {b('((')}")
+
+out = []                                # 8. sort by start, then extend or start anew
+for a, e in sorted([(8, 10), (1, 3), (15, 18), (2, 6)]):
+    if out and a <= out[-1][1]:
+        out[-1][1] = max(out[-1][1], e)
+    else:
+        out.append([a, e])
+print("8. merge intervals: [1,3] [2,6] [8,10] [15,18] ->", *[f"[{a},{e}]" for a, e in out])
+
+r, k = [1, 2, 3, 4, 5, 6, 7], 3          # 9. three reversals, in place
+r.reverse()
+r[:k] = reversed(r[:k])
+r[k:] = reversed(r[k:])
+print("9. rotate 1 2 3 4 5 6 7 right by 3 ->", *r)
+
+
+def first_unique(s):                    # 10. count, then scan
+    count = Counter(s)
+    return next((i for i, c in enumerate(s) if count[c] == 1), -1)
+
+
+print(f"10. first unique letter: leetcode {first_unique('leetcode')}, loveleetcode {first_unique('loveleetcode')}, aabb {first_unique('aabb')}")
+
+h = [1, 8, 6, 2, 5, 4, 8, 3, 7]           # 11. move the shorter line inward
+i, j, best = 0, len(h) - 1, 0
+while i < j:
+    best = max(best, (j - i) * min(h[i], h[j]))
+    if h[i] < h[j]:
+        i += 1
+    else:
+        j -= 1
+print("11. most water: 1 8 6 2 5 4 8 3 7 ->", best)
+
+s, enc, p = "aaabccdddd", [], 0           # 12. run lengths
+while p < len(s):
+    q = p
+    while q < len(s) and s[q] == s[p]:
+        q += 1
+    enc.append(s[p] + (str(q - p) if q - p > 1 else ""))
+    p = q
+print("12. compress: aaabccdddd ->", "".join(enc))
+```
+
+```text
+7. brackets: ([]{}) balanced, (] not, (( not
+8. merge intervals: [1,3] [2,6] [8,10] [15,18] -> [1,6] [8,10] [15,18]
+9. rotate 1 2 3 4 5 6 7 right by 3 -> 5 6 7 1 2 3 4
+10. first unique letter: leetcode 0, loveleetcode 2, aabb -1
+11. most water: 1 8 6 2 5 4 8 3 7 -> 49
+12. compress: aaabccdddd -> a3bc2d4
+```
+
+</Code>
+
+<Callout kind="core" title="The reasoning, in one line each">
+Two sum, longest run and group anagrams all replace "search the array again" with a hash lookup. Product of the others and Kadane carry a running value along instead of recomputing it. Brackets uses a stack because the most recent opener must close first. Intervals become easy once sorted. Rotation by reversals and most water by two pointers each use a fact about the structure to do it in one pass with no extra memory.
+</Callout>
+
+## <span class="sec-tag">Costs at a glance</span>The twelve, side by side
+
+| # | Problem | Brute force | Better | Extra memory |
+|---|---|---|---|---|
+| 1 | two sum | O(*n*²) all pairs | O(*n*) hash map | O(*n*) |
+| 2 | anagram check | O(*n* log *n*) sort both | O(*n*) counts | O(alphabet) |
+| 3 | group anagrams | compare every pair | O(total letters × log) | O(total letters) |
+| 4 | product of the others | O(*n*²) | O(*n*) two passes | O(1) besides the output |
+| 5 | best subarray | O(*n*²) | O(*n*) Kadane | O(1) |
+| 6 | longest run | O(*n* log *n*) sort | O(*n*) hash set | O(*n*) |
+| 7 | brackets | repeatedly delete pairs, O(*n*²) | O(*n*) stack | O(*n*) |
+| 8 | merge intervals | O(*n*²) pairwise | O(*n* log *n*) sort and sweep | O(*n*) |
+| 9 | rotate | *k* single shifts, O(*nk*) | O(*n*) reversals | O(1) |
+| 10 | first unique letter | O(*n*²) | O(*n*) counts | O(alphabet) |
+| 11 | most water | O(*n*²) all pairs | O(*n*) two pointers | O(1) |
+| 12 | compress | already O(*n*) | O(*n*) | the output |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="The longest run, at scale">
+
+Write `longest_run(nums)` returning the length of the longest run of consecutive integers present in `nums` (duplicates allowed, order arbitrary; 0 for an empty list). It must handle 200 000 numbers.
+
+```python
+def longest_run(nums):
+    best = 0
+    for x in nums:
+        n = 1
+        while x + n in nums:
+            n += 1
+        best = max(best, n)
+    return best
+```
+
+```python
+longest_run([100, 4, 200, 1, 3, 2]) ==> 4
+longest_run([0, 3, 7, 2, 5, 8, 4, 6, 0, 1]) ==> 9
+longest_run([]) ==> 0
+longest_run([(i * 7919) % 300007 for i in range(200000)]) ==> 4
+longest_run(list(range(150000, 0, -1))) ==> 150000
+```
+
+<details>
+<summary>Solution</summary>
+
+Put the numbers in a hash set (which also removes duplicates), and count upward only from numbers whose predecessor is absent, so every run is walked once. The starter searches the list itself, O(*n*) per lookup, from every starting point.
+
+<Code title="The longest run: solution">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+int cmp(const void* a, const void* b) { int x = *(const int*)a, y = *(const int*)b; return (x > y) - (x < y); }
+
+int main(void) {                         // in C, sorting is the simplest route: O(n log n)
+    int a[10] = {0, 3, 7, 2, 5, 8, 4, 6, 0, 1}, n = 10, best = n ? 1 : 0, run = 1;
+    qsort(a, n, sizeof(int), cmp);
+    for (int i = 1; i < n; i++) {
+        if (a[i] == a[i - 1]) continue;
+        run = a[i] == a[i - 1] + 1 ? run + 1 : 1;
+        if (run > best) best = run;
+    }
+    printf("%d\n", best);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <unordered_set>
+#include <vector>
+using namespace std;
+
+int longest_run(const vector<int>& nums) {
+    unordered_set<int> s(nums.begin(), nums.end());
+    int best = 0;
+    for (int x : s)
+        if (!s.count(x - 1)) { int n = 1; while (s.count(x + n)) n++; best = max(best, n); }
+    return best;
+}
+
+int main() { printf("%d\n", longest_run({0, 3, 7, 2, 5, 8, 4, 6, 0, 1})); }
+```
+
+```python
+def longest_run(nums):
+    s, best = set(nums), 0
+    for x in s:
+        if x - 1 not in s:
+            n = 1
+            while x + n in s:
+                n += 1
+            best = max(best, n)
+    return best
+
+
+print(longest_run([0, 3, 7, 2, 5, 8, 4, 6, 0, 1]))
+```
+
+```text
+9
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="Products of the others, with zeros">
+
+Write `others_product(nums)` returning, for each position, the product of all the other numbers modulo 1 000 000 007. Numbers are non-negative and may be zero, so division is not an option. It must handle 100 000 numbers.
+
+```python
+def others_product(nums):
+    M = 1_000_000_007
+    out = []
+    for i in range(len(nums)):
+        p = 1
+        for j in range(len(nums)):
+            if j != i:
+                p = p * nums[j] % M
+        out.append(p)
+    return out
+```
+
+```python
+others_product([1, 2, 3, 4]) ==> [24, 12, 8, 6]
+others_product([0, 4, 5]) ==> [20, 0, 0]
+others_product([0, 0, 3]) ==> [0, 0, 0]
+r = others_product([(i * 7919) % 999 + 1 for i in range(100000)])
+sum(r) % 1_000_000_007 ==> 465707576
+r[:2] ==> [633713833, 516325477]
+```
+
+<details>
+<summary>Solution</summary>
+
+Prefix products from the left, then multiply in suffix products from the right, all modulo *M*. Zeros need no special care, because nothing is divided. The starter multiplies *n* − 1 numbers for every position.
+
+<Code title="Products of the others: solution">
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    const long long M = 1000000007;
+    long long a[3] = {0, 4, 5}, out[3], p = 1;
+    for (int i = 0; i < 3; i++) { out[i] = p; p = p * a[i] % M; }
+    p = 1;
+    for (int i = 2; i >= 0; i--) { out[i] = out[i] * p % M; p = p * a[i] % M; }
+    printf("%lld %lld %lld\n", out[0], out[1], out[2]);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+vector<long long> others_product(const vector<long long>& a) {
+    const long long M = 1000000007;
+    vector<long long> out(a.size());
+    long long p = 1;
+    for (size_t i = 0; i < a.size(); i++) { out[i] = p; p = p * a[i] % M; }
+    p = 1;
+    for (size_t i = a.size(); i-- > 0;) { out[i] = out[i] * p % M; p = p * a[i] % M; }
+    return out;
+}
+
+int main() {
+    auto r = others_product({0, 4, 5});
+    printf("%lld %lld %lld\n", r[0], r[1], r[2]);
+}
+```
+
+```python
+def others_product(nums):
+    M = 1_000_000_007
+    out, p = [1] * len(nums), 1
+    for i, x in enumerate(nums):
+        out[i], p = p, p * x % M
+    p = 1
+    for i in reversed(range(len(nums))):
+        out[i], p = out[i] * p % M, p * nums[i] % M
+    return out
+
+
+print(*others_product([0, 4, 5]))
+```
+
+```text
+20 0 0
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Merging many intervals">
+
+Write `merge_intervals(intervals)` merging overlapping or touching intervals (given as `[start, end]` lists in any order) and returning them sorted by start, as lists. It must handle 100 000 intervals.
+
+```python
+def merge_intervals(intervals):
+    out = []
+    for a, b in intervals:
+        merged = [a, b]
+        rest = []
+        for c, d in out:
+            if c <= merged[1] and merged[0] <= d:
+                merged = [min(merged[0], c), max(merged[1], d)]
+            else:
+                rest.append([c, d])
+        out = rest + [merged]
+    return sorted(out)
+```
+
+```python
+merge_intervals([[1, 3], [2, 6], [8, 10], [15, 18]]) ==> [[1, 6], [8, 10], [15, 18]]
+merge_intervals([[1, 4], [4, 5]]) ==> [[1, 5]]
+r = merge_intervals([[(i * 7919) % 1000000, (i * 7919) % 1000000 + (i * 31) % 40] for i in range(100000)])
+len(r) ==> 18121
+r[:2] ==> [[0, 0], [1, 40]]
+sum(b - a for a, b in r) ==> 665289
+```
+
+<details>
+<summary>Solution</summary>
+
+Sort by start; then a single sweep either extends the last merged interval (when the next one starts at or before its end) or begins a new one. O(*n* log *n*) for the sort. The starter compares each new interval with every merged interval so far, about 18 000 of them by the end.
+
+<Code title="Merging many intervals: solution">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+typedef struct { int a, b; } Iv;
+int by_start(const void* x, const void* y) { const Iv *p = x, *q = y; return p->a != q->a ? (p->a > q->a) - (p->a < q->a) : (p->b > q->b) - (p->b < q->b); }
+
+int main(void) {
+    Iv iv[4] = {{15, 18}, {2, 6}, {8, 10}, {1, 3}}, out[4];
+    int n = 0;
+    qsort(iv, 4, sizeof(Iv), by_start);
+    for (int i = 0; i < 4; i++) {
+        if (n && iv[i].a <= out[n - 1].b) { if (iv[i].b > out[n - 1].b) out[n - 1].b = iv[i].b; }
+        else out[n++] = iv[i];
+    }
+    for (int i = 0; i < n; i++) printf("[%d, %d]%s", out[i].a, out[i].b, i < n - 1 ? " " : "\n");
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+vector<vector<int>> merge_intervals(vector<vector<int>> iv) {
+    sort(iv.begin(), iv.end());
+    vector<vector<int>> out;
+    for (auto& x : iv) {
+        if (!out.empty() && x[0] <= out.back()[1]) out.back()[1] = max(out.back()[1], x[1]);
+        else out.push_back(x);
+    }
+    return out;
+}
+
+int main() {
+    auto r = merge_intervals({{15, 18}, {2, 6}, {8, 10}, {1, 3}});
+    for (size_t i = 0; i < r.size(); i++) printf("[%d, %d]%s", r[i][0], r[i][1], i + 1 < r.size() ? " " : "\n");
+}
+```
+
+```python
+def merge_intervals(intervals):
+    out = []
+    for a, b in sorted(intervals):
+        if out and a <= out[-1][1]:
+            out[-1][1] = max(out[-1][1], b)
+        else:
+            out.append([a, b])
+    return out
+
+
+print(*merge_intervals([[15, 18], [2, 6], [8, 10], [1, 3]]))
+```
+
+```text
+[1, 6] [8, 10] [15, 18]
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'Two sum on an unsorted array in O(n) uses', o:['two pointers','a hash map of values seen so far','binary search','a heap'], a:1, w:'Two pointers would need sorting first.'},
+{q:'Kadane restarts the running sum when', o:['it becomes negative or zero','it exceeds the best','the element is negative','never'], a:0, w:'A non-positive prefix can only lower what follows.'},
+{q:'In "most water", which pointer moves?', o:['the taller line','the shorter line','both','a random one'], a:1, w:'Moving the taller one can never increase the water.'},
+{q:'Rotating right by k with reversals: reverse the whole array, then', o:['reverse the first k and the rest separately','sort it','reverse the last k only','swap the halves'], a:0, w:'Three reversals, O(1) extra space.'},
+{q:'Longest run in O(n) starts counting only at numbers that', o:['are even','have no predecessor in the set','are the smallest','appear twice'], a:1, w:'So each run is counted from its start, once.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Three sum.** Find all distinct triples that add up to 0 in −1 0 1 2 −1 −4.
+
+<details>
+<summary>Answer</summary>
+
+Sort (−4 −1 −1 0 1 2), fix each first element in turn (skipping repeats), and run two pointers on the rest for the remaining sum. The triples are [−1, −1, 2] and [−1, 0, 1]. O(*n*²).
+
+</details>
+
+**2. Kadane with positions.** Modify the best-subarray solution to return the shortest best subarray when several have the same sum. What changes?
+
+<details>
+<summary>Answer</summary>
+
+Record a new best only when the sum is strictly larger, or equal with a shorter span (end − start smaller). The running-sum logic is unchanged.
+
+</details>
+
+**3. Isomorphic strings.** Can the letters of "egg" be replaced one-for-one to make "add"? And "foo" to "bar"?
+
+<details>
+<summary>Answer</summary>
+
+Keep two hash maps, letter to letter in each direction, and check every position agrees with both. egg → add works (e→a, g→d); foo → bar fails, because o would have to map to both a and r.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+The second practice set moves to trees, graphs and dynamic programming: twelve more problems in the same format.

@@ -1,0 +1,907 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Recognising patterns"
+module: l1
+meta: about 45 minutes · 2 programs · 3 challenges · 5 quiz questions
+lede: "Most interview and contest problems are not new: they are one of about ten patterns in disguise. Two things give the pattern away. The input size says how fast the solution has to be, and so which family of algorithms is even possible. The wording carries clues: 'sorted', 'longest stretch', 'next bigger', 'fewest steps', 'all combinations'. This stop puts the two together into a map, then solves ten short problems, one per pattern, in all three languages, so that you can recognise each one the next time you meet it."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>Size, then clues
+
+<Fig name="l1-map" wide caption="The input size limits how much work per element is affordable; the wording points at a tool. A problem with n up to 100 000 that asks for the longest stretch obeying a rule is almost certainly a sliding window." />
+
+Three ideas carry this stop:
+
+1. **Read the constraints first.** About 10⁸ simple steps fit in a second. With *n* = 10⁵, O(*n*²) is 10¹⁰ steps and too slow, so the intended solution is O(*n* log *n*) or O(*n*). With *n* = 20, even 2ⁿ is only a million.
+2. **Match the wording to a pattern.** Each clue on the right of the map has a standard tool. Several may fit; try the simplest first.
+3. **Say it before you code it.** In an interview, state the brute force and its cost, then the pattern and why it applies, then the cost of the better solution. A correct plan said out loud is worth more than fast typing.
+
+## <span class="sec-tag">The idea</span>Ten patterns in one line each
+
+| Pattern | The trick | Typical cost |
+|---|---|---|
+| Two pointers | on sorted data, move the pointer whose side is too small or too big | O(*n*) |
+| Sliding window | grow the right end; shrink the left end until the rule holds again | O(*n*) |
+| Prefix sums + hash map | a subarray sum is a difference of two prefix sums; look up the partner | O(*n*) |
+| Monotonic stack | keep a stack of candidates in order; each element is pushed and popped once | O(*n*) |
+| Binary search on the answer | if capacity *c* works, every bigger one does; search for the smallest | O(*n* log range) |
+| Heap | keep the *k* best seen so far, or always take the smallest next | O(*n* log *k*) |
+| BFS | explore by distance; the first time you reach a cell is the shortest way | O(cells + moves) |
+| Backtracking | build a choice at a time; undo and try the next one; prune early | exponential, pruned |
+| Dynamic programming | the answer for a big case comes from answers for smaller ones | states × choices |
+| Union-find | merge groups as connections arrive; ask whether two items share a group | almost O(1) each |
+
+<Callout kind="core" title="How to talk through a problem">
+Repeat the problem in your own words and check an example. Say the brute force and its cost. Look at the constraints and name the cost you need. Pick the pattern and say why it fits. Walk through a small example by hand. Then code, and finish by testing an edge case: empty input, one element, all equal, the largest size.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>A sliding window
+
+<Viz kind="window" args="abcabcbb" caption="The window grows on the right and jumps forward on the left whenever a letter repeats, so each letter enters and leaves once. Try pwwkew and abba." />
+
+## <span class="sec-tag">The code</span>Ten problems, ten patterns
+
+<Code title="1. Two pointers, sliding window, prefix sums, monotonic stack, binary search on the answer">
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+// 1. two pointers: a pair in a sorted array with a given sum
+void two_sum_sorted(const int* a, int n, int target, int* i, int* j) {
+    *i = 0; *j = n - 1;
+    while (*i < *j) {
+        int s = a[*i] + a[*j];
+        if (s == target) return;
+        if (s < target) (*i)++; else (*j)--;
+    }
+    *i = *j = -1;
+}
+
+// 2. sliding window: longest stretch with no repeated letter
+int longest_distinct(const char* s, int* start) {
+    int last[256], lo = 0, best = 0;
+    for (int c = 0; c < 256; c++) last[c] = -1;
+    for (int hi = 0; s[hi]; hi++) {
+        unsigned char c = s[hi];
+        if (last[c] >= lo) lo = last[c] + 1;
+        last[c] = hi;
+        if (hi - lo + 1 > best) { best = hi - lo + 1; *start = lo; }
+    }
+    return best;
+}
+
+// 3. prefix sums + hash map: subarrays with sum k (a small open-addressing table)
+#define HS 1024
+long long keys[HS]; int vals[HS], used[HS];
+int* slot(long long k) {
+    unsigned h = (unsigned)(k * 2654435761u) % HS;
+    while (used[h] && keys[h] != k) h = (h + 1) % HS;
+    if (!used[h]) { used[h] = 1; keys[h] = k; vals[h] = 0; }
+    return &vals[h];
+}
+int subarrays_with_sum(const int* a, int n, int k) {
+    memset(used, 0, sizeof(used));
+    long long s = 0;
+    int count = 0;
+    (*slot(0))++;
+    for (int i = 0; i < n; i++) { s += a[i]; count += *slot(s - k); (*slot(s))++; }
+    return count;
+}
+
+// 4. monotonic stack: the next greater element to the right
+void next_greater(const int* a, int n, int* out) {
+    int st[64], top = 0;
+    for (int i = 0; i < n; i++) {
+        out[i] = -1;
+        while (top && a[st[top - 1]] < a[i]) out[st[--top]] = a[i];
+        st[top++] = i;
+    }
+}
+
+// 5. binary search on the answer: smallest ship capacity that moves everything in d days
+int days_needed(const int* w, int n, int cap) {
+    int days = 1, cur = 0;
+    for (int i = 0; i < n; i++) { if (cur + w[i] > cap) { days++; cur = 0; } cur += w[i]; }
+    return days;
+}
+int ship_capacity(const int* w, int n, int d) {
+    int lo = 0, hi = 0;
+    for (int i = 0; i < n; i++) { if (w[i] > lo) lo = w[i]; hi += w[i]; }
+    while (lo < hi) { int mid = (lo + hi) / 2; if (days_needed(w, n, mid) <= d) hi = mid; else lo = mid + 1; }
+    return lo;
+}
+
+int main(void) {
+    int a[6] = {1, 2, 4, 7, 11, 15}, i, j;
+    two_sum_sorted(a, 6, 15, &i, &j);
+    printf("two pointers: in 1 2 4 7 11 15, %d + %d = 15 at positions %d and %d\n", a[i], a[j], i, j);
+    int s1 = 0, s2 = 0, l1 = longest_distinct("abcabcbb", &s1), l2 = longest_distinct("pwwkew", &s2);
+    printf("sliding window: no repeats in abcabcbb: %.*s (%d), in pwwkew: %.*s (%d)\n", l1, "abcabcbb" + s1, l1, l2, "pwwkew" + s2, l2);
+    int b[8] = {3, 4, 7, 2, -3, 1, 4, 2};
+    printf("prefix sums + hash map: 3 4 7 2 -3 1 4 2 has %d subarrays summing to 7\n", subarrays_with_sum(b, 8, 7));
+    int c[5] = {2, 1, 2, 4, 3}, ng[5];
+    next_greater(c, 5, ng);
+    printf("monotonic stack: next greater of 2 1 2 4 3 is");
+    for (int k = 0; k < 5; k++) printf(" %d", ng[k]);
+    printf("\n");
+    int w[10];
+    for (int k = 0; k < 10; k++) w[k] = k + 1;
+    printf("binary search on the answer: weights 1..10 in 5 days need capacity %d\n", ship_capacity(w, 10, 5));
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <string>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+using namespace std;
+
+pair<int, int> two_sum_sorted(const vector<int>& a, int target) {
+    int i = 0, j = a.size() - 1;
+    while (i < j) {
+        int s = a[i] + a[j];
+        if (s == target) return {i, j};
+        if (s < target) i++; else j--;
+    }
+    return {-1, -1};
+}
+
+string longest_distinct(const string& s) {
+    vector<int> last(256, -1);
+    int lo = 0, best = 0, start = 0;
+    for (int hi = 0; hi < (int)s.size(); hi++) {
+        unsigned char c = s[hi];
+        if (last[c] >= lo) lo = last[c] + 1;
+        last[c] = hi;
+        if (hi - lo + 1 > best) { best = hi - lo + 1; start = lo; }
+    }
+    return s.substr(start, best);
+}
+
+int subarrays_with_sum(const vector<int>& a, int k) {
+    unordered_map<long long, int> seen{{0, 1}};
+    long long s = 0;
+    int count = 0;
+    for (int x : a) { s += x; auto it = seen.find(s - k); if (it != seen.end()) count += it->second; seen[s]++; }
+    return count;
+}
+
+vector<int> next_greater(const vector<int>& a) {
+    vector<int> out(a.size(), -1), st;
+    for (int i = 0; i < (int)a.size(); i++) {
+        while (!st.empty() && a[st.back()] < a[i]) { out[st.back()] = a[i]; st.pop_back(); }
+        st.push_back(i);
+    }
+    return out;
+}
+
+int ship_capacity(const vector<int>& w, int d) {
+    int lo = 0, hi = 0;
+    for (int x : w) { lo = max(lo, x); hi += x; }
+    auto days = [&](int cap) { int dd = 1, cur = 0; for (int x : w) { if (cur + x > cap) { dd++; cur = 0; } cur += x; } return dd; };
+    while (lo < hi) { int mid = (lo + hi) / 2; if (days(mid) <= d) hi = mid; else lo = mid + 1; }
+    return lo;
+}
+
+int main() {
+    vector<int> a = {1, 2, 4, 7, 11, 15};
+    auto [i, j] = two_sum_sorted(a, 15);
+    printf("two pointers: in 1 2 4 7 11 15, %d + %d = 15 at positions %d and %d\n", a[i], a[j], i, j);
+    string x = longest_distinct("abcabcbb"), y = longest_distinct("pwwkew");
+    printf("sliding window: no repeats in abcabcbb: %s (%zu), in pwwkew: %s (%zu)\n", x.c_str(), x.size(), y.c_str(), y.size());
+    printf("prefix sums + hash map: 3 4 7 2 -3 1 4 2 has %d subarrays summing to 7\n", subarrays_with_sum({3, 4, 7, 2, -3, 1, 4, 2}, 7));
+    printf("monotonic stack: next greater of 2 1 2 4 3 is");
+    for (int v : next_greater({2, 1, 2, 4, 3})) printf(" %d", v);
+    printf("\n");
+    printf("binary search on the answer: weights 1..10 in 5 days need capacity %d\n", ship_capacity({1, 2, 3, 4, 5, 6, 7, 8, 9, 10}, 5));
+}
+```
+
+```python
+from collections import defaultdict
+
+
+def two_sum_sorted(a, target):          # two pointers
+    i, j = 0, len(a) - 1
+    while i < j:
+        s = a[i] + a[j]
+        if s == target:
+            return i, j
+        if s < target:
+            i += 1
+        else:
+            j -= 1
+    return -1, -1
+
+
+def longest_distinct(s):                # sliding window
+    last, lo, best, start = {}, 0, 0, 0
+    for hi, c in enumerate(s):
+        if last.get(c, -1) >= lo:
+            lo = last[c] + 1
+        last[c] = hi
+        if hi - lo + 1 > best:
+            best, start = hi - lo + 1, lo
+    return s[start:start + best]
+
+
+def subarrays_with_sum(a, k):           # prefix sums + hash map
+    seen, s, count = defaultdict(int), 0, 0
+    seen[0] = 1
+    for x in a:
+        s += x
+        count += seen[s - k]            # earlier prefixes that leave exactly k
+        seen[s] += 1
+    return count
+
+
+def next_greater(a):                    # monotonic stack
+    out, st = [-1] * len(a), []
+    for i, x in enumerate(a):
+        while st and a[st[-1]] < x:
+            out[st.pop()] = x
+        st.append(i)
+    return out
+
+
+def ship_capacity(w, d):                # binary search on the answer
+    def days(cap):
+        n, cur = 1, 0
+        for x in w:
+            if cur + x > cap:
+                n, cur = n + 1, 0
+            cur += x
+        return n
+    lo, hi = max(w), sum(w)
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if days(mid) <= d:
+            hi = mid
+        else:
+            lo = mid + 1
+    return lo
+
+
+a = [1, 2, 4, 7, 11, 15]
+i, j = two_sum_sorted(a, 15)
+print(f"two pointers: in 1 2 4 7 11 15, {a[i]} + {a[j]} = 15 at positions {i} and {j}")
+x, y = longest_distinct("abcabcbb"), longest_distinct("pwwkew")
+print(f"sliding window: no repeats in abcabcbb: {x} ({len(x)}), in pwwkew: {y} ({len(y)})")
+print(f"prefix sums + hash map: 3 4 7 2 -3 1 4 2 has {subarrays_with_sum([3, 4, 7, 2, -3, 1, 4, 2], 7)} subarrays summing to 7")
+print("monotonic stack: next greater of 2 1 2 4 3 is", *next_greater([2, 1, 2, 4, 3]))
+print(f"binary search on the answer: weights 1..10 in 5 days need capacity {ship_capacity(list(range(1, 11)), 5)}")
+```
+
+```text
+two pointers: in 1 2 4 7 11 15, 4 + 11 = 15 at positions 2 and 4
+sliding window: no repeats in abcabcbb: abc (3), in pwwkew: wke (3)
+prefix sums + hash map: 3 4 7 2 -3 1 4 2 has 4 subarrays summing to 7
+monotonic stack: next greater of 2 1 2 4 3 is 4 2 4 -1 -1
+binary search on the answer: weights 1..10 in 5 days need capacity 15
+```
+
+</Code>
+
+<Code title="2. Heap, BFS, backtracking, dynamic programming, union-find">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+// 6. heap (here a sort, since the counts are few): the k most frequent words
+typedef struct { char w[16]; int c; } WC;
+int by_count(const void* a, const void* b) {
+    const WC *x = a, *y = b;
+    if (x->c != y->c) return y->c - x->c;
+    return strcmp(x->w, y->w);
+}
+
+// 7. BFS: islands in a grid
+int islands(char g[][8], int rows, int cols) {
+    int count = 0, qr[64], qc[64], dr[4] = {1, -1, 0, 0}, dc[4] = {0, 0, 1, -1};
+    for (int r = 0; r < rows; r++)
+        for (int c = 0; c < cols; c++) {
+            if (g[r][c] != '1') continue;
+            count++;
+            int h = 0, t = 0;
+            qr[t] = r; qc[t++] = c; g[r][c] = '0';
+            while (h < t) {
+                int cr = qr[h], cc = qc[h++];
+                for (int d = 0; d < 4; d++) {
+                    int nr = cr + dr[d], nc = cc + dc[d];
+                    if (nr >= 0 && nr < rows && nc >= 0 && nc < cols && g[nr][nc] == '1') { g[nr][nc] = '0'; qr[t] = nr; qc[t++] = nc; }
+                }
+            }
+        }
+    return count;
+}
+
+// 8. backtracking: combinations that add up to a target (numbers may repeat)
+int cand[4] = {2, 3, 6, 7}, chosen[16], depth = 0;
+void combine(int start, int left) {
+    if (left == 0) {
+        printf(" [");
+        for (int i = 0; i < depth; i++) printf(i ? " %d" : "%d", chosen[i]);
+        printf("]");
+        return;
+    }
+    for (int i = start; i < 4 && cand[i] <= left; i++) { chosen[depth++] = cand[i]; combine(i, left - cand[i]); depth--; }
+}
+
+// 9. dynamic programming: fewest coins
+int fewest_coins(const int* coins, int nc, int amount) {
+    int best[64];
+    best[0] = 0;
+    for (int a = 1; a <= amount; a++) {
+        best[a] = -1;
+        for (int i = 0; i < nc; i++)
+            if (coins[i] <= a && best[a - coins[i]] >= 0 && (best[a] < 0 || best[a - coins[i]] + 1 < best[a])) best[a] = best[a - coins[i]] + 1;
+    }
+    return best[amount];
+}
+
+// 10. union-find: how many friend groups
+int parent[16];
+int find(int x) { while (parent[x] != x) x = parent[x] = parent[parent[x]]; return x; }
+
+int main(void) {
+    const char* text = "the day is sunny the the the sunny is is";
+    WC wc[16]; int nw = 0;
+    char buf[64]; strcpy(buf, text);
+    for (char* tok = strtok(buf, " "); tok; tok = strtok(NULL, " ")) {
+        int k = 0;
+        while (k < nw && strcmp(wc[k].w, tok)) k++;
+        if (k == nw) { strcpy(wc[nw].w, tok); wc[nw++].c = 0; }
+        wc[k].c++;
+    }
+    qsort(wc, nw, sizeof(WC), by_count);
+    printf("heap: the 3 most frequent words are %s (%d), %s (%d), %s (%d)\n", wc[0].w, wc[0].c, wc[1].w, wc[1].c, wc[2].w, wc[2].c);
+
+    char g[4][8] = {"11000", "11000", "00100", "00011"};
+    printf("BFS: the grid 11000 11000 00100 00011 has %d islands\n", islands(g, 4, 5));
+    printf("backtracking: combinations of 2 3 6 7 that add up to 7:");
+    combine(0, 7);
+    printf("\n");
+    int c1[3] = {1, 2, 5}, c2[1] = {2};
+    printf("dynamic programming: fewest coins for 11 from 1 2 5 is %d; for 3 from 2 it is %d (impossible)\n", fewest_coins(c1, 3, 11), fewest_coins(c2, 1, 3));
+    int pairs[6][2] = {{0, 1}, {1, 2}, {3, 4}, {5, 6}, {6, 7}, {8, 9}}, groups = 10;
+    for (int i = 0; i < 10; i++) parent[i] = i;
+    for (int i = 0; i < 6; i++) { int a = find(pairs[i][0]), b = find(pairs[i][1]); if (a != b) { parent[a] = b; groups--; } }
+    printf("union-find: 10 people and 6 friendships form %d groups\n", groups);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <functional>
+#include <map>
+#include <numeric>
+#include <queue>
+#include <sstream>
+#include <string>
+#include <utility>
+#include <vector>
+using namespace std;
+
+vector<pair<string, int>> top_words(const string& text, int k) {
+    map<string, int> count;
+    istringstream in(text);
+    for (string w; in >> w;) count[w]++;
+    auto worse = [](const pair<string, int>& a, const pair<string, int>& b) { return a.second != b.second ? a.second > b.second : a.first < b.first; };
+    priority_queue<pair<string, int>, vector<pair<string, int>>, decltype(worse)> heap(worse);   // keeps the k best
+    for (auto& e : count) { heap.push(e); if ((int)heap.size() > k) heap.pop(); }
+    vector<pair<string, int>> out;
+    while (!heap.empty()) { out.push_back(heap.top()); heap.pop(); }
+    reverse(out.begin(), out.end());
+    return out;
+}
+
+int islands(vector<string> g) {
+    int rows = g.size(), cols = g[0].size(), count = 0;
+    int dr[4] = {1, -1, 0, 0}, dc[4] = {0, 0, 1, -1};
+    for (int r = 0; r < rows; r++)
+        for (int c = 0; c < cols; c++) {
+            if (g[r][c] != '1') continue;
+            count++;
+            queue<pair<int, int>> q;
+            q.push({r, c}); g[r][c] = '0';
+            while (!q.empty()) {
+                auto [cr, cc] = q.front(); q.pop();
+                for (int d = 0; d < 4; d++) {
+                    int nr = cr + dr[d], nc = cc + dc[d];
+                    if (nr >= 0 && nr < rows && nc >= 0 && nc < cols && g[nr][nc] == '1') { g[nr][nc] = '0'; q.push({nr, nc}); }
+                }
+            }
+        }
+    return count;
+}
+
+void combine(const vector<int>& cand, int start, int left, vector<int>& chosen, vector<vector<int>>& out) {
+    if (left == 0) { out.push_back(chosen); return; }
+    for (int i = start; i < (int)cand.size() && cand[i] <= left; i++) {
+        chosen.push_back(cand[i]);
+        combine(cand, i, left - cand[i], chosen, out);
+        chosen.pop_back();
+    }
+}
+
+int fewest_coins(const vector<int>& coins, int amount) {
+    vector<int> best(amount + 1, -1);
+    best[0] = 0;
+    for (int a = 1; a <= amount; a++)
+        for (int c : coins)
+            if (c <= a && best[a - c] >= 0 && (best[a] < 0 || best[a - c] + 1 < best[a])) best[a] = best[a - c] + 1;
+    return best[amount];
+}
+
+int main() {
+    auto t = top_words("the day is sunny the the the sunny is is", 3);
+    printf("heap: the 3 most frequent words are %s (%d), %s (%d), %s (%d)\n", t[0].first.c_str(), t[0].second, t[1].first.c_str(), t[1].second, t[2].first.c_str(), t[2].second);
+    printf("BFS: the grid 11000 11000 00100 00011 has %d islands\n", islands({"11000", "11000", "00100", "00011"}));
+    vector<vector<int>> combos;
+    vector<int> chosen;
+    combine({2, 3, 6, 7}, 0, 7, chosen, combos);
+    printf("backtracking: combinations of 2 3 6 7 that add up to 7:");
+    for (auto& c : combos) { printf(" ["); for (size_t i = 0; i < c.size(); i++) printf(i ? " %d" : "%d", c[i]); printf("]"); }
+    printf("\n");
+    printf("dynamic programming: fewest coins for 11 from 1 2 5 is %d; for 3 from 2 it is %d (impossible)\n", fewest_coins({1, 2, 5}, 11), fewest_coins({2}, 3));
+    vector<int> parent(10);
+    iota(parent.begin(), parent.end(), 0);
+    function<int(int)> find = [&](int x) { return parent[x] == x ? x : parent[x] = find(parent[x]); };
+    int groups = 10;
+    for (auto [a, b] : vector<pair<int, int>>{{0, 1}, {1, 2}, {3, 4}, {5, 6}, {6, 7}, {8, 9}}) {
+        int ra = find(a), rb = find(b);
+        if (ra != rb) { parent[ra] = rb; groups--; }
+    }
+    printf("union-find: 10 people and 6 friendships form %d groups\n", groups);
+}
+```
+
+```python
+import heapq
+from collections import Counter, deque
+
+
+def top_words(text, k):                 # heap of the k best (count, word) pairs
+    counts = Counter(text.split())
+    return heapq.nsmallest(k, counts.items(), key=lambda e: (-e[1], e[0]))
+
+
+def islands(grid):                      # BFS from every unvisited land cell
+    g = [list(row) for row in grid]
+    rows, cols, count = len(g), len(g[0]), 0
+    for r in range(rows):
+        for c in range(cols):
+            if g[r][c] != "1":
+                continue
+            count += 1
+            q = deque([(r, c)])
+            g[r][c] = "0"
+            while q:
+                cr, cc = q.popleft()
+                for nr, nc in ((cr + 1, cc), (cr - 1, cc), (cr, cc + 1), (cr, cc - 1)):
+                    if 0 <= nr < rows and 0 <= nc < cols and g[nr][nc] == "1":
+                        g[nr][nc] = "0"
+                        q.append((nr, nc))
+    return count
+
+
+def combine(cand, target):              # backtracking
+    out, chosen = [], []
+    def go(start, left):
+        if left == 0:
+            out.append(chosen[:])
+            return
+        for i in range(start, len(cand)):
+            if cand[i] > left:
+                break                   # sorted, so nothing later fits either
+            chosen.append(cand[i])
+            go(i, left - cand[i])
+            chosen.pop()
+    go(0, target)
+    return out
+
+
+def fewest_coins(coins, amount):        # dynamic programming
+    best = [0] + [-1] * amount
+    for a in range(1, amount + 1):
+        for c in coins:
+            if c <= a and best[a - c] >= 0 and (best[a] < 0 or best[a - c] + 1 < best[a]):
+                best[a] = best[a - c] + 1
+    return best[amount]
+
+
+def groups(n, pairs):                   # union-find
+    parent = list(range(n))
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+    count = n
+    for a, b in pairs:
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[ra] = rb
+            count -= 1
+    return count
+
+
+t = top_words("the day is sunny the the the sunny is is", 3)
+print("heap: the 3 most frequent words are " + ", ".join(f"{w} ({c})" for w, c in t))
+print(f"BFS: the grid 11000 11000 00100 00011 has {islands(['11000', '11000', '00100', '00011'])} islands")
+print("backtracking: combinations of 2 3 6 7 that add up to 7:", *["[" + " ".join(map(str, c)) + "]" for c in combine([2, 3, 6, 7], 7)])
+print(f"dynamic programming: fewest coins for 11 from 1 2 5 is {fewest_coins([1, 2, 5], 11)}; for 3 from 2 it is {fewest_coins([2], 3)} (impossible)")
+print(f"union-find: 10 people and 6 friendships form {groups(10, [(0, 1), (1, 2), (3, 4), (5, 6), (6, 7), (8, 9)])} groups")
+```
+
+```text
+heap: the 3 most frequent words are the (4), is (3), sunny (2)
+BFS: the grid 11000 11000 00100 00011 has 3 islands
+backtracking: combinations of 2 3 6 7 that add up to 7: [2 2 3] [7]
+dynamic programming: fewest coins for 11 from 1 2 5 is 3; for 3 from 2 it is -1 (impossible)
+union-find: 10 people and 6 friendships form 4 groups
+```
+
+</Code>
+
+Each of these ten fits in a few lines once the pattern is named. The work in a real problem is spotting which one it is, and the clue words in the map are what to listen for.
+
+## <span class="sec-tag">Costs at a glance</span>What each size allows
+
+| Largest *n* | Affordable cost | Examples |
+|---|---|---|
+| about 10 | O(*n*!) | every ordering, travelling salesman by brute force |
+| about 20 | O(2ⁿ · *n*) | every subset, bitmask DP |
+| about 500 | O(*n*³) | Floyd–Warshall, interval DP |
+| about 5 000 | O(*n*²) | edit distance, all pairs |
+| about 10⁶ | O(*n* log *n*) | sorting, heaps, binary search per element |
+| about 10⁸ | O(*n*) | one pass with two pointers or a hash map |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="Subarrays that add up">
+
+Write `count_subarrays(nums, k)` returning how many contiguous non-empty subarrays of `nums` add up to exactly `k`. Numbers may be negative. It must handle 100 000 numbers.
+
+```python
+def count_subarrays(nums, k):
+    count = 0
+    for i in range(len(nums)):
+        s = 0
+        for j in range(i, len(nums)):
+            s += nums[j]
+            if s == k:
+                count += 1
+    return count
+```
+
+```python
+count_subarrays([1, 1, 1], 2) ==> 2
+count_subarrays([3, 4, 7, 2, -3, 1, 4, 2], 7) ==> 4
+count_subarrays([1, -1, 0], 0) ==> 3
+count_subarrays([(i * 7919) % 21 - 10 for i in range(100000)], 0) ==> 555518254
+count_subarrays([(i * 7919) % 21 - 10 for i in range(100000)], 25) ==> 22671882
+```
+
+<details>
+<summary>Solution</summary>
+
+A subarray from *i* + 1 to *j* adds up to *k* exactly when prefix[*j*] − prefix[*i*] = *k*. Walk once, keeping a count of each prefix sum seen so far, and add the count of prefix − *k* at every step. The starter tries all five billion subarrays.
+
+<Code title="Subarrays that add up: solution">
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+#define HS 64
+long long keys[HS]; int vals[HS], used[HS];
+int* slot(long long k) {
+    unsigned h = (unsigned)((unsigned long long)k * 2654435761u) % HS;
+    while (used[h] && keys[h] != k) h = (h + 1) % HS;
+    if (!used[h]) { used[h] = 1; keys[h] = k; vals[h] = 0; }
+    return &vals[h];
+}
+
+int main(void) {
+    int a[8] = {3, 4, 7, 2, -3, 1, 4, 2}, k = 7, count = 0;
+    long long s = 0;
+    (*slot(0))++;
+    for (int i = 0; i < 8; i++) { s += a[i]; count += *slot(s - k); (*slot(s))++; }
+    printf("%d\n", count);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <unordered_map>
+#include <vector>
+using namespace std;
+
+long long count_subarrays(const vector<int>& nums, long long k) {
+    unordered_map<long long, long long> seen{{0, 1}};
+    long long s = 0, count = 0;
+    for (int x : nums) { s += x; auto it = seen.find(s - k); if (it != seen.end()) count += it->second; seen[s]++; }
+    return count;
+}
+
+int main() { printf("%lld\n", count_subarrays({3, 4, 7, 2, -3, 1, 4, 2}, 7)); }
+```
+
+```python
+from collections import defaultdict
+
+def count_subarrays(nums, k):
+    seen, s, count = defaultdict(int), 0, 0
+    seen[0] = 1
+    for x in nums:
+        s += x
+        count += seen[s - k]
+        seen[s] += 1
+    return count
+
+
+print(count_subarrays([3, 4, 7, 2, -3, 1, 4, 2], 7))
+```
+
+```text
+4
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="Wait for a warmer day">
+
+`temps[i]` is the temperature on day *i*. Write `days_to_warmer(temps)` returning, for each day, how many days later a strictly warmer day comes, or 0 if none does. It must handle 100 000 days.
+
+```python
+def days_to_warmer(temps):
+    out = [0] * len(temps)
+    for i in range(len(temps)):
+        for j in range(i + 1, len(temps)):
+            if temps[j] > temps[i]:
+                out[i] = j - i
+                break
+    return out
+```
+
+```python
+days_to_warmer([73, 74, 75, 71, 69, 72, 76, 73]) ==> [1, 1, 4, 2, 1, 1, 0, 0]
+days_to_warmer([30, 20, 10]) ==> [0, 0, 0]
+r = days_to_warmer([100000 - i for i in range(100000)] + [200000])
+sum(r) ==> 5000050000
+r[:3] ==> [100000, 99999, 99998]
+r2 = days_to_warmer([(i * 7919) % 1000 for i in range(100000)])
+sum(r2) ==> 826849
+```
+
+<details>
+<summary>Solution</summary>
+
+"Next bigger" is the monotonic-stack clue. Keep a stack of days still waiting, with falling temperatures; each new day pops and answers every waiting day that is colder. Every day is pushed and popped once. On a long cooling spell the starter scans almost to the end for every day.
+
+<Code title="Wait for a warmer day: solution">
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    int t[8] = {73, 74, 75, 71, 69, 72, 76, 73}, out[8] = {0}, st[8], top = 0;
+    for (int i = 0; i < 8; i++) {
+        while (top && t[st[top - 1]] < t[i]) { int j = st[--top]; out[j] = i - j; }
+        st[top++] = i;
+    }
+    for (int i = 0; i < 8; i++) printf("%d%s", out[i], i < 7 ? " " : "\n");
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+vector<int> days_to_warmer(const vector<int>& t) {
+    vector<int> out(t.size()), st;
+    for (int i = 0; i < (int)t.size(); i++) {
+        while (!st.empty() && t[st.back()] < t[i]) { out[st.back()] = i - st.back(); st.pop_back(); }
+        st.push_back(i);
+    }
+    return out;
+}
+
+int main() {
+    auto r = days_to_warmer({73, 74, 75, 71, 69, 72, 76, 73});
+    for (size_t i = 0; i < r.size(); i++) printf("%d%s", r[i], i + 1 < r.size() ? " " : "\n");
+}
+```
+
+```python
+def days_to_warmer(temps):
+    out, waiting = [0] * len(temps), []      # waiting: days not yet answered, temperatures falling
+    for i, t in enumerate(temps):
+        while waiting and temps[waiting[-1]] < t:
+            j = waiting.pop()
+            out[j] = i - j
+        waiting.append(i)
+    return out
+
+
+print(*days_to_warmer([73, 74, 75, 71, 69, 72, 76, 73]))
+```
+
+```text
+1 1 4 2 1 1 0 0
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="The smallest ship">
+
+Packages with weights `weights` must be shipped in their given order within `days` days; each day the ship takes packages from the front of the line until the next one would exceed its capacity. Write `ship_capacity(weights, days)` returning the smallest capacity that does it. It must handle 100 000 packages.
+
+```python
+def ship_capacity(weights, days):
+    cap = max(weights)
+    while True:
+        used, load = 1, 0
+        for w in weights:
+            if load + w > cap:
+                used, load = used + 1, 0
+            load += w
+        if used <= days:
+            return cap
+        cap += 1
+```
+
+```python
+ship_capacity(list(range(1, 11)), 5) ==> 15
+ship_capacity([3, 2, 2, 4, 1, 4], 3) ==> 6
+ship_capacity([1, 2, 3, 1, 1], 4) ==> 3
+W = [(i * 7919) % 1000 + 1 for i in range(100000)]
+ship_capacity(W, 50) ==> 1001000
+ship_capacity(W, 100000) ==> 1000
+ship_capacity(W, 1) ==> 50050000
+```
+
+<details>
+<summary>Solution</summary>
+
+"Smallest value that still works" is binary search on the answer: if a capacity works, every larger one does too. Search between the heaviest package and the total weight, checking each middle value with one greedy pass. That is about 26 passes here, against the starter's million.
+
+<Code title="The smallest ship: solution">
+
+```c
+#include <stdio.h>
+
+int days_needed(const int* w, int n, long long cap) {
+    int days = 1;
+    long long load = 0;
+    for (int i = 0; i < n; i++) { if (load + w[i] > cap) { days++; load = 0; } load += w[i]; }
+    return days;
+}
+
+int main(void) {
+    int w[10];
+    long long lo = 0, hi = 0;
+    for (int i = 0; i < 10; i++) { w[i] = i + 1; if (w[i] > lo) lo = w[i]; hi += w[i]; }
+    while (lo < hi) { long long mid = (lo + hi) / 2; if (days_needed(w, 10, mid) <= 5) hi = mid; else lo = mid + 1; }
+    printf("%lld\n", lo);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+long long ship_capacity(const vector<int>& w, int days) {
+    long long lo = *max_element(w.begin(), w.end()), hi = 0;
+    for (int x : w) hi += x;
+    auto used = [&](long long cap) { int d = 1; long long load = 0; for (int x : w) { if (load + x > cap) { d++; load = 0; } load += x; } return d; };
+    while (lo < hi) { long long mid = (lo + hi) / 2; if (used(mid) <= days) hi = mid; else lo = mid + 1; }
+    return lo;
+}
+
+int main() { printf("%lld\n", ship_capacity({1, 2, 3, 4, 5, 6, 7, 8, 9, 10}, 5)); }
+```
+
+```python
+def ship_capacity(weights, days):
+    def used(cap):
+        d, load = 1, 0
+        for w in weights:
+            if load + w > cap:
+                d, load = d + 1, 0
+            load += w
+        return d
+    lo, hi = max(weights), sum(weights)
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if used(mid) <= days:
+            hi = mid
+        else:
+            lo = mid + 1
+    return lo
+
+
+print(ship_capacity(list(range(1, 11)), 5))
+```
+
+```text
+15
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'n is up to 200 000. Which cost is most likely intended?', o:['O(n²)','O(n log n) or O(n)','O(2ⁿ)','O(n³)'], a:1, w:'n² would be 4·10¹⁰ steps.'},
+{q:'"Find the longest substring with at most two different letters" suggests', o:['backtracking','sliding window','union-find','Dijkstra'], a:1, w:'Longest stretch obeying a rule.'},
+{q:'"For each element, the next element to its right that is bigger" suggests', o:['a heap','a monotonic stack','DP','a trie'], a:1, w:'Each element waits on the stack until something bigger arrives.'},
+{q:'"Fewest moves from the start to the exit of a grid" suggests', o:['DFS','BFS','binary search','prefix sums'], a:1, w:'Unweighted shortest path.'},
+{q:'"The smallest speed that finishes in time" suggests', o:['binary search on the answer','two pointers','a hash map','union-find'], a:0, w:'If a speed works, every faster one does.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Name the pattern.** "Given meeting times, find the fewest rooms needed." Which pattern, and what is the cost?
+
+<details>
+<summary>Answer</summary>
+
+Sort by start time and keep a min-heap of end times of meetings in progress: before each meeting, pop rooms that have freed up; the heap's largest size is the answer. O(*n* log *n*). (A sweep over sorted starts and ends also works.)
+
+</details>
+
+**2. Name the pattern.** "Can these courses be finished, given which ones must come before others?"
+
+<details>
+<summary>Answer</summary>
+
+A directed graph with "must come before" edges; the courses can be finished exactly when it has no cycle. Topological sort (Kahn's algorithm with in-degrees, or DFS with colours), O(*V* + *E*).
+
+</details>
+
+**3. When the clue misleads.** "Find a pair with sum *k*" suggests two pointers. When is a hash set better?
+
+<details>
+<summary>Answer</summary>
+
+Two pointers need sorted data. If the array is unsorted and you must keep the original positions, sorting costs O(*n* log *n*) and loses them, while one pass with a hash set of values seen so far finds a pair in O(*n*).
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+Recognising the algorithm is half the work; the other half is choosing the data structure that makes it fast. The next stop puts every structure from the course in one table of costs, with the containers C, C++ and Python give you for each.

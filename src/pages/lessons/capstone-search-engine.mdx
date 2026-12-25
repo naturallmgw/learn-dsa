@@ -1,0 +1,929 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Capstone: a search engine"
+module: l7
+meta: about 75 minutes · 2 programs · 3 challenges · 5 quiz questions
+lede: "The last stop builds a tiny search engine over six documents, using five structures from the course: string processing to split text into words, a hash map to hold an inverted index from each word to the documents that contain it, set intersection to answer 'all of these words', a trie to suggest words as someone types, and TF-IDF scores kept in a heap to return the best few results. The same design, scaled up, sits behind every real search box."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>The engine's parts
+
+<Fig name="l7-engine" wide caption="Text becomes tokens, tokens fill an inverted index, and a query is answered from the index alone: matching documents are scored with TF-IDF and the best few are kept in a heap. A trie over the same words suggests completions." />
+
+Three ideas carry this stop:
+
+1. **Index once, query many times.** Reading every document for every query is hopeless at scale. An inverted index maps each word to the documents (and counts) that contain it, so a query only touches the lists for its own words.
+2. **Rare words matter more.** "finds" is in four of six documents and says little; "heap" is in one and says a lot. TF-IDF multiplies how often a word appears in a document (term frequency) by how rare it is across documents (inverse document frequency).
+3. **Only the top few are wanted.** Sorting every match is wasted work when the page shows ten results. A min-heap of size *k* keeps the best *k* in O(*n* log *k*).
+
+## <span class="sec-tag">The idea</span>Five steps
+
+| Step | What it does | Structure | Cost |
+|---|---|---|---|
+| Tokenise | lower-case, keep letters, drop common words like "the" | string scanning, a set of stop words | O(text length) |
+| Index | word → list of (document, count), documents in order | hash map of lists | O(total words) |
+| All-words query | documents containing every query word | intersect the lists, rarest first | O(sum of list lengths) |
+| Suggest | the 3 most frequent words starting with what was typed | trie | O(prefix + words below it) |
+| Rank | score = Σ (count ÷ document length) × log(*N* ÷ documents with the word) | posting lists, then a heap of size *k* | O(matches × log *k*) |
+
+<Callout kind="core" title="Why the logarithm">
+A word in every document has idf = log(*N*/*N*) = 0, so it adds nothing. A word in one document of a million has idf = log 1 000 000 ≈ 13.8. The logarithm keeps very rare words from swamping everything else: a word ten times rarer adds only log 10 ≈ 2.3 more, not ten times as much.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>The best three, by heap
+
+<Viz kind="topk" args="5 1 9 3 7 2 8 6" caption="The heap holds only three scores, weakest at the root. Most newcomers lose to the root and are ignored at once. Try 1 2 3 4 5 6 7 8, the worst case, where every newcomer wins." />
+
+## <span class="sec-tag">The code</span>The engine
+
+<Code title="1. Tokenise, index, all-words queries and suggestions">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+const char* DOCS[6] = {
+    "Dijkstra finds the shortest path in a graph with weights.",
+    "A heap gives the smallest item quickly, and Dijkstra uses a heap.",
+    "Binary search finds an item in a sorted array.",
+    "A trie stores words and finds every word with a given prefix.",
+    "Hash tables find an item by its key in constant time.",
+    "Graph search: breadth-first search finds the shortest path when there are no weights.",
+};
+const char* STOP[] = {"a", "an", "the", "in", "with", "and", "by", "its", "are", "when", "there", "no", "every"};
+
+int is_stop(const char* w) { for (size_t i = 0; i < sizeof(STOP) / sizeof(*STOP); i++) if (!strcmp(STOP[i], w)) return 1; return 0; }
+
+// the index: distinct words, each with (document, count) postings in document order
+char word[64][16]; int nwords = 0, post_doc[64][6], post_cnt[64][6], npost[64], total = 0;
+int word_id(const char* w) {
+    for (int i = 0; i < nwords; i++) if (!strcmp(word[i], w)) return i;     // a hash map in a real engine
+    strcpy(word[nwords], w); npost[nwords] = 0;
+    return nwords++;
+}
+void add_token(int d, const char* w) {
+    int i = word_id(w);
+    if (npost[i] && post_doc[i][npost[i] - 1] == d) post_cnt[i][npost[i] - 1]++;
+    else { post_doc[i][npost[i]] = d; post_cnt[i][npost[i]++] = 1; }
+    total++;
+}
+int find_word(const char* w) { for (int i = 0; i < nwords; i++) if (!strcmp(word[i], w)) return i; return -1; }
+
+// a trie for suggestions; each word's end stores its total count
+typedef struct Node { struct Node* kid[26]; int count; } Node;
+Node* root;
+void trie_add(const char* w, int c) {
+    Node* n = root;
+    for (; *w; w++) { int k = *w - 'a'; if (!n->kid[k]) n->kid[k] = calloc(1, sizeof(Node)); n = n->kid[k]; }
+    n->count = c;
+}
+char best_w[3][16]; int best_c[3], nbest;
+void consider(const char* w, int c) {                  // keep the top 3 by count, then alphabetically
+    int i = nbest < 3 ? nbest++ : 3;
+    while (i > 0 && (c > best_c[i - 1] || (c == best_c[i - 1] && strcmp(w, best_w[i - 1]) < 0))) {
+        if (i < 3) { best_c[i] = best_c[i - 1]; strcpy(best_w[i], best_w[i - 1]); }
+        i--;
+    }
+    if (i < 3) { best_c[i] = c; strcpy(best_w[i], w); }
+}
+void walk(Node* n, char* buf, int len) {
+    if (n->count) { buf[len] = 0; consider(buf, n->count); }
+    for (int k = 0; k < 26; k++) if (n->kid[k]) { buf[len] = 'a' + k; walk(n->kid[k], buf, len + 1); }
+}
+void suggest(const char* prefix) {
+    Node* n = root;
+    for (const char* p = prefix; *p && n; p++) n = n->kid[*p - 'a'];
+    nbest = 0;
+    char buf[16];
+    strcpy(buf, prefix);
+    if (n) walk(n, buf, strlen(prefix));
+    printf(" %s ->", prefix);
+    for (int i = 0; i < nbest; i++) printf(" %s", best_w[i]);
+}
+
+void all_words(const char* a, const char* b) {         // intersect two sorted posting lists
+    int x = find_word(a), y = find_word(b), i = 0, j = 0;
+    printf(" %s %s ->", a, b);
+    while (x >= 0 && y >= 0 && i < npost[x] && j < npost[y]) {
+        if (post_doc[x][i] == post_doc[y][j]) { printf(" %d", post_doc[x][i]); i++; j++; }
+        else if (post_doc[x][i] < post_doc[y][j]) i++; else j++;
+    }
+}
+
+int main(void) {
+    for (int d = 0; d < 6; d++) {
+        char w[16]; int len = 0;
+        for (const char* p = DOCS[d];; p++) {
+            char ch = *p >= 'A' && *p <= 'Z' ? *p - 'A' + 'a' : *p;
+            if (ch >= 'a' && ch <= 'z') { w[len++] = ch; continue; }
+            w[len] = 0;
+            if (len && !is_stop(w)) add_token(d, w);
+            len = 0;
+            if (!*p) break;
+        }
+    }
+    printf("%d documents, %d words after tokenising, %d distinct\n", 6, total, nwords);
+
+    printf("index:");
+    const char* show[3] = {"finds", "search", "heap"};
+    for (int s = 0; s < 3; s++) {
+        int i = find_word(show[s]);
+        printf("%s %s ->", s ? ";" : "", show[s]);
+        for (int k = 0; k < npost[i]; k++) printf(" %d:%d", post_doc[i][k], post_cnt[i][k]);
+    }
+    printf("\n");
+
+    printf("all words:");
+    all_words("shortest", "path"); printf(";");
+    all_words("item", "heap"); printf(";");
+    all_words("graph", "weights"); printf("\n");
+
+    root = calloc(1, sizeof(Node));
+    for (int i = 0; i < nwords; i++) { int c = 0; for (int k = 0; k < npost[i]; k++) c += post_cnt[i][k]; trie_add(word[i], c); }
+    printf("suggest:");
+    suggest("s"); printf(";"); suggest("gr"); printf(";"); suggest("w"); printf("\n");
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cctype>
+#include <cstdio>
+#include <map>
+#include <memory>
+#include <set>
+#include <string>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+using namespace std;
+
+const vector<string> DOCS = {
+    "Dijkstra finds the shortest path in a graph with weights.",
+    "A heap gives the smallest item quickly, and Dijkstra uses a heap.",
+    "Binary search finds an item in a sorted array.",
+    "A trie stores words and finds every word with a given prefix.",
+    "Hash tables find an item by its key in constant time.",
+    "Graph search: breadth-first search finds the shortest path when there are no weights.",
+};
+const set<string> STOP = {"a", "an", "the", "in", "with", "and", "by", "its", "are", "when", "there", "no", "every"};
+
+vector<string> tokens(const string& text) {
+    vector<string> out;
+    string w;
+    for (char ch : text + " ") {
+        if (isalpha((unsigned char)ch)) w += tolower((unsigned char)ch);
+        else { if (!w.empty() && !STOP.count(w)) out.push_back(w); w.clear(); }
+    }
+    return out;
+}
+
+struct Trie {
+    map<char, unique_ptr<Trie>> kid;
+    int count = 0;
+    void add(const string& w, int c) { Trie* t = this; for (char ch : w) { auto& k = t->kid[ch]; if (!k) k = make_unique<Trie>(); t = k.get(); } t->count = c; }
+    void collect(string& buf, vector<pair<int, string>>& out) const {
+        if (count) out.push_back({-count, buf});
+        for (auto& [ch, k] : kid) { buf += ch; k->collect(buf, out); buf.pop_back(); }
+    }
+    vector<string> suggest(const string& prefix) const {
+        const Trie* t = this;
+        for (char ch : prefix) { auto it = t->kid.find(ch); if (it == t->kid.end()) return {}; t = it->second.get(); }
+        vector<pair<int, string>> all;
+        string buf = prefix;
+        t->collect(buf, all);
+        sort(all.begin(), all.end());
+        vector<string> out;
+        for (size_t i = 0; i < all.size() && i < 3; i++) out.push_back(all[i].second);
+        return out;
+    }
+};
+
+int main() {
+    unordered_map<string, vector<pair<int, int>>> index;   // word -> (document, count)
+    vector<string> order;                                   // words in first-seen order
+    int total = 0;
+    for (int d = 0; d < (int)DOCS.size(); d++)
+        for (auto& w : tokens(DOCS[d])) {
+            auto& post = index[w];
+            if (post.empty()) order.push_back(w);
+            if (!post.empty() && post.back().first == d) post.back().second++;
+            else post.push_back({d, 1});
+            total++;
+        }
+    printf("%zu documents, %d words after tokenising, %zu distinct\n", DOCS.size(), total, index.size());
+
+    printf("index:");
+    vector<string> show = {"finds", "search", "heap"};
+    for (size_t s = 0; s < show.size(); s++) {
+        printf("%s %s ->", s ? ";" : "", show[s].c_str());
+        for (auto [d, c] : index[show[s]]) printf(" %d:%d", d, c);
+    }
+    printf("\n");
+
+    auto all_words = [&](const string& a, const string& b) {
+        vector<int> x, y, both;
+        for (auto [d, c] : index[a]) x.push_back(d);
+        for (auto [d, c] : index[b]) y.push_back(d);
+        set_intersection(x.begin(), x.end(), y.begin(), y.end(), back_inserter(both));
+        printf(" %s %s ->", a.c_str(), b.c_str());
+        for (int d : both) printf(" %d", d);
+    };
+    printf("all words:");
+    all_words("shortest", "path"); printf(";");
+    all_words("item", "heap"); printf(";");
+    all_words("graph", "weights"); printf("\n");
+
+    Trie trie;
+    for (auto& w : order) { int c = 0; for (auto [d, n] : index[w]) c += n; trie.add(w, c); }
+    printf("suggest:");
+    for (string p : {"s", "gr", "w"}) {
+        printf("%s %s ->", p == "s" ? "" : ";", p.c_str());
+        for (auto& w : trie.suggest(p)) printf(" %s", w.c_str());
+    }
+    printf("\n");
+}
+```
+
+```python
+DOCS = [
+    "Dijkstra finds the shortest path in a graph with weights.",
+    "A heap gives the smallest item quickly, and Dijkstra uses a heap.",
+    "Binary search finds an item in a sorted array.",
+    "A trie stores words and finds every word with a given prefix.",
+    "Hash tables find an item by its key in constant time.",
+    "Graph search: breadth-first search finds the shortest path when there are no weights.",
+]
+STOP = {"a", "an", "the", "in", "with", "and", "by", "its", "are", "when", "there", "no", "every"}
+
+
+def tokens(text):                       # lower case, letters only, stop words dropped
+    out, word = [], ""
+    for ch in text.lower() + " ":
+        if "a" <= ch <= "z":
+            word += ch
+        else:
+            if word and word not in STOP:
+                out.append(word)
+            word = ""
+    return out
+
+
+index, total = {}, 0                    # word -> [[document, count], ...]
+for d, text in enumerate(DOCS):
+    for w in tokens(text):
+        post = index.setdefault(w, [])
+        if post and post[-1][0] == d:
+            post[-1][1] += 1
+        else:
+            post.append([d, 1])
+        total += 1
+print(f"{len(DOCS)} documents, {total} words after tokenising, {len(index)} distinct")
+print("index: " + "; ".join(f"{w} -> " + " ".join(f"{d}:{c}" for d, c in index[w]) for w in ["finds", "search", "heap"]))
+
+
+def all_words(*words):                  # intersect, starting from the rarest word
+    lists = sorted((index.get(w, []) for w in words), key=len)
+    result = {d for d, _ in lists[0]}
+    for post in lists[1:]:
+        result &= {d for d, _ in post}
+    return sorted(result)
+
+
+print("all words: " + "; ".join(f"{q} -> " + " ".join(map(str, all_words(*q.split()))) for q in ["shortest path", "item heap", "graph weights"]))
+
+trie = {}                               # nested dicts; "$" holds a word's total count
+for w, post in index.items():
+    node = trie
+    for ch in w:
+        node = node.setdefault(ch, {})
+    node["$"] = sum(c for _, c in post)
+
+
+def suggest(prefix):
+    node = trie
+    for ch in prefix:
+        if ch not in node:
+            return []
+        node = node[ch]
+    found, stack = [], [(node, prefix)]
+    while stack:
+        node, w = stack.pop()
+        for ch, kid in node.items():
+            if ch == "$":
+                found.append((-kid, w))
+            else:
+                stack.append((kid, w + ch))
+    return [w for _, w in sorted(found)[:3]]
+
+
+print("suggest: " + "; ".join(f"{p} -> " + " ".join(suggest(p)) for p in ["s", "gr", "w"]))
+```
+
+```text
+6 documents, 43 words after tokenising, 30 distinct
+index: finds -> 0:1 2:1 3:1 5:1; search -> 2:1 5:2; heap -> 1:2
+all words: shortest path -> 0 5; item heap -> 1; graph weights -> 0 5
+suggest: s -> search shortest smallest; gr -> graph; w -> weights word words
+```
+
+</Code>
+
+<Code title="2. Ranking with TF-IDF and a heap">
+
+```c
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+// the six documents, already tokenised as in program 1
+const char* TOK[6][9] = {
+    {"dijkstra", "finds", "shortest", "path", "graph", "weights"},
+    {"heap", "gives", "smallest", "item", "quickly", "dijkstra", "uses", "heap"},
+    {"binary", "search", "finds", "item", "sorted", "array"},
+    {"trie", "stores", "words", "finds", "word", "given", "prefix"},
+    {"hash", "tables", "find", "item", "key", "constant", "time"},
+    {"graph", "search", "breadth", "first", "search", "finds", "shortest", "path", "weights"},
+};
+int LEN[6] = {6, 8, 6, 7, 7, 9};
+
+int count_in(int d, const char* w) { int c = 0; for (int i = 0; i < LEN[d]; i++) c += !strcmp(TOK[d][i], w); return c; }
+
+void rank(const char* query, int k) {
+    double score[6] = {0};
+    int matched[6] = {0};
+    char q[64], *w;
+    strcpy(q, query);
+    for (w = strtok(q, " "); w; w = strtok(NULL, " ")) {
+        int df = 0;
+        for (int d = 0; d < 6; d++) df += count_in(d, w) > 0;   // the index gives this directly
+        if (!df) continue;
+        double idf = log(6.0 / df);
+        for (int d = 0; d < 6; d++) { int n = count_in(d, w); if (n) { score[d] += (double)n / LEN[d] * idf; matched[d] = 1; } }
+    }
+    int top[3], nt = 0;                                          // the best k kept in order; a heap for large k
+    for (int d = 0; d < 6; d++) {
+        if (!matched[d]) continue;
+        int i = nt < k ? nt++ : k;
+        while (i > 0 && (score[d] > score[top[i - 1]] || (score[d] == score[top[i - 1]] && d < top[i - 1]))) { if (i < k) top[i] = top[i - 1]; i--; }
+        if (i < k) top[i] = d;
+    }
+    printf("%s:", query);
+    for (int i = 0; i < nt; i++) printf("%s %d (%.3f)", i ? "," : "", top[i], score[top[i]]);
+    printf("\n");
+}
+
+int main(void) {
+    rank("shortest path graph", 3);
+    rank("heap item", 3);
+    rank("search", 3);
+    rank("prefix words", 3);
+    return 0;
+}
+```
+
+```cpp
+#include <cmath>
+#include <cstdio>
+#include <functional>
+#include <map>
+#include <queue>
+#include <sstream>
+#include <string>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+using namespace std;
+
+const vector<vector<string>> TOK = {
+    {"dijkstra", "finds", "shortest", "path", "graph", "weights"},
+    {"heap", "gives", "smallest", "item", "quickly", "dijkstra", "uses", "heap"},
+    {"binary", "search", "finds", "item", "sorted", "array"},
+    {"trie", "stores", "words", "finds", "word", "given", "prefix"},
+    {"hash", "tables", "find", "item", "key", "constant", "time"},
+    {"graph", "search", "breadth", "first", "search", "finds", "shortest", "path", "weights"},
+};
+
+int main() {
+    unordered_map<string, vector<pair<int, int>>> index;
+    for (int d = 0; d < (int)TOK.size(); d++) {
+        map<string, int> c;
+        for (auto& w : TOK[d]) c[w]++;
+        for (auto& [w, n] : c) index[w].push_back({d, n});
+    }
+    const double N = TOK.size();
+    for (string query : {"shortest path graph", "heap item", "search", "prefix words"}) {
+        map<int, double> score;
+        istringstream in(query);
+        for (string w; in >> w;) {
+            auto it = index.find(w);
+            if (it == index.end()) continue;
+            double idf = log(N / it->second.size());
+            for (auto [d, n] : it->second) score[d] += (double)n / TOK[d].size() * idf;
+        }
+        // a min-heap of size k: the weakest of the kept results sits on top
+        auto worse = [](const pair<double, int>& a, const pair<double, int>& b) { return a.first != b.first ? a.first > b.first : a.second < b.second; };
+        priority_queue<pair<double, int>, vector<pair<double, int>>, decltype(worse)> heap(worse);
+        for (auto [d, s] : score) { heap.push({s, d}); if (heap.size() > 3) heap.pop(); }
+        vector<pair<double, int>> best;
+        while (!heap.empty()) { best.insert(best.begin(), heap.top()); heap.pop(); }
+        printf("%s:", query.c_str());
+        for (size_t i = 0; i < best.size(); i++) printf("%s %d (%.3f)", i ? "," : "", best[i].second, best[i].first);
+        printf("\n");
+    }
+}
+```
+
+```python
+import heapq
+import math
+from collections import Counter
+
+TOK = [
+    ["dijkstra", "finds", "shortest", "path", "graph", "weights"],
+    ["heap", "gives", "smallest", "item", "quickly", "dijkstra", "uses", "heap"],
+    ["binary", "search", "finds", "item", "sorted", "array"],
+    ["trie", "stores", "words", "finds", "word", "given", "prefix"],
+    ["hash", "tables", "find", "item", "key", "constant", "time"],
+    ["graph", "search", "breadth", "first", "search", "finds", "shortest", "path", "weights"],
+]
+
+index = {}                              # word -> [(document, count), ...]
+for d, words in enumerate(TOK):
+    for w, n in Counter(words).items():
+        index.setdefault(w, []).append((d, n))
+
+
+def rank(query, k=3):
+    score = {}
+    for w in query.split():
+        post = index.get(w)
+        if not post:
+            continue
+        idf = math.log(len(TOK) / len(post))
+        for d, n in post:
+            score[d] = score.get(d, 0.0) + n / len(TOK[d]) * idf
+    best = heapq.nsmallest(k, ((-s, d) for d, s in score.items()))   # a size-k heap inside
+    return [(d, -s) for s, d in best]
+
+
+for q in ["shortest path graph", "heap item", "search", "prefix words"]:
+    print(f"{q}: " + ", ".join(f"{d} ({s:.3f})" for d, s in rank(q)))
+```
+
+```text
+shortest path graph: 0 (0.549), 5 (0.366)
+heap item: 1 (0.535), 2 (0.116), 4 (0.099)
+search: 5 (0.244), 2 (0.183)
+prefix words: 3 (0.512)
+```
+
+</Code>
+
+"heap item" ranks document 1 far ahead: it says "heap" twice, and "heap" is in no other document. Documents 2 and 4 match only "item", which three documents share, and document 2 edges ahead of 4 because it is shorter. "search" prefers document 5, which says it twice.
+
+## <span class="sec-tag">Costs at a glance</span>Engine operations
+
+| Operation | Cost | At web scale |
+|---|---|---|
+| tokenise and index | O(total words) | built offline, split across many machines |
+| all-words query | O(sum of the query words' list lengths) | lists compressed; skip pointers jump ahead in long lists |
+| suggest | O(prefix length + words under it) | store the best few at each trie node, as in Design problems |
+| rank | O(matching postings × log *k*) | only the top postings of each list are examined |
+| add a document | O(its words) | new documents go into a small fresh index, merged later |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="Documents with every word">
+
+Write `search_all(docs, queries)`: `docs` is a list of strings of space-separated words, `queries` a list of strings of space-separated words. For each query return the sorted ids of documents that contain every query word. It must handle 20 000 documents and 5 000 queries.
+
+```python
+def search_all(docs, queries):
+    out = []
+    for q in queries:
+        words = q.split()
+        out.append([d for d, text in enumerate(docs) if all(w in text.split() for w in words)])
+    return out
+```
+
+```python
+search_all(["red fish blue fish", "one fish two fish", "red car"], ["fish", "red fish", "car fish", "boat"]) ==> [[0, 1], [0], [], []]
+D = [" ".join("w%d" % (((i * 7919 + j * 104729) % 2000) ** 2 // 2000) for j in range(30)) for i in range(20000)]
+r = search_all(D, ["w%d w%d" % ((i * 31) % 40, (i * 17) % 90) for i in range(5000)])
+sum(len(x) for x in r) ==> 833590
+r[0][:5] ==> [0, 2, 5, 7, 9]
+r[1] ==> []
+```
+
+<details>
+<summary>Solution</summary>
+
+Build the inverted index once: word → list of document ids (each document once). For a query, start from the shortest list and intersect with the others. The starter splits every document again for every query, 100 million splits in all.
+
+<Code title="Documents with every word: solution">
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+int main(void) {                         // a tiny version: posting lists found by scanning
+    const char* docs[3] = {"red fish blue fish", "one fish two fish", "red car"};
+    const char* qs[4] = {"fish", "red fish", "car fish", "boat"};
+    for (int q = 0; q < 4; q++) {
+        char buf[32]; strcpy(buf, qs[q]);
+        char* words[4]; int nw = 0;
+        for (char* w = strtok(buf, " "); w; w = strtok(NULL, " ")) words[nw++] = w;
+        printf("[");
+        int first = 1;
+        for (int d = 0; d < 3; d++) {
+            int all = 1;
+            for (int i = 0; i < nw && all; i++) {
+                char text[32]; strcpy(text, docs[d]);
+                int found = 0;
+                for (char* t = strtok(text, " "); t; t = strtok(NULL, " ")) if (!strcmp(t, words[i])) found = 1;
+                all = found;
+            }
+            if (all) { printf(first ? "%d" : ", %d", d); first = 0; }
+        }
+        printf("]\n");
+    }
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <iterator>
+#include <sstream>
+#include <string>
+#include <unordered_map>
+#include <vector>
+using namespace std;
+
+vector<vector<int>> search_all(const vector<string>& docs, const vector<string>& queries) {
+    unordered_map<string, vector<int>> index;
+    for (int d = 0; d < (int)docs.size(); d++) {
+        istringstream in(docs[d]);
+        for (string w; in >> w;) { auto& p = index[w]; if (p.empty() || p.back() != d) p.push_back(d); }
+    }
+    vector<vector<int>> out;
+    for (auto& q : queries) {
+        vector<const vector<int>*> lists;
+        istringstream in(q);
+        static const vector<int> none;
+        for (string w; in >> w;) { auto it = index.find(w); lists.push_back(it == index.end() ? &none : &it->second); }
+        sort(lists.begin(), lists.end(), [](auto a, auto b) { return a->size() < b->size(); });
+        vector<int> res = *lists[0];
+        for (size_t i = 1; i < lists.size(); i++) {
+            vector<int> next;
+            set_intersection(res.begin(), res.end(), lists[i]->begin(), lists[i]->end(), back_inserter(next));
+            res.swap(next);
+        }
+        out.push_back(res);
+    }
+    return out;
+}
+
+int main() {
+    auto r = search_all({"red fish blue fish", "one fish two fish", "red car"}, {"fish", "red fish", "car fish", "boat"});
+    for (auto& v : r) { printf("["); for (size_t i = 0; i < v.size(); i++) printf(i ? ", %d" : "%d", v[i]); printf("]\n"); }
+}
+```
+
+```python
+def search_all(docs, queries):
+    index = {}
+    for d, text in enumerate(docs):
+        for w in set(text.split()):
+            index.setdefault(w, []).append(d)
+    out = []
+    for q in queries:
+        lists = sorted((index.get(w, []) for w in q.split()), key=len)
+        result = set(lists[0])
+        for post in lists[1:]:
+            result &= set(post)
+        out.append(sorted(result))
+    return out
+
+
+for r in search_all(["red fish blue fish", "one fish two fish", "red car"], ["fish", "red fish", "car fish", "boat"]):
+    print("[" + ", ".join(map(str, r)) + "]")
+```
+
+```text
+[0, 1]
+[0]
+[]
+[]
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="The best k results">
+
+`pairs` is a list of `(score, id)`. Write `top_k(pairs, k)` returning the ids of the `k` highest scores, best first, with equal scores in increasing order of id. It must handle 500 000 pairs with `k` = 1 000.
+
+```python
+def top_k(pairs, k):
+    rest, out = list(pairs), []
+    for _ in range(min(k, len(rest))):
+        best = 0
+        for i in range(1, len(rest)):
+            if rest[i][0] > rest[best][0] or (rest[i][0] == rest[best][0] and rest[i][1] < rest[best][1]):
+                best = i
+        out.append(rest.pop(best)[1])
+    return out
+```
+
+```python
+top_k([(5, 0), (9, 1), (5, 2), (7, 3)], 3) ==> [1, 3, 0]
+top_k([(1, 4)], 5) ==> [4]
+r = top_k([((i * 7919) % 100003, i) for i in range(500000)], 1000)
+r[:3] ==> [52685, 152688, 252691]
+sum(r) ==> 249691150
+```
+
+<details>
+<summary>Solution</summary>
+
+Keep a min-heap of the best *k* seen so far, ordered so that its root is the weakest kept result; each new pair either loses to the root at once or replaces it in O(log *k*). Python's `heapq.nsmallest` does exactly this when the key puts better results first. The starter scans all half a million pairs once for each of the thousand results.
+
+<Code title="The best k results: solution">
+
+```c
+#include <stdio.h>
+
+typedef struct { int score, id; } P;
+P heap[8]; int n = 0;
+int worse(P a, P b) { return a.score != b.score ? a.score < b.score : a.id > b.id; }   // a ranks below b
+void sift_down(int i) {
+    for (;;) { int c = 2 * i + 1; if (c >= n) return; if (c + 1 < n && worse(heap[c + 1], heap[c])) c++; if (!worse(heap[c], heap[i])) return; P t = heap[c]; heap[c] = heap[i]; heap[i] = t; i = c; }
+}
+void offer(P p, int k) {
+    if (n < k) { int i = n++; heap[i] = p; while (i && worse(heap[i], heap[(i - 1) / 2])) { P t = heap[i]; heap[i] = heap[(i - 1) / 2]; heap[(i - 1) / 2] = t; i = (i - 1) / 2; } }
+    else if (worse(heap[0], p)) { heap[0] = p; sift_down(0); }
+}
+
+int main(void) {
+    P in[4] = {{5, 0}, {9, 1}, {5, 2}, {7, 3}};
+    int k = 3, out[3], m;
+    for (int i = 0; i < 4; i++) offer(in[i], k);
+    m = n;
+    for (int i = m - 1; i >= 0; i--) { out[i] = heap[0].id; heap[0] = heap[--n]; sift_down(0); }   // weakest comes off first
+    for (int i = 0; i < m; i++) printf("%d%s", out[i], i < m - 1 ? " " : "\n");
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <queue>
+#include <utility>
+#include <vector>
+using namespace std;
+
+vector<int> top_k(const vector<pair<int, int>>& pairs, size_t k) {
+    auto better = [](const pair<int, int>& a, const pair<int, int>& b) { return a.first != b.first ? a.first > b.first : a.second < b.second; };
+    priority_queue<pair<int, int>, vector<pair<int, int>>, decltype(better)> heap(better);   // top() is the weakest kept
+    for (auto& p : pairs) {
+        if (heap.size() < k) heap.push(p);
+        else if (better(p, heap.top())) { heap.pop(); heap.push(p); }
+    }
+    vector<int> out;
+    while (!heap.empty()) { out.push_back(heap.top().second); heap.pop(); }
+    reverse(out.begin(), out.end());
+    return out;
+}
+
+int main() {
+    auto r = top_k({{5, 0}, {9, 1}, {5, 2}, {7, 3}}, 3);
+    for (size_t i = 0; i < r.size(); i++) printf("%d%s", r[i], i + 1 < r.size() ? " " : "\n");
+}
+```
+
+```python
+import heapq
+
+def top_k(pairs, k):
+    return [i for _, i in heapq.nsmallest(k, ((-s, i) for s, i in pairs))]
+
+
+print(*top_k([(5, 0), (9, 1), (5, 2), (7, 3)], 3))
+```
+
+```text
+1 3 0
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="The best match by TF-IDF">
+
+Write `best_match(docs, queries)`. For each query, score every document as the sum over the query's words of (times the word appears in the document) × log(*N* ÷ number of documents containing the word), where *N* is the number of documents; return the id of the highest-scoring document (lowest id on a tie), or -1 if no document contains any query word. Add the words' contributions in the order they appear in the query. It must handle 20 000 documents and 3 000 queries.
+
+```python
+import math
+
+def best_match(docs, queries):
+    out = []
+    for q in queries:
+        score = {}
+        for w in q.split():
+            df = sum(1 for text in docs if w in text.split())
+            if df == 0:
+                continue
+            idf = math.log(len(docs) / df)
+            for d, text in enumerate(docs):
+                n = text.split().count(w)
+                if n:
+                    score[d] = score.get(d, 0.0) + n * idf
+        out.append(min(score, key=lambda d: (-score[d], d)) if score else -1)
+    return out
+```
+
+```python
+best_match(["red fish blue fish", "one fish two fish fish", "red car"], ["fish", "red car", "blue", "boat"]) ==> [1, 2, 0, -1]
+D = [" ".join("w%d" % (((i * 7919 + j * 104729) % 2000) ** 2 // 2000) for j in range(30)) for i in range(20000)]
+r = best_match(D, ["w%d w%d w%d" % ((i * 7) % 300, (i * 13) % 500 + 100, (i * 3) % 1000 + 500) for i in range(3000)])
+r[:5] ==> [123, 37, 1074, 111, 1148]
+sum(r) ==> 1638645
+```
+
+<details>
+<summary>Solution</summary>
+
+Index once: word → list of (document, count). Then a query touches only the postings of its own words, and the number of documents containing a word is just the length of its list. The starter re-splits all 20 000 documents several times per query word.
+
+<Code title="The best match by TF-IDF: solution">
+
+```c
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+int main(void) {                         // the small example, counting by scanning
+    const char* docs[3] = {"red fish blue fish", "one fish two fish fish", "red car"};
+    const char* qs[4] = {"fish", "red car", "blue", "boat"};
+    for (int q = 0; q < 4; q++) {
+        double score[3] = {0}; int hit[3] = {0};
+        char qb[32]; strcpy(qb, qs[q]);
+        char* words[4]; int nw = 0;
+        for (char* w = strtok(qb, " "); w; w = strtok(NULL, " ")) words[nw++] = w;
+        for (int i = 0; i < nw; i++) {
+            int cnt[3] = {0}, df = 0;
+            for (int d = 0; d < 3; d++) {
+                char t[32]; strcpy(t, docs[d]);
+                for (char* x = strtok(t, " "); x; x = strtok(NULL, " ")) cnt[d] += !strcmp(x, words[i]);
+                df += cnt[d] > 0;
+            }
+            if (!df) continue;
+            double idf = log(3.0 / df);
+            for (int d = 0; d < 3; d++) if (cnt[d]) { score[d] += cnt[d] * idf; hit[d] = 1; }
+        }
+        int best = -1;
+        for (int d = 0; d < 3; d++) if (hit[d] && (best < 0 || score[d] > score[best])) best = d;
+        printf("%d%s", best, q < 3 ? " " : "\n");
+    }
+    return 0;
+}
+```
+
+```cpp
+#include <cmath>
+#include <cstdio>
+#include <map>
+#include <sstream>
+#include <string>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+using namespace std;
+
+vector<int> best_match(const vector<string>& docs, const vector<string>& queries) {
+    unordered_map<string, vector<pair<int, int>>> index;
+    for (int d = 0; d < (int)docs.size(); d++) {
+        map<string, int> c;
+        istringstream in(docs[d]);
+        for (string w; in >> w;) c[w]++;
+        for (auto& [w, n] : c) index[w].push_back({d, n});
+    }
+    vector<int> out;
+    for (auto& q : queries) {
+        map<int, double> score;
+        istringstream in(q);
+        for (string w; in >> w;) {
+            auto it = index.find(w);
+            if (it == index.end()) continue;
+            double idf = log((double)docs.size() / it->second.size());
+            for (auto [d, n] : it->second) score[d] += n * idf;
+        }
+        int best = -1;
+        for (auto [d, s] : score) if (best < 0 || s > score[best]) best = d;
+        out.push_back(best);
+    }
+    return out;
+}
+
+int main() {
+    auto r = best_match({"red fish blue fish", "one fish two fish fish", "red car"}, {"fish", "red car", "blue", "boat"});
+    for (size_t i = 0; i < r.size(); i++) printf("%d%s", r[i], i + 1 < r.size() ? " " : "\n");
+}
+```
+
+```python
+import math
+from collections import Counter
+
+def best_match(docs, queries):
+    index = {}
+    for d, text in enumerate(docs):
+        for w, n in Counter(text.split()).items():
+            index.setdefault(w, []).append((d, n))
+    out = []
+    for q in queries:
+        score = {}
+        for w in q.split():
+            post = index.get(w)
+            if not post:
+                continue
+            idf = math.log(len(docs) / len(post))
+            for d, n in post:
+                score[d] = score.get(d, 0.0) + n * idf
+        out.append(min(score, key=lambda d: (-score[d], d)) if score else -1)
+    return out
+
+
+print(*best_match(["red fish blue fish", "one fish two fish fish", "red car"], ["fish", "red car", "blue", "boat"]))
+```
+
+```text
+1 2 0 -1
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'An inverted index maps', o:['each document to its words','each word to the documents that contain it','each letter to its words','scores to documents'], a:1, w:'That is what makes queries fast.'},
+{q:'A word that appears in every document has idf', o:['1','0','very large','N'], a:1, w:'log(N/N) = log 1 = 0.'},
+{q:'To intersect several posting lists quickly, start with', o:['the longest','the shortest','any','the first word typed'], a:1, w:'The result can only shrink, and the rarest list bounds it.'},
+{q:'Keeping the top k of n scores with a heap costs', o:['O(n log n)','O(n log k)','O(k log n)','O(n²)'], a:1, w:'Each score costs at most one O(log k) heap operation.'},
+{q:'Suggestions as someone types come from', o:['a trie of the words','sorting every word on each key press','the heap','TF-IDF'], a:0, w:'Walk down the prefix, then read the words below.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Phrase search.** How would the index answer "shortest path" as an exact phrase, not just both words anywhere?
+
+<details>
+<summary>Answer</summary>
+
+Store positions in the postings: word → list of (document, [positions]). Intersect the documents as before, then within each, check for a position *p* of "shortest" with *p* + 1 among the positions of "path". This is a positional index.
+
+</details>
+
+**2. Typos.** Someone searches for "dijkstr". How could the engine still help?
+
+<details>
+<summary>Answer</summary>
+
+Two options from the course: the trie suggests "dijkstra" as a completion of the prefix; or compare the query word with indexed words by edit distance and offer those within 1 or 2 edits ("did you mean"). Real engines index short letter sequences (n-grams) to find close words without comparing against all of them.
+
+</details>
+
+**3. A growing collection.** Documents arrive all day. Rebuilding the whole index each time is too slow. What do real engines do?
+
+<details>
+<summary>Answer</summary>
+
+Index new documents into a small separate index, search both, and merge the small one into the large one now and then, the way an LSM tree merges sorted runs. Deletions are marked and removed during merges.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>The end of the line
+
+That is the whole route: from arrays and linked lists, through trees, graphs, dynamic programming, strings and range queries, to two working systems. The best next step is practice: pick a problem a day, name its pattern before you code, and come back to any stop whose idea felt shaky.

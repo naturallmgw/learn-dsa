@@ -1,0 +1,1049 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Capstone: a route planner"
+module: l6
+meta: about 75 minutes · 2 programs · 3 challenges · 5 quiz questions
+lede: "The first of two projects that pull the course together. A route planner loads a map of places and roads, finds the shortest route with Dijkstra's algorithm, turns it into directions a person can follow, and then speeds the search up with A*, which uses a guess of the distance left to explore far less of the map. Along the way it measures how much A* saves and tests that both searches always agree. Everything runs in C, C++ and Python."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>A small city
+
+<Fig name="l6-map" wide caption="Ten places on a grid and fifteen roads, each road at least as long as the straight line between its ends. The shortest way from Station to Airport cuts diagonally through Market and Museum." />
+
+Three ideas carry this stop:
+
+1. **A map is a weighted graph.** Places are nodes with coordinates; roads are edges whose weight is their length. Loading a map means turning text into an adjacency list, with names mapped to numbers.
+2. **Dijkstra finds the route; remembering predecessors recovers it.** Each time a place's distance improves, record which place it came from. Walking those links back from the destination gives the path, and the coordinates turn it into left, right or straight.
+3. **A* searches towards the goal.** Order the queue by distance so far plus a lower bound on the distance left (the straight-line distance). The bound must never overestimate, or A* can return a longer route.
+
+## <span class="sec-tag">The idea</span>The parts of the planner
+
+| Part | What it does | Built on |
+|---|---|---|
+| Loader | reads places with coordinates and roads with lengths; maps names to numbers | a hash map from name to index, an adjacency list |
+| Search | shortest distance from the start to every place it settles | Dijkstra: a min-heap of (distance, place) |
+| Path | the places along the route | a predecessor for every place, followed backwards |
+| Directions | "at Market turn left to Museum, 3.0 km" | the sign of the cross product of two road directions |
+| Faster search | the same route, settling fewer places | A*: a heap of (distance + straight-line guess, place) |
+| Tests | Dijkstra and A* agree on every pair of places | running both on all pairs |
+
+<Callout kind="core" title="Why the guess must never overestimate">
+A* settles a place when its distance so far plus its guess is the smallest in the queue. If every guess is at most the true remaining distance, the destination can't be settled while a cheaper route is still waiting. On a road map the straight line is never longer than a road route, so it is safe. A guess that can overestimate makes A* faster but no longer reliably shortest.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Dijkstra against A*
+
+<Viz kind="astar" args="astar" caption="Both searches find the same 11-step route round the wall, but A* settles 27 cells where Dijkstra settles 64. Type dijkstra to compare." />
+
+## <span class="sec-tag">The code</span>The planner
+
+<Code title="1. Load the map, find the route, give directions">
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+#define MAXP 16
+const char* places_txt[] = {"Station 0 0", "Market 2 0", "Library 4 0", "Park 0 2", "School 2 2", "Museum 4 2", "Harbour 0 4", "Hospital 2 4", "Stadium 4 4", "Airport 6 4"};
+const char* roads_txt[] = {"Station Market 20", "Market Library 21", "Station Park 19", "Market School 27", "Library Museum 22", "Park School 23", "School Museum 20", "Park Harbour 21",
+                           "School Hospital 22", "Museum Stadium 24", "Harbour Hospital 25", "Hospital Stadium 20", "Stadium Airport 23", "Museum Airport 31", "Market Museum 30"};
+
+char name[MAXP][16]; int px[MAXP], py[MAXP], np = 0;
+int adj[MAXP][MAXP], w[MAXP][MAXP], deg[MAXP];
+
+int id_of(const char* s) { for (int i = 0; i < np; i++) if (!strcmp(name[i], s)) return i; return -1; }
+
+int dijkstra(int s, int t, int* prev) {   // O(V^2) scan: plenty for a small map
+    int dist[MAXP], done[MAXP] = {0};
+    for (int i = 0; i < np; i++) { dist[i] = 1 << 30; prev[i] = -1; }
+    dist[s] = 0;
+    for (int it = 0; it < np; it++) {
+        int u = -1;
+        for (int i = 0; i < np; i++) if (!done[i] && (u < 0 || dist[i] < dist[u])) u = i;
+        if (dist[u] == 1 << 30) break;
+        done[u] = 1;
+        if (u == t) break;
+        for (int k = 0; k < deg[u]; k++) { int v = adj[u][k]; if (dist[u] + w[u][k] < dist[v]) { dist[v] = dist[u] + w[u][k]; prev[v] = u; } }
+    }
+    return dist[t];
+}
+
+int road_len(int a, int b) { for (int k = 0; k < deg[a]; k++) if (adj[a][k] == b) return w[a][k]; return -1; }
+
+void directions(const char* from, const char* to) {
+    int s = id_of(from), t = id_of(to), prev[MAXP], path[MAXP], n = 0;
+    int d = dijkstra(s, t, prev);
+    for (int v = t; v != -1; v = prev[v]) path[n++] = v;
+    for (int i = 0; i < n / 2; i++) { int x = path[i]; path[i] = path[n - 1 - i]; path[n - 1 - i] = x; }
+    printf("%s to %s, %d.%d km:\n", from, to, d / 10, d % 10);
+    for (int i = 0; i + 1 < n; i++) {
+        int a = path[i], b = path[i + 1], len = road_len(a, b);
+        if (i == 0) { printf("  head from %s to %s, %d.%d km\n", name[a], name[b], len / 10, len % 10); continue; }
+        int p = path[i - 1];
+        int cross = (px[a] - px[p]) * (py[b] - py[a]) - (py[a] - py[p]) * (px[b] - px[a]);
+        printf("  at %s %s to %s, %d.%d km\n", name[a], cross > 0 ? "turn left" : cross < 0 ? "turn right" : "go straight", name[b], len / 10, len % 10);
+    }
+}
+
+int main(void) {
+    for (size_t i = 0; i < sizeof(places_txt) / sizeof(*places_txt); i++) { sscanf(places_txt[i], "%15s %d %d", name[np], &px[np], &py[np]); np++; }
+    int nr = sizeof(roads_txt) / sizeof(*roads_txt);
+    for (int i = 0; i < nr; i++) {
+        char x[16], y[16]; int len;
+        sscanf(roads_txt[i], "%15s %15s %d", x, y, &len);
+        int a = id_of(x), b = id_of(y);
+        adj[a][deg[a]] = b; w[a][deg[a]++] = len;
+        adj[b][deg[b]] = a; w[b][deg[b]++] = len;
+    }
+    printf("map: %d places, %d roads\n", np, nr);
+    directions("Station", "Airport");
+    directions("Harbour", "Library");
+    return 0;
+}
+```
+
+```cpp
+#include <climits>
+#include <cstdio>
+#include <functional>
+#include <queue>
+#include <sstream>
+#include <string>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+using namespace std;
+
+struct Map {
+    vector<string> name;
+    vector<pair<int, int>> pos;
+    unordered_map<string, int> id;
+    vector<vector<pair<int, int>>> adj;                     // (neighbour, length)
+    int roads = 0;
+
+    void load(const string& text) {
+        istringstream in(text);
+        string kind;
+        while (in >> kind) {
+            if (kind == "place") {
+                string n; int x, y; in >> n >> x >> y;
+                id[n] = name.size(); name.push_back(n); pos.push_back({x, y}); adj.push_back({});
+            } else {
+                string a, b; int len; in >> a >> b >> len;
+                adj[id[a]].push_back({id[b], len}); adj[id[b]].push_back({id[a], len}); roads++;
+            }
+        }
+    }
+
+    pair<int, vector<int>> route(int s, int t) const {
+        vector<int> dist(name.size(), INT_MAX), prev(name.size(), -1);
+        priority_queue<pair<int, int>, vector<pair<int, int>>, greater<>> pq;
+        dist[s] = 0; pq.push({0, s});
+        while (!pq.empty()) {
+            auto [d, u] = pq.top(); pq.pop();
+            if (d > dist[u]) continue;
+            if (u == t) break;
+            for (auto [v, len] : adj[u]) if (d + len < dist[v]) { dist[v] = d + len; prev[v] = u; pq.push({dist[v], v}); }
+        }
+        vector<int> path;
+        for (int v = t; v != -1; v = prev[v]) path.insert(path.begin(), v);
+        return {dist[t], path};
+    }
+
+    int length(int a, int b) const { for (auto [v, len] : adj[a]) if (v == b) return len; return -1; }
+
+    void directions(const string& from, const string& to) const {
+        auto [d, path] = route(id.at(from), id.at(to));
+        printf("%s to %s, %d.%d km:\n", from.c_str(), to.c_str(), d / 10, d % 10);
+        for (size_t i = 0; i + 1 < path.size(); i++) {
+            int a = path[i], b = path[i + 1], len = length(a, b);
+            if (i == 0) { printf("  head from %s to %s, %d.%d km\n", name[a].c_str(), name[b].c_str(), len / 10, len % 10); continue; }
+            int p = path[i - 1];
+            int cross = (pos[a].first - pos[p].first) * (pos[b].second - pos[a].second) - (pos[a].second - pos[p].second) * (pos[b].first - pos[a].first);
+            printf("  at %s %s to %s, %d.%d km\n", name[a].c_str(), cross > 0 ? "turn left" : cross < 0 ? "turn right" : "go straight", name[b].c_str(), len / 10, len % 10);
+        }
+    }
+};
+
+int main() {
+    Map m;
+    m.load("place Station 0 0  place Market 2 0  place Library 4 0  place Park 0 2  place School 2 2  place Museum 4 2  place Harbour 0 4  place Hospital 2 4  place Stadium 4 4  place Airport 6 4 "
+           "road Station Market 20  road Market Library 21  road Station Park 19  road Market School 27  road Library Museum 22  road Park School 23  road School Museum 20  road Park Harbour 21 "
+           "road School Hospital 22  road Museum Stadium 24  road Harbour Hospital 25  road Hospital Stadium 20  road Stadium Airport 23  road Museum Airport 31  road Market Museum 30");
+    printf("map: %zu places, %d roads\n", m.name.size(), m.roads);
+    m.directions("Station", "Airport");
+    m.directions("Harbour", "Library");
+}
+```
+
+```python
+import heapq
+
+MAP = """
+place Station 0 0
+place Market 2 0
+place Library 4 0
+place Park 0 2
+place School 2 2
+place Museum 4 2
+place Harbour 0 4
+place Hospital 2 4
+place Stadium 4 4
+place Airport 6 4
+road Station Market 20
+road Market Library 21
+road Station Park 19
+road Market School 27
+road Library Museum 22
+road Park School 23
+road School Museum 20
+road Park Harbour 21
+road School Hospital 22
+road Museum Stadium 24
+road Harbour Hospital 25
+road Hospital Stadium 20
+road Stadium Airport 23
+road Museum Airport 31
+road Market Museum 30
+"""
+
+pos, adj, roads = {}, {}, 0             # place -> (x, y); place -> {neighbour: length}
+for line in MAP.split("\n"):
+    parts = line.split()
+    if not parts:
+        continue
+    if parts[0] == "place":
+        pos[parts[1]] = (int(parts[2]), int(parts[3]))
+        adj[parts[1]] = {}
+    else:
+        a, b, length = parts[1], parts[2], int(parts[3])
+        adj[a][b] = adj[b][a] = length
+        roads += 1
+
+
+def route(s, t):                        # Dijkstra, remembering where each place was reached from
+    dist, prev, pq = {s: 0}, {}, [(0, s)]
+    while pq:
+        d, u = heapq.heappop(pq)
+        if d > dist[u]:
+            continue
+        if u == t:
+            break
+        for v, length in adj[u].items():
+            if d + length < dist.get(v, float("inf")):
+                dist[v], prev[v] = d + length, u
+                heapq.heappush(pq, (dist[v], v))
+    path = [t]
+    while path[-1] != s:
+        path.append(prev[path[-1]])
+    return dist[t], path[::-1]
+
+
+def km(tenths):
+    return f"{tenths // 10}.{tenths % 10} km"
+
+
+def directions(s, t):
+    d, path = route(s, t)
+    print(f"{s} to {t}, {km(d)}:")
+    for i in range(len(path) - 1):
+        a, b = path[i], path[i + 1]
+        if i == 0:
+            print(f"  head from {a} to {b}, {km(adj[a][b])}")
+            continue
+        (x0, y0), (x1, y1), (x2, y2) = pos[path[i - 1]], pos[a], pos[b]
+        cross = (x1 - x0) * (y2 - y1) - (y1 - y0) * (x2 - x1)
+        turn = "turn left" if cross > 0 else "turn right" if cross < 0 else "go straight"
+        print(f"  at {a} {turn} to {b}, {km(adj[a][b])}")
+
+
+print(f"map: {len(pos)} places, {roads} roads")
+directions("Station", "Airport")
+directions("Harbour", "Library")
+```
+
+```text
+map: 10 places, 15 roads
+Station to Airport, 8.1 km:
+  head from Station to Market, 2.0 km
+  at Market turn left to Museum, 3.0 km
+  at Museum go straight to Airport, 3.1 km
+Harbour to Library, 8.1 km:
+  head from Harbour to Park, 2.1 km
+  at Park go straight to Station, 1.9 km
+  at Station turn left to Market, 2.0 km
+  at Market go straight to Library, 2.1 km
+```
+
+</Code>
+
+<Code title="2. A* against Dijkstra, measured and tested">
+
+```c
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+// a binary min-heap of (key, node), compared by key and then node
+typedef struct { double k; int v; } Item;
+Item heap[20000]; int hn;
+int less(Item a, Item b) { return a.k < b.k || (a.k == b.k && a.v < b.v); }
+void push(double k, int v) { Item it = {k, v}; int i = hn++; while (i && less(it, heap[(i - 1) / 2])) { heap[i] = heap[(i - 1) / 2]; i = (i - 1) / 2; } heap[i] = it; }
+Item pop(void) {
+    Item top = heap[0], last = heap[--hn]; int i = 0;
+    while (2 * i + 1 < hn) { int c = 2 * i + 1; if (c + 1 < hn && less(heap[c + 1], heap[c])) c++; if (!less(heap[c], last)) break; heap[i] = heap[c]; i = c; }
+    heap[i] = last; return top;
+}
+
+// a graph as adjacency arrays, plus a guess of the distance left for each node
+#define MAXN 1600
+int nn, deg[MAXN], nb[MAXN][4], wt[MAXN][4], dist[MAXN], done[MAXN];
+double guess[MAXN];
+void add_edge(int a, int b, int w) { nb[a][deg[a]] = b; wt[a][deg[a]++] = w; nb[b][deg[b]] = a; wt[b][deg[b]++] = w; }
+
+int search(int s, int t, int use_guess, int* settled) {      // Dijkstra when use_guess is 0, A* otherwise
+    for (int i = 0; i < nn; i++) { dist[i] = -1; done[i] = 0; }
+    hn = 0; *settled = 0;
+    dist[s] = 0; push(use_guess ? guess[s] : 0, s);
+    while (hn) {
+        int u = pop().v;
+        if (done[u]) continue;
+        done[u] = 1; (*settled)++;
+        if (u == t) return dist[u];
+        for (int k = 0; k < deg[u]; k++) {
+            int v = nb[u][k], nd = dist[u] + wt[u][k];
+            if (dist[v] < 0 || nd < dist[v]) { dist[v] = nd; push(nd + (use_guess ? guess[v] : 0), v); }
+        }
+    }
+    return -1;
+}
+
+int px[10] = {0, 2, 4, 0, 2, 4, 0, 2, 4, 6}, py[10] = {0, 0, 0, 2, 2, 2, 4, 4, 4, 4};
+int roads[15][3] = {{0, 1, 20}, {1, 2, 21}, {0, 3, 19}, {1, 4, 27}, {2, 5, 22}, {3, 4, 23}, {4, 5, 20}, {3, 6, 21}, {4, 7, 22}, {5, 8, 24}, {6, 7, 25}, {7, 8, 20}, {8, 9, 23}, {5, 9, 31}, {1, 5, 30}};
+void city(int t) {
+    nn = 10; memset(deg, 0, sizeof(deg));
+    for (int i = 0; i < 15; i++) add_edge(roads[i][0], roads[i][1], roads[i][2]);
+    for (int v = 0; v < 10; v++) { double dx = px[v] - px[t], dy = py[v] - py[t]; guess[v] = sqrt(dx * dx + dy * dy) * 10; }
+}
+
+unsigned long long rng = 12345;
+unsigned rnd(unsigned n) { rng = rng * 6364136223846793005ULL + 1442695040888963407ULL; return (unsigned)((rng >> 33) % n); }
+#define W 40
+void grid(int t) {
+    nn = W * W; memset(deg, 0, sizeof(deg)); rng = 12345;
+    for (int r = 0; r < W; r++)
+        for (int c = 0; c < W; c++) {
+            int u = r * W + c;
+            if (c + 1 < W) add_edge(u, u + 1, 1 + rnd(9));
+            if (r + 1 < W) add_edge(u, u + W, 1 + rnd(9));
+        }
+    for (int v = 0; v < nn; v++) guess[v] = abs(v / W - t / W) + abs(v % W - t % W);   // every step costs at least 1
+}
+
+int main(void) {
+    int s1, s2;
+    city(9);
+    int d1 = search(0, 9, 0, &s1), d2 = search(0, 9, 1, &s2);
+    printf("small map, Station to Airport: Dijkstra %d settling %d places, A* %d settling %d\n", d1, s1, d2, s2);
+
+    int pairs[2][2] = {{0, W * W - 1}, {20 * W + 5, 20 * W + 30}};
+    const char* what[2] = {"corner to corner", "along row 20 from column 5 to 30"};
+    for (int p = 0; p < 2; p++) {
+        grid(pairs[p][1]);
+        d1 = search(pairs[p][0], pairs[p][1], 0, &s1);
+        d2 = search(pairs[p][0], pairs[p][1], 1, &s2);
+        printf("40 by 40 grid, %s: Dijkstra %d settling %d cells, A* %d settling %d\n", what[p], d1, s1, d2, s2);
+    }
+
+    int agree = 0, total = 0;
+    for (int s = 0; s < 10; s++)
+        for (int t = 0; t < 10; t++) {
+            if (s == t) continue;
+            city(t);
+            total++;
+            agree += search(s, t, 0, &s1) == search(s, t, 1, &s2);
+        }
+    printf("test: A* and Dijkstra agree on %d of %d pairs of places\n", agree, total);
+    return 0;
+}
+```
+
+```cpp
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <functional>
+#include <queue>
+#include <utility>
+#include <vector>
+using namespace std;
+
+struct Graph {
+    vector<vector<pair<int, int>>> adj;
+    vector<double> guess;
+    explicit Graph(int n) : adj(n), guess(n, 0) {}
+    void add(int a, int b, int w) { adj[a].push_back({b, w}); adj[b].push_back({a, w}); }
+
+    pair<int, int> search(int s, int t, bool use_guess) const {      // (distance, places settled)
+        vector<int> dist(adj.size(), -1);
+        vector<bool> done(adj.size());
+        priority_queue<pair<double, int>, vector<pair<double, int>>, greater<>> pq;
+        dist[s] = 0; pq.push({use_guess ? guess[s] : 0, s});
+        int settled = 0;
+        while (!pq.empty()) {
+            int u = pq.top().second; pq.pop();
+            if (done[u]) continue;
+            done[u] = true; settled++;
+            if (u == t) return {dist[u], settled};
+            for (auto [v, w] : adj[u]) {
+                int nd = dist[u] + w;
+                if (dist[v] < 0 || nd < dist[v]) { dist[v] = nd; pq.push({nd + (use_guess ? guess[v] : 0), v}); }
+            }
+        }
+        return {-1, settled};
+    }
+};
+
+Graph city(int t) {
+    int px[10] = {0, 2, 4, 0, 2, 4, 0, 2, 4, 6}, py[10] = {0, 0, 0, 2, 2, 2, 4, 4, 4, 4};
+    int roads[15][3] = {{0, 1, 20}, {1, 2, 21}, {0, 3, 19}, {1, 4, 27}, {2, 5, 22}, {3, 4, 23}, {4, 5, 20}, {3, 6, 21}, {4, 7, 22}, {5, 8, 24}, {6, 7, 25}, {7, 8, 20}, {8, 9, 23}, {5, 9, 31}, {1, 5, 30}};
+    Graph g(10);
+    for (auto& r : roads) g.add(r[0], r[1], r[2]);
+    for (int v = 0; v < 10; v++) { double dx = px[v] - px[t], dy = py[v] - py[t]; g.guess[v] = sqrt(dx * dx + dy * dy) * 10; }
+    return g;
+}
+
+Graph grid(int t) {
+    const int W = 40;
+    unsigned long long x = 12345;
+    auto rnd = [&](unsigned n) { x = x * 6364136223846793005ULL + 1442695040888963407ULL; return (int)((x >> 33) % n); };
+    Graph g(W * W);
+    for (int r = 0; r < W; r++)
+        for (int c = 0; c < W; c++) {
+            int u = r * W + c;
+            if (c + 1 < W) g.add(u, u + 1, 1 + rnd(9));
+            if (r + 1 < W) g.add(u, u + W, 1 + rnd(9));
+        }
+    for (int v = 0; v < W * W; v++) g.guess[v] = abs(v / W - t / W) + abs(v % W - t % W);
+    return g;
+}
+
+int main() {
+    Graph g = city(9);
+    auto [d1, s1] = g.search(0, 9, false);
+    auto [d2, s2] = g.search(0, 9, true);
+    printf("small map, Station to Airport: Dijkstra %d settling %d places, A* %d settling %d\n", d1, s1, d2, s2);
+
+    const int W = 40;
+    vector<pair<int, int>> trips = {{0, W * W - 1}, {20 * W + 5, 20 * W + 30}};
+    const char* what[2] = {"corner to corner", "along row 20 from column 5 to 30"};
+    for (int p = 0; p < 2; p++) {
+        Graph gg = grid(trips[p].second);
+        auto [a, sa] = gg.search(trips[p].first, trips[p].second, false);
+        auto [b, sb] = gg.search(trips[p].first, trips[p].second, true);
+        printf("40 by 40 grid, %s: Dijkstra %d settling %d cells, A* %d settling %d\n", what[p], a, sa, b, sb);
+    }
+
+    int agree = 0, total = 0;
+    for (int s = 0; s < 10; s++)
+        for (int t = 0; t < 10; t++) {
+            if (s == t) continue;
+            Graph c = city(t);
+            total++;
+            agree += c.search(s, t, false).first == c.search(s, t, true).first;
+        }
+    printf("test: A* and Dijkstra agree on %d of %d pairs of places\n", agree, total);
+}
+```
+
+```python
+import heapq
+import math
+
+
+def search(adj, s, t, guess=None):      # Dijkstra when guess is None, A* otherwise
+    h = guess or (lambda v: 0)
+    dist, done, pq, settled = {s: 0}, set(), [(h(s), s)], 0
+    while pq:
+        _, u = heapq.heappop(pq)
+        if u in done:
+            continue
+        done.add(u)
+        settled += 1
+        if u == t:
+            return dist[u], settled
+        for v, w in adj[u]:
+            nd = dist[u] + w
+            if nd < dist.get(v, float("inf")):
+                dist[v] = nd
+                heapq.heappush(pq, (nd + h(v), v))
+    return -1, settled
+
+
+XY = [(0, 0), (2, 0), (4, 0), (0, 2), (2, 2), (4, 2), (0, 4), (2, 4), (4, 4), (6, 4)]
+ROADS = [(0, 1, 20), (1, 2, 21), (0, 3, 19), (1, 4, 27), (2, 5, 22), (3, 4, 23), (4, 5, 20), (3, 6, 21),
+         (4, 7, 22), (5, 8, 24), (6, 7, 25), (7, 8, 20), (8, 9, 23), (5, 9, 31), (1, 5, 30)]
+city = [[] for _ in XY]
+for a, b, w in ROADS:
+    city[a].append((b, w))
+    city[b].append((a, w))
+
+
+def straight_line(t):                   # tenths of a km, never more than the road distance
+    tx, ty = XY[t]
+    return lambda v: math.sqrt((XY[v][0] - tx) ** 2 + (XY[v][1] - ty) ** 2) * 10
+
+
+d1, s1 = search(city, 0, 9)
+d2, s2 = search(city, 0, 9, straight_line(9))
+print(f"small map, Station to Airport: Dijkstra {d1} settling {s1} places, A* {d2} settling {s2}")
+
+W, x = 40, 12345
+def rnd(n):                             # the same generator as the C and C++ versions
+    global x
+    x = (x * 6364136223846793005 + 1442695040888963407) % 2 ** 64
+    return (x >> 33) % n
+
+
+grid = [[] for _ in range(W * W)]
+for r in range(W):
+    for c in range(W):
+        u = r * W + c
+        if c + 1 < W:
+            w = 1 + rnd(9)
+            grid[u].append((u + 1, w))
+            grid[u + 1].append((u, w))
+        if r + 1 < W:
+            w = 1 + rnd(9)
+            grid[u].append((u + W, w))
+            grid[u + W].append((u, w))
+
+
+def blocks(t):                          # every step costs at least 1
+    return lambda v: abs(v // W - t // W) + abs(v % W - t % W)
+
+
+for (s, t), what in [((0, W * W - 1), "corner to corner"), ((20 * W + 5, 20 * W + 30), "along row 20 from column 5 to 30")]:
+    (a, sa), (b, sb) = search(grid, s, t), search(grid, s, t, blocks(t))
+    print(f"40 by 40 grid, {what}: Dijkstra {a} settling {sa} cells, A* {b} settling {sb}")
+
+pairs = [(s, t) for s in range(10) for t in range(10) if s != t]
+agree = sum(search(city, s, t)[0] == search(city, s, t, straight_line(t))[0] for s, t in pairs)
+print(f"test: A* and Dijkstra agree on {agree} of {len(pairs)} pairs of places")
+```
+
+```text
+small map, Station to Airport: Dijkstra 81 settling 10 places, A* 81 settling 4
+40 by 40 grid, corner to corner: Dijkstra 213 settling 1600 cells, A* 213 settling 1598
+40 by 40 grid, along row 20 from column 5 to 30: Dijkstra 87 settling 976 cells, A* 87 settling 589
+test: A* and Dijkstra agree on 90 of 90 pairs of places
+```
+
+</Code>
+
+A* settled 4 places instead of 10 on the city map, and 589 cells instead of 976 for the trip along row 20. Corner to corner it saved almost nothing: roads there cost 5 on average, but the guess assumes every step costs 1, so it is too weak to steer. Since a road can cost as little as 1, that is the best guess the grid alone allows; extra knowledge, such as distances precomputed to a few landmarks, gives a stronger guess that still never overestimates.
+
+## <span class="sec-tag">Costs at a glance</span>Planner operations
+
+| Operation | Cost | Notes |
+|---|---|---|
+| load *V* places and *E* roads | O(*V* + *E*) | names to numbers with a hash map |
+| Dijkstra, one route | O((*V* + *E*) log *V*) | stops early once the destination is settled |
+| A*, one route | same worst case, usually far less | depends on how good the guess is |
+| path and directions | O(length of the route) | follow predecessors, then one cross product per turn |
+| one start, many destinations | one full Dijkstra, then O(1) each | keep the whole distance table |
+| a route through a stop | two searches, forward and backward | the challenges use this |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="The shortest route on a big map">
+
+Write `shortest_route(n, roads, s, t)` for `n` places numbered from 0 and two-way `roads` given as (a, b, length). Return `(distance, path)` with the path as a list of places from `s` to `t`, or `(-1, [])` if `t` can't be reached. It must handle 100 000 places and 200 000 roads.
+
+```python
+def shortest_route(n, roads, s, t):
+    adj = [[] for _ in range(n)]
+    for a, b, w in roads:
+        adj[a].append((b, w))
+        adj[b].append((a, w))
+    dist, prev, done = [None] * n, [-1] * n, [False] * n
+    dist[s] = 0
+    for _ in range(n):
+        u = -1
+        for v in range(n):              # scan every place for the closest unsettled one
+            if not done[v] and dist[v] is not None and (u < 0 or dist[v] < dist[u]):
+                u = v
+        if u < 0:
+            break
+        done[u] = True
+        for v, w in adj[u]:
+            if dist[v] is None or dist[u] + w < dist[v]:
+                dist[v], prev[v] = dist[u] + w, u
+    if dist[t] is None:
+        return (-1, [])
+    path = [t]
+    while path[-1] != s:
+        path.append(prev[path[-1]])
+    return (dist[t], path[::-1])
+```
+
+```python
+R = [(0, 1, 20), (1, 2, 21), (0, 3, 19), (1, 4, 27), (2, 5, 22), (3, 4, 23), (4, 5, 20), (3, 6, 21), (4, 7, 22), (5, 8, 24), (6, 7, 25), (7, 8, 20), (8, 9, 23), (5, 9, 31), (1, 5, 30)]
+shortest_route(10, R, 0, 9) ==> (81, [0, 1, 5, 9])
+shortest_route(10, R, 6, 2) ==> (81, [6, 3, 0, 1, 2])
+shortest_route(3, [(0, 1, 5)], 0, 2) ==> (-1, [])
+shortest_route(1, [], 0, 0) ==> (0, [0])
+BIG = [(i, (i * 7919 + 1) % 100000, 1 + (i * 31) % 50) for i in range(100000)] + [(i, (i + 1) % 100000, 100) for i in range(100000)]
+shortest_route(100000, BIG, 12345, 67890)[0] ==> 712
+shortest_route(100000, BIG, 5, 99999)[0] ==> 501
+```
+
+<details>
+<summary>Solution</summary>
+
+Dijkstra with a heap: O((*V* + *E*) log *V*), stopping as soon as the destination comes off the heap. The starter finds the next place by scanning all 100 000 every time, which is O(*V*²).
+
+<Code title="The shortest route: solution">
+
+```c
+#include <stdio.h>
+
+int main(void) {                         // the small map, with the O(V^2) scan that is fine at this size
+    int roads[15][3] = {{0, 1, 20}, {1, 2, 21}, {0, 3, 19}, {1, 4, 27}, {2, 5, 22}, {3, 4, 23}, {4, 5, 20}, {3, 6, 21}, {4, 7, 22}, {5, 8, 24}, {6, 7, 25}, {7, 8, 20}, {8, 9, 23}, {5, 9, 31}, {1, 5, 30}};
+    int w[10][10] = {{0}}, dist[10], prev[10], done[10] = {0}, s = 6, t = 2, path[10], n = 0;
+    for (int i = 0; i < 15; i++) w[roads[i][0]][roads[i][1]] = w[roads[i][1]][roads[i][0]] = roads[i][2];
+    for (int i = 0; i < 10; i++) { dist[i] = 1 << 30; prev[i] = -1; }
+    dist[s] = 0;
+    for (int it = 0; it < 10; it++) {
+        int u = -1;
+        for (int v = 0; v < 10; v++) if (!done[v] && (u < 0 || dist[v] < dist[u])) u = v;
+        done[u] = 1;
+        for (int v = 0; v < 10; v++) if (w[u][v] && dist[u] + w[u][v] < dist[v]) { dist[v] = dist[u] + w[u][v]; prev[v] = u; }
+    }
+    for (int v = t; v != -1; v = prev[v]) path[n++] = v;
+    printf("%d:", dist[t]);
+    for (int i = n - 1; i >= 0; i--) printf(" %d", path[i]);
+    printf("\n");
+    return 0;
+}
+```
+
+```cpp
+#include <climits>
+#include <cstdio>
+#include <functional>
+#include <queue>
+#include <tuple>
+#include <utility>
+#include <vector>
+using namespace std;
+
+pair<long long, vector<int>> shortest_route(int n, const vector<tuple<int, int, int>>& roads, int s, int t) {
+    vector<vector<pair<int, int>>> adj(n);
+    for (auto [a, b, w] : roads) { adj[a].push_back({b, w}); adj[b].push_back({a, w}); }
+    vector<long long> dist(n, LLONG_MAX);
+    vector<int> prev(n, -1);
+    priority_queue<pair<long long, int>, vector<pair<long long, int>>, greater<>> pq;
+    dist[s] = 0; pq.push({0, s});
+    while (!pq.empty()) {
+        auto [d, u] = pq.top(); pq.pop();
+        if (d > dist[u]) continue;
+        if (u == t) break;
+        for (auto [v, w] : adj[u]) if (d + w < dist[v]) { dist[v] = d + w; prev[v] = u; pq.push({dist[v], v}); }
+    }
+    if (dist[t] == LLONG_MAX) return {-1, {}};
+    vector<int> path;
+    for (int v = t; v != -1; v = prev[v]) path.insert(path.begin(), v);
+    return {dist[t], path};
+}
+
+int main() {
+    auto [d, path] = shortest_route(10, {{0, 1, 20}, {1, 2, 21}, {0, 3, 19}, {1, 4, 27}, {2, 5, 22}, {3, 4, 23}, {4, 5, 20}, {3, 6, 21}, {4, 7, 22}, {5, 8, 24}, {6, 7, 25}, {7, 8, 20}, {8, 9, 23}, {5, 9, 31}, {1, 5, 30}}, 6, 2);
+    printf("%lld:", d);
+    for (int v : path) printf(" %d", v);
+    printf("\n");
+}
+```
+
+```python
+import heapq
+
+def shortest_route(n, roads, s, t):
+    adj = [[] for _ in range(n)]
+    for a, b, w in roads:
+        adj[a].append((b, w))
+        adj[b].append((a, w))
+    dist, prev, pq = [None] * n, [-1] * n, [(0, s)]
+    dist[s] = 0
+    while pq:
+        d, u = heapq.heappop(pq)
+        if d > dist[u]:
+            continue
+        if u == t:
+            break
+        for v, w in adj[u]:
+            if dist[v] is None or d + w < dist[v]:
+                dist[v], prev[v] = d + w, u
+                heapq.heappush(pq, (d + w, v))
+    if dist[t] is None:
+        return (-1, [])
+    path = [t]
+    while path[-1] != s:
+        path.append(prev[path[-1]])
+    return (dist[t], path[::-1])
+
+
+d, path = shortest_route(10, [(0, 1, 20), (1, 2, 21), (0, 3, 19), (1, 4, 27), (2, 5, 22), (3, 4, 23), (4, 5, 20), (3, 6, 21), (4, 7, 22), (5, 8, 24), (6, 7, 25), (7, 8, 20), (8, 9, 23), (5, 9, 31), (1, 5, 30)], 6, 2)
+print(f"{d}:", *path)
+```
+
+```text
+81: 6 3 0 1 2
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="The cheapest walk across town">
+
+`grid` is a list of equal-length strings; a digit is the cost of stepping onto that square and `#` is a building you can't enter. Moving up, down, left or right from the top-left corner (free to start on), write `cheapest_walk(grid)` returning the least total cost to reach the bottom-right corner, or -1. It must handle a 300 by 300 grid.
+
+```python
+def cheapest_walk(grid):
+    R, C = len(grid), len(grid[0])
+    dist = {(0, 0): 0}
+    done = set()
+    while True:
+        best = None
+        for cell, d in dist.items():    # scan for the closest unfinished square
+            if cell not in done and (best is None or d < dist[best]):
+                best = cell
+        if best is None:
+            return -1
+        if best == (R - 1, C - 1):
+            return dist[best]
+        done.add(best)
+        r, c = best
+        for nr, nc in ((r + 1, c), (r - 1, c), (r, c + 1), (r, c - 1)):
+            if 0 <= nr < R and 0 <= nc < C and grid[nr][nc] != "#":
+                nd = dist[best] + int(grid[nr][nc])
+                if nd < dist.get((nr, nc), float("inf")):
+                    dist[(nr, nc)] = nd
+```
+
+```python
+cheapest_walk(["131", "1#1", "111"]) ==> 4
+cheapest_walk(["19", "#1"]) ==> 10
+cheapest_walk(["1#", "#1"]) ==> -1
+G = ["".join("#" if (r * 7919 + c * 104729 + r * c) % 11 == 0 and (r, c) != (0, 0) and (r, c) != (299, 299) else str(1 + (r * 31 + c * 17 + r * c) % 9) for c in range(300)) for r in range(300)]
+cheapest_walk(G) ==> 1696
+cheapest_walk(["".join(str(1 + (r * r + c * 7) % 9) for c in range(300)) for r in range(300)]) ==> 1894
+```
+
+<details>
+<summary>Solution</summary>
+
+The squares are nodes and stepping onto one costs its digit, so this is Dijkstra on a grid with a heap. The starter scans every square it has reached to find the next one, which grows to tens of thousands of squares per step.
+
+<Code title="The cheapest walk: solution">
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+int main(void) {                         // a small grid, scanning for the next square
+    const char* g[3] = {"131", "1#1", "111"};
+    int R = 3, C = 3, dist[3][3], done[3][3] = {{0}};
+    for (int r = 0; r < R; r++) for (int c = 0; c < C; c++) dist[r][c] = 1 << 30;
+    dist[0][0] = 0;
+    for (;;) {
+        int br = -1, bc = -1;
+        for (int r = 0; r < R; r++) for (int c = 0; c < C; c++) if (!done[r][c] && dist[r][c] < (1 << 30) && (br < 0 || dist[r][c] < dist[br][bc])) { br = r; bc = c; }
+        if (br < 0) { printf("-1\n"); return 0; }
+        if (br == R - 1 && bc == C - 1) break;
+        done[br][bc] = 1;
+        int dr[4] = {1, -1, 0, 0}, dc[4] = {0, 0, 1, -1};
+        for (int d = 0; d < 4; d++) {
+            int nr = br + dr[d], nc = bc + dc[d];
+            if (nr < 0 || nr >= R || nc < 0 || nc >= C || g[nr][nc] == '#') continue;
+            int nd = dist[br][bc] + g[nr][nc] - '0';
+            if (nd < dist[nr][nc]) dist[nr][nc] = nd;
+        }
+    }
+    printf("%d\n", dist[R - 1][C - 1]);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <functional>
+#include <queue>
+#include <string>
+#include <tuple>
+#include <vector>
+using namespace std;
+
+int cheapest_walk(const vector<string>& g) {
+    int R = g.size(), C = g[0].size();
+    vector<vector<int>> dist(R, vector<int>(C, -1));
+    priority_queue<tuple<int, int, int>, vector<tuple<int, int, int>>, greater<>> pq;
+    dist[0][0] = 0; pq.push({0, 0, 0});
+    int dr[4] = {1, -1, 0, 0}, dc[4] = {0, 0, 1, -1};
+    while (!pq.empty()) {
+        auto [d, r, c] = pq.top(); pq.pop();
+        if (d > dist[r][c]) continue;
+        if (r == R - 1 && c == C - 1) return d;
+        for (int k = 0; k < 4; k++) {
+            int nr = r + dr[k], nc = c + dc[k];
+            if (nr < 0 || nr >= R || nc < 0 || nc >= C || g[nr][nc] == '#') continue;
+            int nd = d + g[nr][nc] - '0';
+            if (dist[nr][nc] < 0 || nd < dist[nr][nc]) { dist[nr][nc] = nd; pq.push({nd, nr, nc}); }
+        }
+    }
+    return -1;
+}
+
+int main() { printf("%d\n", cheapest_walk({"131", "1#1", "111"})); }
+```
+
+```python
+import heapq
+
+def cheapest_walk(grid):
+    R, C = len(grid), len(grid[0])
+    dist, pq = {(0, 0): 0}, [(0, 0, 0)]
+    while pq:
+        d, r, c = heapq.heappop(pq)
+        if d > dist[(r, c)]:
+            continue
+        if (r, c) == (R - 1, C - 1):
+            return d
+        for nr, nc in ((r + 1, c), (r - 1, c), (r, c + 1), (r, c - 1)):
+            if 0 <= nr < R and 0 <= nc < C and grid[nr][nc] != "#":
+                nd = d + int(grid[nr][nc])
+                if nd < dist.get((nr, nc), float("inf")):
+                    dist[(nr, nc)] = nd
+                    heapq.heappush(pq, (nd, nr, nc))
+    return -1
+
+
+print(cheapest_walk(["131", "1#1", "111"]))
+```
+
+```text
+4
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="A route through a stop">
+
+The town's roads are one-way: each (a, b, length) goes from `a` to `b` only. For each place `v` in `stops`, write `via_stop(n, roads, s, t, stops)` returning the length of the shortest route from `s` to `t` that passes through `v`, or -1 if there is none. It must handle 50 000 places and 2 000 stops.
+
+```python
+import heapq
+
+def via_stop(n, roads, s, t, stops):
+    adj = [[] for _ in range(n)]
+    for a, b, w in roads:
+        adj[a].append((b, w))
+    def dist(src, dst):
+        best, pq = {src: 0}, [(0, src)]
+        while pq:
+            d, u = heapq.heappop(pq)
+            if u == dst:
+                return d
+            if d > best[u]:
+                continue
+            for v, w in adj[u]:
+                if d + w < best.get(v, float("inf")):
+                    best[v] = d + w
+                    heapq.heappush(pq, (d + w, v))
+        return -1
+    out = []
+    for v in stops:
+        a, b = dist(s, v), dist(v, t)
+        out.append(a + b if a >= 0 and b >= 0 else -1)
+    return out
+```
+
+```python
+via_stop(4, [(0, 1, 1), (1, 3, 1), (0, 2, 5), (2, 3, 1), (3, 2, 1)], 0, 3, [1, 2, 3, 0]) ==> [2, 4, 2, 2]
+via_stop(3, [(0, 1, 1)], 0, 1, [2]) ==> [-1]
+ROADS = [(i, (i * 7919 + 3) % 50000, 1 + (i * 37) % 60) for i in range(50000)] + [(i, (i + 1) % 50000, 90) for i in range(50000)] + [((i * 104729) % 50000, (i * 7) % 50000, 1 + i % 20) for i in range(0, 50000, 3)]
+r = via_stop(50000, ROADS, 0, 25000, [(i * 997) % 50000 for i in range(2000)])
+sum(r) ==> 2091963
+r[:3] ==> [561, 1122, 906]
+```
+
+<details>
+<summary>Solution</summary>
+
+The route is (shortest from `s` to `v`) + (shortest from `v` to `t`). One Dijkstra from `s` gives the first part for every `v` at once. For the second, reverse every road and run one Dijkstra from `t`: the distance from `t` to `v` in the reversed map is the distance from `v` to `t` in the real one. Two searches in total, then O(1) per stop, instead of the starter's two searches per stop.
+
+<Code title="A route through a stop: solution">
+
+```c
+#include <stdio.h>
+
+#define N 4
+int roads[5][3] = {{0, 1, 1}, {1, 3, 1}, {0, 2, 5}, {2, 3, 1}, {3, 2, 1}};
+
+void dijkstra(int src, int reversed, int* dist) {   // O(V^2) scan, fine for a few places
+    int done[N] = {0};
+    for (int i = 0; i < N; i++) dist[i] = -1;
+    dist[src] = 0;
+    for (int it = 0; it < N; it++) {
+        int u = -1;
+        for (int v = 0; v < N; v++) if (!done[v] && dist[v] >= 0 && (u < 0 || dist[v] < dist[u])) u = v;
+        if (u < 0) break;
+        done[u] = 1;
+        for (int k = 0; k < 5; k++) {
+            int a = reversed ? roads[k][1] : roads[k][0], b = reversed ? roads[k][0] : roads[k][1];
+            if (a == u && (dist[b] < 0 || dist[u] + roads[k][2] < dist[b])) dist[b] = dist[u] + roads[k][2];
+        }
+    }
+}
+
+int main(void) {
+    int from_s[N], to_t[N], stops[4] = {1, 2, 3, 0};
+    dijkstra(0, 0, from_s);
+    dijkstra(3, 1, to_t);
+    for (int i = 0; i < 4; i++) {
+        int v = stops[i];
+        printf("%d%s", from_s[v] >= 0 && to_t[v] >= 0 ? from_s[v] + to_t[v] : -1, i < 3 ? " " : "\n");
+    }
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <functional>
+#include <queue>
+#include <tuple>
+#include <utility>
+#include <vector>
+using namespace std;
+
+vector<long long> dijkstra(const vector<vector<pair<int, int>>>& adj, int src) {
+    vector<long long> dist(adj.size(), -1);
+    priority_queue<pair<long long, int>, vector<pair<long long, int>>, greater<>> pq;
+    dist[src] = 0; pq.push({0, src});
+    while (!pq.empty()) {
+        auto [d, u] = pq.top(); pq.pop();
+        if (d > dist[u]) continue;
+        for (auto [v, w] : adj[u]) if (dist[v] < 0 || d + w < dist[v]) { dist[v] = d + w; pq.push({dist[v], v}); }
+    }
+    return dist;
+}
+
+vector<long long> via_stop(int n, const vector<tuple<int, int, int>>& roads, int s, int t, const vector<int>& stops) {
+    vector<vector<pair<int, int>>> fwd(n), bwd(n);
+    for (auto [a, b, w] : roads) { fwd[a].push_back({b, w}); bwd[b].push_back({a, w}); }
+    auto from_s = dijkstra(fwd, s), to_t = dijkstra(bwd, t);
+    vector<long long> out;
+    for (int v : stops) out.push_back(from_s[v] >= 0 && to_t[v] >= 0 ? from_s[v] + to_t[v] : -1);
+    return out;
+}
+
+int main() {
+    auto r = via_stop(4, {{0, 1, 1}, {1, 3, 1}, {0, 2, 5}, {2, 3, 1}, {3, 2, 1}}, 0, 3, {1, 2, 3, 0});
+    for (size_t i = 0; i < r.size(); i++) printf("%lld%s", r[i], i + 1 < r.size() ? " " : "\n");
+}
+```
+
+```python
+import heapq
+
+def via_stop(n, roads, s, t, stops):
+    fwd, bwd = [[] for _ in range(n)], [[] for _ in range(n)]
+    for a, b, w in roads:
+        fwd[a].append((b, w))
+        bwd[b].append((a, w))               # the same road, reversed
+    def dijkstra(adj, src):
+        dist, pq = [-1] * n, [(0, src)]
+        dist[src] = 0
+        while pq:
+            d, u = heapq.heappop(pq)
+            if d > dist[u]:
+                continue
+            for v, w in adj[u]:
+                if dist[v] < 0 or d + w < dist[v]:
+                    dist[v] = d + w
+                    heapq.heappush(pq, (d + w, v))
+        return dist
+    from_s, to_t = dijkstra(fwd, s), dijkstra(bwd, t)
+    return [from_s[v] + to_t[v] if from_s[v] >= 0 and to_t[v] >= 0 else -1 for v in stops]
+
+
+print(*via_stop(4, [(0, 1, 1), (1, 3, 1), (0, 2, 5), (2, 3, 1), (3, 2, 1)], 0, 3, [1, 2, 3, 0]))
+```
+
+```text
+2 4 2 2
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'How does the planner recover the route after Dijkstra?', o:['by running Dijkstra backwards','by following each place\'s recorded predecessor from the destination','by sorting the distances','it can\'t'], a:1, w:'Each improvement records where the place was reached from.'},
+{q:'A* orders the queue by', o:['distance so far','guess of distance left','distance so far plus guess of distance left','number of roads'], a:2, w:'f = g + h.'},
+{q:'The straight-line guess is safe on a road map because', o:['roads are straight','no road route is shorter than the straight line','it is always zero','it is exact'], a:1, w:'It never overestimates.'},
+{q:'The cross product of two successive road directions is positive. The turn is', o:['left','right','straight','a U-turn'], a:0, w:'With y pointing up, positive means anticlockwise.'},
+{q:'For many destinations from one start, it is best to', o:['run A* for each','run one full Dijkstra and keep the table','use BFS','sort the roads'], a:1, w:'One search answers them all.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Fastest, not shortest.** Each road has a speed limit as well as a length. How do you plan the fastest route?
+
+<details>
+<summary>Answer</summary>
+
+Use travel time, length ÷ speed, as the edge weight; Dijkstra is unchanged. For A*, the guess becomes straight-line distance ÷ the highest speed limit on the map, so that it still never overestimates.
+
+</details>
+
+**2. Avoid a closed road.** A road is closed for repairs. What changes, and what must the tests check?
+
+<details>
+<summary>Answer</summary>
+
+Remove it from the adjacency list (or skip it during the search). Re-run the all-pairs test, and add a test that no returned path uses the closed road, plus one where the closure leaves a place unreachable and the planner reports it.
+
+</details>
+
+**3. Many queries on a fixed map.** A real planner answers millions of queries on a map that rarely changes. Name one way to make each query faster.
+
+<details>
+<summary>Answer</summary>
+
+Precompute. Examples: run searches from both ends at once (bidirectional Dijkstra, which roughly halves the area explored); precompute distances to a few landmarks and use them for a much stronger A* guess (ALT); or contraction hierarchies, which add shortcut roads so each query settles only a few hundred places.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+The last stop is the second project: a small search engine that tokenises documents, builds an inverted index, suggests words with a trie, ranks results with TF-IDF and keeps the best few with a heap.

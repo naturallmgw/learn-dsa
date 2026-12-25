@@ -1,0 +1,852 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Choosing a data structure"
+module: l2
+meta: about 45 minutes · 2 programs · 3 challenges · 5 quiz questions
+lede: "The right algorithm on the wrong structure is still slow. The way to choose is to list the operations the job needs most often (find by key, smallest first, in order, newest first, by prefix) and pick the structure that makes those cheap, accepting that something else gets expensive. This stop collects every structure from the course into one cost table, notes what C, C++ and Python give you ready-made, and then matches eight everyday jobs to the structure that suits each."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>One table to choose from
+
+<Fig name="l2-costs" wide caption="Every structure is fast at some operations and slow at others. A hash table finds anything in O(1) but knows nothing about order; a balanced tree pays O(log n) for everything but keeps keys sorted; a heap only knows its smallest item, and that cheaply." />
+
+Three ideas carry this stop:
+
+1. **Start from the operations.** Write down what the job does most: "look up by name", "always take the most urgent", "list in score order", "undo the last thing". The structure follows from that list, not from the data.
+2. **Combine structures when one isn't enough.** An LRU cache needs O(1) lookup (a hash map) and O(1) "least recently used" (a linked list); keeping both, pointing at the same items, gives both.
+3. **Prefer the library, know its costs.** C++ and Python provide most structures; know which operations they make cheap (`std::map` is a tree, `dict` is a hash table, `heapq` is a binary heap on a list) and reach for your own only when the library lacks something, such as rank queries.
+
+## <span class="sec-tag">The idea</span>Matching jobs to structures
+
+| The job needs mostly… | Use | Why |
+|---|---|---|
+| the newest item first (undo, back button, matching brackets) | stack | push and pop at one end, O(1) |
+| the oldest item first (print queue, BFS, requests) | queue | add at the back, take from the front, O(1) |
+| lookup by an exact key (phone book, caches, counting) | hash table | O(1) average find, insert, delete |
+| keys in sorted order, or the nearest key (leaderboards, calendars) | balanced tree | O(log n) for everything, plus ordered walks |
+| the smallest or most urgent item, repeatedly (schedulers, Dijkstra) | heap | O(1) peek, O(log n) push and pop |
+| lookup by prefix (autocomplete, routing tables) | trie | cost depends on key length, not on how many keys |
+| membership only (spell check, seen-before) | hash set, or a Bloom filter when memory is tight | O(1), or a few bits per item |
+| "which group is this in?" as items join (networks, clustering) | union-find | nearly O(1) per union and find |
+
+<Callout kind="core" title="Things the table doesn't show">
+Constant factors and memory matter. An array is contiguous, so scanning it is very fast in practice, and for up to a few dozen items a plain array often beats a hash table or a tree. Linked structures cost a pointer or two per item and scatter in memory. Hash tables need a good hash function and occasionally pause to resize. When two choices have the same big-O, measure.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Two structures working as one
+
+<Viz kind="lru" args="A B C A D B E A" caption="The cache keeps the three most recently used keys. A hit moves its key to the front; a miss loads it at the front and drops the key at the back. Try A B A B C A D." />
+
+## <span class="sec-tag">The code</span>Eight jobs, eight structures
+
+<Code title="1. Stack, queue, hash map and a sorted structure">
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+// a tiny hash map from strings to strings (open addressing, no deletes)
+#define HS 64
+const char *hkey[HS], *hval[HS];
+unsigned hash(const char* s) { unsigned h = 5381; while (*s) h = h * 33 + (unsigned char)*s++; return h; }
+void put(const char* k, const char* v) { unsigned i = hash(k) % HS; while (hkey[i] && strcmp(hkey[i], k)) i = (i + 1) % HS; hkey[i] = k; hval[i] = v; }
+const char* get(const char* k) { unsigned i = hash(k) % HS; while (hkey[i]) { if (!strcmp(hkey[i], k)) return hval[i]; i = (i + 1) % HS; } return NULL; }
+
+typedef struct { int score; const char* name; } Entry;
+
+int main(void) {
+    // 1. undo history: a stack of typed letters
+    char stack[16]; int top = 0;
+    stack[top++] = 'a'; stack[top++] = 'b'; stack[top++] = 'c';
+    top--; top--;                                    // undo twice
+    stack[top++] = 'd';
+    printf("1. undo history, a stack: type a b c, undo twice, type d -> %.*s\n", top, stack);
+
+    // 2. print queue: first in, first out
+    const char* q[8]; int head = 0, tail = 0;
+    printf("2. print queue, a queue: printed");
+    q[tail++] = "report"; q[tail++] = "photo";
+    printf(" %s", q[head++]);
+    q[tail++] = "invoice";
+    printf(" %s", q[head++]);
+    q[tail++] = "memo";
+    while (head < tail) printf(" %s", q[head++]);
+    printf("\n");
+
+    // 3. phone book: a hash map
+    put("ann", "555-0101"); put("bob", "555-0102"); put("cy", "555-0103");
+    const char* e = get("eve");
+    printf("3. phone book, a hash map: bob %s, eve %s\n", get("bob"), e ? e : "not found");
+
+    // 4. leaderboard: kept sorted by score as players arrive (insertion into a sorted array)
+    Entry board[8]; int n = 0;
+    Entry in[5] = {{90, "ann"}, {85, "bo"}, {95, "cy"}, {70, "dee"}, {88, "ed"}};
+    for (int i = 0; i < 5; i++) {
+        int j = n++;
+        while (j > 0 && board[j - 1].score < in[i].score) { board[j] = board[j - 1]; j--; }
+        board[j] = in[i];
+    }
+    int rank = 0;
+    while (strcmp(board[rank].name, "bo")) rank++;
+    printf("4. leaderboard, a sorted structure: top 3 %s %d, %s %d, %s %d; bo is number %d\n", board[0].name, board[0].score, board[1].name, board[1].score, board[2].name, board[2].score, rank + 1);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <queue>
+#include <set>
+#include <stack>
+#include <string>
+#include <unordered_map>
+#include <utility>
+using namespace std;
+
+int main() {
+    stack<char> typed;
+    for (char c : {'a', 'b', 'c'}) typed.push(c);
+    typed.pop(); typed.pop();
+    typed.push('d');
+    string text;
+    for (stack<char> t = typed; !t.empty(); t.pop()) text = t.top() + text;
+    printf("1. undo history, a stack: type a b c, undo twice, type d -> %s\n", text.c_str());
+
+    queue<string> q;
+    printf("2. print queue, a queue: printed");
+    q.push("report"); q.push("photo");
+    printf(" %s", q.front().c_str()); q.pop();
+    q.push("invoice");
+    printf(" %s", q.front().c_str()); q.pop();
+    q.push("memo");
+    while (!q.empty()) { printf(" %s", q.front().c_str()); q.pop(); }
+    printf("\n");
+
+    unordered_map<string, string> book = {{"ann", "555-0101"}, {"bob", "555-0102"}, {"cy", "555-0103"}};
+    printf("3. phone book, a hash map: bob %s, eve %s\n", book["bob"].c_str(), book.count("eve") ? book["eve"].c_str() : "not found");
+
+    set<pair<int, string>> board;                    // ordered by (-score, name)
+    for (auto& [name, score] : {pair<string, int>{"ann", 90}, {"bo", 85}, {"cy", 95}, {"dee", 70}, {"ed", 88}}) board.insert({-score, name});
+    auto it = board.begin();
+    auto a = *it++, b = *it++, c = *it;
+    int rank = 1 + distance(board.begin(), board.find({-85, "bo"}));
+    printf("4. leaderboard, a sorted structure: top 3 %s %d, %s %d, %s %d; bo is number %d\n", a.second.c_str(), -a.first, b.second.c_str(), -b.first, c.second.c_str(), -c.first, rank);
+}
+```
+
+```python
+import bisect
+from collections import deque
+
+# 1. undo history: a stack
+typed = []
+for c in "abc":
+    typed.append(c)
+typed.pop()
+typed.pop()
+typed.append("d")
+print("1. undo history, a stack: type a b c, undo twice, type d ->", "".join(typed))
+
+# 2. print queue: a queue
+q, printed = deque(), []
+q.extend(["report", "photo"])
+printed.append(q.popleft())
+q.append("invoice")
+printed.append(q.popleft())
+q.append("memo")
+while q:
+    printed.append(q.popleft())
+print("2. print queue, a queue: printed", *printed)
+
+# 3. phone book: a hash map
+book = {"ann": "555-0101", "bob": "555-0102", "cy": "555-0103"}
+print(f"3. phone book, a hash map: bob {book['bob']}, eve {book.get('eve', 'not found')}")
+
+# 4. leaderboard: kept sorted as players arrive
+board = []                              # (-score, name), so the best comes first
+for name, score in [("ann", 90), ("bo", 85), ("cy", 95), ("dee", 70), ("ed", 88)]:
+    bisect.insort(board, (-score, name))
+rank = bisect.bisect_left(board, (-85, "bo")) + 1
+top = ", ".join(f"{n} {-s}" for s, n in board[:3])
+print(f"4. leaderboard, a sorted structure: top 3 {top}; bo is number {rank}")
+```
+
+```text
+1. undo history, a stack: type a b c, undo twice, type d -> ad
+2. print queue, a queue: printed report photo invoice memo
+3. phone book, a hash map: bob 555-0102, eve not found
+4. leaderboard, a sorted structure: top 3 cy 95, ann 90, ed 88; bo is number 4
+```
+
+</Code>
+
+<Code title="2. Heap, trie, LRU cache and hash set">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+// 5. a binary min-heap of (priority, task)
+typedef struct { int pri; const char* task; } Job;
+Job heap[16]; int hn = 0;
+void push(Job j) { int i = hn++; while (i && heap[(i - 1) / 2].pri > j.pri) { heap[i] = heap[(i - 1) / 2]; i = (i - 1) / 2; } heap[i] = j; }
+Job pop(void) {
+    Job top = heap[0], last = heap[--hn];
+    int i = 0;
+    while (2 * i + 1 < hn) {
+        int c = 2 * i + 1;
+        if (c + 1 < hn && heap[c + 1].pri < heap[c].pri) c++;
+        if (heap[c].pri >= last.pri) break;
+        heap[i] = heap[c]; i = c;
+    }
+    heap[i] = last;
+    return top;
+}
+
+// 6. a trie for autocomplete
+typedef struct Node { struct Node* kid[26]; int end; } Node;
+Node* new_node(void) { return calloc(1, sizeof(Node)); }
+void insert(Node* t, const char* w) { for (; *w; w++) { int k = *w - 'a'; if (!t->kid[k]) t->kid[k] = new_node(); t = t->kid[k]; } t->end = 1; }
+void collect(Node* t, char* buf, int len) {
+    if (t->end) printf(" %.*s", len, buf);
+    for (int k = 0; k < 26; k++) if (t->kid[k]) { buf[len] = 'a' + k; collect(t->kid[k], buf, len + 1); }
+}
+void suggest(Node* t, const char* prefix) {
+    char buf[32];
+    int len = strlen(prefix);
+    strcpy(buf, prefix);
+    for (const char* p = prefix; *p && t; p++) t = t->kid[*p - 'a'];
+    printf(" %s:", prefix);
+    if (t) collect(t, buf, len);
+}
+
+// 7. an LRU cache for small integer keys: values and a doubly linked list by key
+#define K 16
+int val[K], present[K], prv[K], nxt[K], head = -1, tail = -1, size = 0, cap = 2;
+void unlink_key(int k) { if (prv[k] >= 0) nxt[prv[k]] = nxt[k]; else head = nxt[k]; if (nxt[k] >= 0) prv[nxt[k]] = prv[k]; else tail = prv[k]; }
+void to_front(int k) { prv[k] = -1; nxt[k] = head; if (head >= 0) prv[head] = k; head = k; if (tail < 0) tail = k; }
+int lru_get(int k) { if (!present[k]) return -1; unlink_key(k); to_front(k); return val[k]; }
+void lru_put(int k, int v) {
+    if (present[k]) unlink_key(k); else size++;
+    present[k] = 1; val[k] = v; to_front(k);
+    if (size > cap) { int old = tail; unlink_key(old); present[old] = 0; size--; }
+}
+
+// 8. a hash set of words
+#define HS 64
+const char* set_[HS];
+unsigned hash(const char* s) { unsigned h = 5381; while (*s) h = h * 33 + (unsigned char)*s++; return h; }
+void add(const char* w) { unsigned i = hash(w) % HS; while (set_[i] && strcmp(set_[i], w)) i = (i + 1) % HS; set_[i] = w; }
+int has(const char* w) { unsigned i = hash(w) % HS; while (set_[i]) { if (!strcmp(set_[i], w)) return 1; i = (i + 1) % HS; } return 0; }
+
+int main(void) {
+    push((Job){2, "email"}); push((Job){1, "backup"}); push((Job){5, "cleanup"}); push((Job){3, "report"});
+    printf("5. scheduler, a heap: run order");
+    while (hn) { Job j = pop(); printf(" %s (%d)", j.task, j.pri); }
+    printf("\n");
+
+    Node* t = new_node();
+    const char* words[7] = {"car", "card", "care", "cat", "cab", "dog", "door"};
+    for (int i = 0; i < 7; i++) insert(t, words[i]);
+    printf("6. autocomplete, a trie:");
+    suggest(t, "ca"); printf(";"); suggest(t, "do"); printf("\n");
+
+    printf("7. LRU cache, a hash map and a linked list: gets return");
+    lru_put(1, 1); lru_put(2, 2);
+    printf(" %d", lru_get(1));
+    lru_put(3, 3);
+    printf(" %d", lru_get(2));
+    lru_put(4, 4);
+    printf(" %d", lru_get(1));
+    printf(" %d", lru_get(3));
+    printf(" %d\n", lru_get(4));
+
+    const char* dict[8] = {"the", "quick", "brown", "fox", "jumped", "over", "lazy", "dog"};
+    for (int i = 0; i < 8; i++) add(dict[i]);
+    char sentence[] = "the quick brwn fox jumpd over the dog";
+    printf("8. spell checker, a hash set: unknown words in \"the quick brwn fox jumpd over the dog\":");
+    for (char* w = strtok(sentence, " "); w; w = strtok(NULL, " ")) if (!has(w)) printf(" %s", w);
+    printf("\n");
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <list>
+#include <map>
+#include <memory>
+#include <queue>
+#include <sstream>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+using namespace std;
+
+struct Trie {
+    map<char, unique_ptr<Trie>> kid;
+    bool end = false;
+    void insert(const string& w) { Trie* t = this; for (char c : w) { auto& k = t->kid[c]; if (!k) k = make_unique<Trie>(); t = k.get(); } t->end = true; }
+    void collect(string& buf, vector<string>& out) const {
+        if (end) out.push_back(buf);
+        for (auto& [c, k] : kid) { buf += c; k->collect(buf, out); buf.pop_back(); }
+    }
+    vector<string> suggest(const string& prefix) const {
+        const Trie* t = this;
+        for (char c : prefix) { auto it = t->kid.find(c); if (it == t->kid.end()) return {}; t = it->second.get(); }
+        vector<string> out;
+        string buf = prefix;
+        t->collect(buf, out);
+        return out;
+    }
+};
+
+struct LRU {
+    size_t cap;
+    list<pair<int, int>> order;                                  // most recent first
+    unordered_map<int, list<pair<int, int>>::iterator> where;
+    int get(int k) {
+        auto it = where.find(k);
+        if (it == where.end()) return -1;
+        order.splice(order.begin(), order, it->second);
+        return it->second->second;
+    }
+    void put(int k, int v) {
+        auto it = where.find(k);
+        if (it != where.end()) { it->second->second = v; order.splice(order.begin(), order, it->second); return; }
+        order.push_front({k, v}); where[k] = order.begin();
+        if (order.size() > cap) { where.erase(order.back().first); order.pop_back(); }
+    }
+};
+
+int main() {
+    priority_queue<pair<int, string>, vector<pair<int, string>>, greater<>> jobs;
+    jobs.push({2, "email"}); jobs.push({1, "backup"}); jobs.push({5, "cleanup"}); jobs.push({3, "report"});
+    printf("5. scheduler, a heap: run order");
+    while (!jobs.empty()) { printf(" %s (%d)", jobs.top().second.c_str(), jobs.top().first); jobs.pop(); }
+    printf("\n");
+
+    Trie t;
+    for (string w : {"car", "card", "care", "cat", "cab", "dog", "door"}) t.insert(w);
+    printf("6. autocomplete, a trie: ca:");
+    for (auto& w : t.suggest("ca")) printf(" %s", w.c_str());
+    printf("; do:");
+    for (auto& w : t.suggest("do")) printf(" %s", w.c_str());
+    printf("\n");
+
+    LRU cache{2, {}, {}};
+    printf("7. LRU cache, a hash map and a linked list: gets return");
+    cache.put(1, 1); cache.put(2, 2);
+    printf(" %d", cache.get(1));
+    cache.put(3, 3);
+    printf(" %d", cache.get(2));
+    cache.put(4, 4);
+    printf(" %d", cache.get(1));
+    printf(" %d", cache.get(3));
+    printf(" %d\n", cache.get(4));
+
+    unordered_set<string> dict = {"the", "quick", "brown", "fox", "jumped", "over", "lazy", "dog"};
+    printf("8. spell checker, a hash set: unknown words in \"the quick brwn fox jumpd over the dog\":");
+    istringstream in("the quick brwn fox jumpd over the dog");
+    for (string w; in >> w;) if (!dict.count(w)) printf(" %s", w.c_str());
+    printf("\n");
+}
+```
+
+```python
+import heapq
+from collections import OrderedDict
+
+# 5. scheduler: a heap of (priority, task)
+jobs = []
+for pri, task in [(2, "email"), (1, "backup"), (5, "cleanup"), (3, "report")]:
+    heapq.heappush(jobs, (pri, task))
+order = []
+while jobs:
+    pri, task = heapq.heappop(jobs)
+    order.append(f"{task} ({pri})")
+print("5. scheduler, a heap: run order", *order)
+
+# 6. autocomplete: a trie of nested dicts; "$" marks the end of a word
+trie = {}
+for w in ["car", "card", "care", "cat", "cab", "dog", "door"]:
+    node = trie
+    for c in w:
+        node = node.setdefault(c, {})
+    node["$"] = True
+
+def suggest(prefix):
+    node = trie
+    for c in prefix:
+        if c not in node:
+            return []
+        node = node[c]
+    out = []
+    def walk(node, word):
+        if "$" in node:
+            out.append(word)
+        for c in sorted(k for k in node if k != "$"):
+            walk(node[c], word + c)
+    walk(node, prefix)
+    return out
+
+print("6. autocomplete, a trie: ca:", *suggest("ca"), end="")
+print("; do:", *suggest("do"))
+
+# 7. LRU cache: OrderedDict is a hash map threaded on a linked list
+class LRU:
+    def __init__(self, cap):
+        self.cap, self.d = cap, OrderedDict()
+    def get(self, k):
+        if k not in self.d:
+            return -1
+        self.d.move_to_end(k)
+        return self.d[k]
+    def put(self, k, v):
+        if k in self.d:
+            self.d.move_to_end(k)
+        self.d[k] = v
+        if len(self.d) > self.cap:
+            self.d.popitem(last=False)          # drop the least recently used
+
+cache, got = LRU(2), []
+cache.put(1, 1)
+cache.put(2, 2)
+got.append(cache.get(1))
+cache.put(3, 3)
+got.append(cache.get(2))
+cache.put(4, 4)
+got += [cache.get(1), cache.get(3), cache.get(4)]
+print("7. LRU cache, a hash map and a linked list: gets return", *got)
+
+# 8. spell checker: a hash set
+words = {"the", "quick", "brown", "fox", "jumped", "over", "lazy", "dog"}
+sentence = "the quick brwn fox jumpd over the dog"
+print(f'8. spell checker, a hash set: unknown words in "{sentence}":', *[w for w in sentence.split() if w not in words])
+```
+
+```text
+5. scheduler, a heap: run order backup (1) email (2) report (3) cleanup (5)
+6. autocomplete, a trie: ca: cab car card care cat; do: dog door
+7. LRU cache, a hash map and a linked list: gets return 1 -1 -1 3 4
+8. spell checker, a hash set: unknown words in "the quick brwn fox jumpd over the dog": brwn jumpd
+```
+
+</Code>
+
+None of these eight is clever code. In each, choosing the structure was the whole decision, and the rest followed from it.
+
+## <span class="sec-tag">Costs at a glance</span>Library containers and their costs
+
+| Container | Built on | Cheap | Expensive |
+|---|---|---|---|
+| Python `list`, C++ `vector` | dynamic array | index, append, pop at the end | insert or remove at the front |
+| Python `dict` / `set`, C++ `unordered_map` / `unordered_set` | hash table | lookup, insert, delete | anything ordered |
+| C++ `map` / `set` | red-black tree | ordered lookups, nearest key, in-order walk | slower constants than hashing |
+| Python `heapq`, C++ `priority_queue` | binary heap | smallest (or largest) item | finding or removing any other item |
+| Python `deque`, C++ `deque` | blocks of arrays | both ends | the middle |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="A least-recently-used cache">
+
+Write `lru(capacity, ops)` simulating a cache that holds at most `capacity` keys. `("put", k, v)` stores `v` under `k` (and counts as a use); when a new key would exceed the capacity, the least recently used key is dropped. `("get", k)` returns the value (and counts as a use) or `-1`. Return the results of the gets in order. It must handle 300 000 operations with a capacity of 100 000.
+
+```python
+def lru(capacity, ops):
+    keys, vals, out = [], {}, []        # keys: least recently used first
+    for op in ops:
+        k = op[1]
+        if op[0] == "get":
+            if k in vals:
+                keys.remove(k)
+                keys.append(k)
+                out.append(vals[k])
+            else:
+                out.append(-1)
+        else:
+            if k in vals:
+                keys.remove(k)
+            keys.append(k)
+            vals[k] = op[2]
+            if len(keys) > capacity:
+                del vals[keys.pop(0)]
+    return out
+```
+
+```python
+lru(2, [("put", 1, 1), ("put", 2, 2), ("get", 1), ("put", 3, 3), ("get", 2), ("put", 4, 4), ("get", 1), ("get", 3), ("get", 4)]) ==> [1, -1, -1, 3, 4]
+lru(1, [("put", 5, 9), ("put", 5, 8), ("get", 5)]) ==> [8]
+r = lru(100000, [("put", (i * 7919) % 160000, i) if i % 3 else ("get", (i * 104729) % 160000) for i in range(300000)])
+len(r) ==> 100000
+sum(r) ==> 5266429097
+r.count(-1) ==> 55286
+```
+
+<details>
+<summary>Solution</summary>
+
+A hash map for lookup plus a linked list in order of use makes every operation O(1); Python's `OrderedDict` is exactly that pair, with `move_to_end` and `popitem(last=False)`. The starter keeps the order in a plain list, so every `remove` and `pop(0)` shifts up to 100 000 items.
+
+<Code title="A least-recently-used cache: solution">
+
+```c
+#include <stdio.h>
+
+#define K 16
+int val[K], present[K], prv[K], nxt[K], head = -1, tail = -1, size = 0, cap = 2;
+void unlink_key(int k) { if (prv[k] >= 0) nxt[prv[k]] = nxt[k]; else head = nxt[k]; if (nxt[k] >= 0) prv[nxt[k]] = prv[k]; else tail = prv[k]; }
+void to_front(int k) { prv[k] = -1; nxt[k] = head; if (head >= 0) prv[head] = k; head = k; if (tail < 0) tail = k; }
+int get(int k) { if (!present[k]) return -1; unlink_key(k); to_front(k); return val[k]; }
+void put(int k, int v) {
+    if (present[k]) unlink_key(k); else size++;
+    present[k] = 1; val[k] = v; to_front(k);
+    if (size > cap) { int old = tail; unlink_key(old); present[old] = 0; size--; }
+}
+
+int main(void) {
+    put(1, 1); put(2, 2);
+    printf("%d ", get(1));
+    put(3, 3);
+    printf("%d ", get(2));
+    put(4, 4);
+    printf("%d ", get(1));
+    printf("%d ", get(3));
+    printf("%d\n", get(4));
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <list>
+#include <string>
+#include <tuple>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+using namespace std;
+
+vector<int> lru(size_t capacity, const vector<tuple<string, int, int>>& ops) {
+    list<pair<int, int>> order;
+    unordered_map<int, list<pair<int, int>>::iterator> where;
+    vector<int> out;
+    for (auto& [kind, k, v] : ops) {
+        auto it = where.find(k);
+        if (kind == "get") {
+            if (it == where.end()) { out.push_back(-1); continue; }
+            order.splice(order.begin(), order, it->second);
+            out.push_back(it->second->second);
+        } else {
+            if (it != where.end()) { it->second->second = v; order.splice(order.begin(), order, it->second); continue; }
+            order.push_front({k, v}); where[k] = order.begin();
+            if (order.size() > capacity) { where.erase(order.back().first); order.pop_back(); }
+        }
+    }
+    return out;
+}
+
+int main() {
+    auto r = lru(2, {{"put", 1, 1}, {"put", 2, 2}, {"get", 1, 0}, {"put", 3, 3}, {"get", 2, 0}, {"put", 4, 4}, {"get", 1, 0}, {"get", 3, 0}, {"get", 4, 0}});
+    for (size_t i = 0; i < r.size(); i++) printf("%d%s", r[i], i + 1 < r.size() ? " " : "\n");
+}
+```
+
+```python
+from collections import OrderedDict
+
+def lru(capacity, ops):
+    cache, out = OrderedDict(), []
+    for op in ops:
+        k = op[1]
+        if op[0] == "get":
+            if k in cache:
+                cache.move_to_end(k)
+                out.append(cache[k])
+            else:
+                out.append(-1)
+        else:
+            if k in cache:
+                cache.move_to_end(k)
+            cache[k] = op[2]
+            if len(cache) > capacity:
+                cache.popitem(last=False)
+    return out
+
+
+print(*lru(2, [("put", 1, 1), ("put", 2, 2), ("get", 1), ("put", 3, 3), ("get", 2), ("put", 4, 4), ("get", 1), ("get", 3), ("get", 4)]))
+```
+
+```text
+1 -1 -1 3 4
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="The median so far">
+
+Write `running_median(stream)` returning, after each number arrives, the median of the numbers so far; for an even count, return the lower of the two middle numbers. It must handle 100 000 numbers.
+
+```python
+def running_median(stream):
+    seen, out = [], []
+    for x in stream:
+        seen.append(x)
+        s = sorted(seen)
+        out.append(s[(len(s) - 1) // 2])
+    return out
+```
+
+```python
+running_median([5, 15, 1, 3, 2, 8, 7]) ==> [5, 5, 5, 3, 3, 3, 5]
+running_median([4]) ==> [4]
+r = running_median([(i * 7919) % 100003 for i in range(100000)])
+sum(r) ==> 4998532464
+r[-3:] ==> [49998, 49999, 49999]
+```
+
+<details>
+<summary>Solution</summary>
+
+Two heaps: a max-heap with the smaller half (its top is the median) and a min-heap with the larger half, rebalanced so the lower half has the same size or one more. Each number costs O(log *n*). The starter sorts everything seen at every step.
+
+<Code title="The median so far: solution">
+
+```c
+#include <stdio.h>
+
+int lo[64], hi[64], nlo = 0, nhi = 0;   // lo: max-heap, hi: min-heap
+void push(int* h, int* n, int x, int max) {
+    int i = (*n)++;
+    while (i && (max ? h[(i - 1) / 2] < x : h[(i - 1) / 2] > x)) { h[i] = h[(i - 1) / 2]; i = (i - 1) / 2; }
+    h[i] = x;
+}
+int pop(int* h, int* n, int max) {
+    int top = h[0], last = h[--(*n)], i = 0;
+    while (2 * i + 1 < *n) {
+        int c = 2 * i + 1;
+        if (c + 1 < *n && (max ? h[c + 1] > h[c] : h[c + 1] < h[c])) c++;
+        if (max ? h[c] <= last : h[c] >= last) break;
+        h[i] = h[c]; i = c;
+    }
+    h[i] = last;
+    return top;
+}
+
+int main(void) {
+    int s[7] = {5, 15, 1, 3, 2, 8, 7};
+    for (int i = 0; i < 7; i++) {
+        if (nlo && s[i] > lo[0]) push(hi, &nhi, s[i], 0); else push(lo, &nlo, s[i], 1);
+        if (nlo > nhi + 1) push(hi, &nhi, pop(lo, &nlo, 1), 0);
+        else if (nhi > nlo) push(lo, &nlo, pop(hi, &nhi, 0), 1);
+        printf("%d%s", lo[0], i < 6 ? " " : "\n");
+    }
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <functional>
+#include <queue>
+#include <vector>
+using namespace std;
+
+vector<int> running_median(const vector<int>& stream) {
+    priority_queue<int> lo;                              // smaller half; top is the median
+    priority_queue<int, vector<int>, greater<int>> hi;   // larger half
+    vector<int> out;
+    for (int x : stream) {
+        if (!lo.empty() && x > lo.top()) hi.push(x); else lo.push(x);
+        if (lo.size() > hi.size() + 1) { hi.push(lo.top()); lo.pop(); }
+        else if (hi.size() > lo.size()) { lo.push(hi.top()); hi.pop(); }
+        out.push_back(lo.top());
+    }
+    return out;
+}
+
+int main() {
+    auto r = running_median({5, 15, 1, 3, 2, 8, 7});
+    for (size_t i = 0; i < r.size(); i++) printf("%d%s", r[i], i + 1 < r.size() ? " " : "\n");
+}
+```
+
+```python
+import heapq
+
+def running_median(stream):
+    lo, hi, out = [], [], []            # lo holds negatives, so it acts as a max-heap
+    for x in stream:
+        if lo and x > -lo[0]:
+            heapq.heappush(hi, x)
+        else:
+            heapq.heappush(lo, -x)
+        if len(lo) > len(hi) + 1:
+            heapq.heappush(hi, -heapq.heappop(lo))
+        elif len(hi) > len(lo):
+            heapq.heappush(lo, -heapq.heappop(hi))
+        out.append(-lo[0])
+    return out
+
+
+print(*running_median([5, 15, 1, 3, 2, 8, 7]))
+```
+
+```text
+5 5 5 3 3 3 5
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="The biggest in every window">
+
+Write `window_max(a, k)` returning the largest value in each window of `k` consecutive elements of `a`, from left to right. It must handle 200 000 numbers with windows of 20 000.
+
+```python
+def window_max(a, k):
+    return [max(a[i:i + k]) for i in range(len(a) - k + 1)]
+```
+
+```python
+window_max([1, 3, -1, -3, 5, 3, 6, 7], 3) ==> [3, 3, 5, 5, 6, 7]
+window_max([4, 2], 1) ==> [4, 2]
+r = window_max([(i * 7919) % 100003 for i in range(200000)], 20000)
+len(r) ==> 180001
+sum(r) ==> 17999647476
+window_max([200000 - i for i in range(200000)], 20000)[:3] ==> [200000, 199999, 199998]
+```
+
+<details>
+<summary>Solution</summary>
+
+A deque of positions whose values are falling: before adding a new value, pop smaller ones from the back (they can never be a maximum again); drop the front when it leaves the window; the front is the window's maximum. Each position enters and leaves once. The starter takes the maximum of 20 000 numbers for each of 180 001 windows.
+
+<Code title="The biggest in every window: solution">
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    int a[8] = {1, 3, -1, -3, 5, 3, 6, 7}, n = 8, k = 3, dq[8], h = 0, t = 0;
+    for (int i = 0; i < n; i++) {
+        while (t > h && a[dq[t - 1]] <= a[i]) t--;
+        dq[t++] = i;
+        if (dq[h] <= i - k) h++;
+        if (i >= k - 1) printf("%d%s", a[dq[h]], i < n - 1 ? " " : "\n");
+    }
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <deque>
+#include <vector>
+using namespace std;
+
+vector<int> window_max(const vector<int>& a, int k) {
+    deque<int> dq;
+    vector<int> out;
+    for (int i = 0; i < (int)a.size(); i++) {
+        while (!dq.empty() && a[dq.back()] <= a[i]) dq.pop_back();
+        dq.push_back(i);
+        if (dq.front() <= i - k) dq.pop_front();
+        if (i >= k - 1) out.push_back(a[dq.front()]);
+    }
+    return out;
+}
+
+int main() {
+    auto r = window_max({1, 3, -1, -3, 5, 3, 6, 7}, 3);
+    for (size_t i = 0; i < r.size(); i++) printf("%d%s", r[i], i + 1 < r.size() ? " " : "\n");
+}
+```
+
+```python
+from collections import deque
+
+def window_max(a, k):
+    dq, out = deque(), []               # positions, values falling from front to back
+    for i, x in enumerate(a):
+        while dq and a[dq[-1]] <= x:
+            dq.pop()
+        dq.append(i)
+        if dq[0] <= i - k:
+            dq.popleft()
+        if i >= k - 1:
+            out.append(a[dq[0]])
+    return out
+
+
+print(*window_max([1, 3, -1, -3, 5, 3, 6, 7], 3))
+```
+
+```text
+3 3 5 5 6 7
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'You need to list players in score order and find each player\'s rank. Best choice?', o:['hash table','balanced tree (or an order-statistic tree)','stack','queue'], a:1, w:'Hashing knows nothing about order.'},
+{q:'Python\'s dict is', o:['a balanced tree','a hash table','a heap','a sorted list'], a:1, w:'O(1) average lookup, no ordering by key.'},
+{q:'Which structure gives the most urgent task in O(1) and removes it in O(log n)?', o:['hash set','binary heap','trie','linked list'], a:1, w:'A heap keeps only the smallest at the top.'},
+{q:'An LRU cache combines', o:['two heaps','a hash map and a linked list','a trie and a stack','a tree and a queue'], a:1, w:'Fast lookup plus fast "least recently used".'},
+{q:'For a handful of items (say 10), which is often fastest in practice?', o:['a plain array','a hash table','a balanced tree','a trie'], a:0, w:'Constant factors and memory locality win at small sizes.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Calendar bookings.** A calendar accepts a booking [start, end) only if it doesn't overlap any existing one. Which structure, and what does each booking cost?
+
+<details>
+<summary>Answer</summary>
+
+A balanced tree (C++ `map`, or a sorted list with bisect for moderate sizes) keyed by start. For a new booking, look at the booking with the next start and the one just before: it overlaps only if one of those two does. O(log *n*) per booking with a tree.
+
+</details>
+
+**2. Recently viewed, without repeats.** A shop shows the last 10 distinct products a customer viewed, newest first. Which structure?
+
+<details>
+<summary>Answer</summary>
+
+The same as an LRU cache with capacity 10: a hash map from product to list node, and a linked list in order of viewing. Viewing a product moves it to the front; an eleventh distinct product drops the oldest.
+
+</details>
+
+**3. Many inserts, one sort.** Data arrives in a batch of a million items, and only afterwards is it searched many times. Tree or sorted array?
+
+<details>
+<summary>Answer</summary>
+
+Append everything to an array, sort once (O(*n* log *n*)), then binary search (O(log *n*) per query). With no inserts after loading, the sorted array uses less memory and is faster to search than a tree.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+Design questions ask for a whole class built around one or two structures: a rate limiter, a key-value store that remembers old values, a leaderboard. The next stop builds three of them.

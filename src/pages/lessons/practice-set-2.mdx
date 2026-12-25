@@ -1,0 +1,1028 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Practice set 2: trees, graphs and DP"
+module: l5
+meta: about 70 minutes · 12 problems · 2 programs · 3 challenges · 5 quiz questions
+lede: "Twelve more problems, this time on trees, graphs and dynamic programming: the topics that fill the second half of most interviews. As before, each has a statement and a hint to open only when stuck, then full solutions in C, C++ and Python with the reasoning in a line, and three challenges that push three of them to large inputs."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>Twelve more problems
+
+<Fig name="l5-set" wide caption="Trees mostly yield to recursion or a queue, graphs to BFS, union-find, topological sort or Dijkstra, and the last four to dynamic programming. Cover the labels to practise naming the idea yourself." />
+
+Three ideas carry this stop:
+
+1. **Trees: decide what each call returns.** Most tree problems are "solve it for the left and right subtrees, then combine". Write down what the recursive call hands back (a depth, a yes/no, a node) before coding.
+2. **Graphs: first say what the nodes and edges are.** Cells of a grid, courses, cities. Then the question usually names the algorithm: fewest steps (BFS), cheapest path (Dijkstra), an order respecting dependencies (topological sort), groups (union-find).
+3. **DP: name the state, then the choice.** "Best answer for the first *i* houses", "length of the best run ending at *i*", "cost to turn the first *i* letters into the first *j*". The recurrence follows from the last choice made.
+
+## <span class="sec-tag">The idea</span>The problems
+
+The trees below are written in level order, with N for a missing child: 3 9 20 N N 15 7 is 3 with children 9 and 20, and 20 has children 15 and 7.
+
+**1. Tree depth.** How many levels does 3 9 20 N N 15 7 have? (3.)
+
+<details>
+<summary>Hint</summary>
+
+The depth of a tree is 1 + the larger depth of its two subtrees, and an empty tree has depth 0.
+
+</details>
+
+**2. Valid BST.** Is the tree a binary search tree? 2 1 3 is; 5 1 4 N N 3 6 is not, because 3 sits in the right subtree of 5.
+
+<details>
+<summary>Hint</summary>
+
+Checking each node only against its children is not enough. Pass down the range (low, high) each subtree must stay inside, narrowing it as you go left or right.
+
+</details>
+
+**3. Common ancestor.** In the BST 6 2 8 0 4 7 9 N N 3 5, the lowest common ancestor of 2 and 8 is 6, of 2 and 4 is 2, and of 3 and 5 is 4.
+
+<details>
+<summary>Hint</summary>
+
+From the root, if both values are smaller go left, if both are larger go right; otherwise they split here, and this node is the answer.
+
+</details>
+
+**4. Level order.** List the tree 3 9 20 N N 15 7 level by level: [3] [9 20] [15 7].
+
+<details>
+<summary>Hint</summary>
+
+BFS with a queue, processing exactly as many nodes as the queue held at the start of each level.
+
+</details>
+
+**5. Components.** 5 computers and the links 0–1, 1–2, 3–4: how many separate networks? (2.)
+
+<details>
+<summary>Hint</summary>
+
+Union-find: start with *n* groups and subtract one for every link that joins two different groups.
+
+</details>
+
+**6. Course order.** Four courses: 1 and 2 need 0, and 3 needs both 1 and 2. Give an order to take them (0 1 2 3). If 0 needs 1 and 1 needs 0, there is none.
+
+<details>
+<summary>Hint</summary>
+
+Topological sort: repeatedly take a course with no unmet prerequisites (Kahn's algorithm with in-degree counts). If some courses are never freed, there is a cycle.
+
+</details>
+
+**7. Grid escape.** In the grid below, S is the start, E the exit and # a wall. What is the fewest number of steps (up, down, left, right)? (5.)
+
+```text
+S.#.
+.##.
+...E
+```
+
+<details>
+<summary>Hint</summary>
+
+BFS from S over open cells. The first time E is reached, the distance is the fewest steps, because BFS visits cells in order of distance.
+
+</details>
+
+**8. Network delay.** Links take time: 1→2 takes 4, 1→3 takes 1, 3→2 takes 2, 2→4 takes 1, 3→4 takes 5. A signal starts at 1. When has every node received it? (At time 4.)
+
+<details>
+<summary>Hint</summary>
+
+Dijkstra from node 1 gives each node's earliest arrival; the answer is the largest of them (or impossible if some node is unreachable).
+
+</details>
+
+**9. Stairs.** Climbing 10 stairs taking 1 or 2 at a time, how many different ways are there? (89.)
+
+<details>
+<summary>Hint</summary>
+
+The last move was 1 stair or 2, so ways(*n*) = ways(*n* − 1) + ways(*n* − 2): Fibonacci.
+
+</details>
+
+**10. House robber.** Houses hold 2 7 9 3 1. You can't take from two neighbours. What is the most you can take? (12: 2 + 9 + 1.)
+
+<details>
+<summary>Hint</summary>
+
+best(*i*) = max(best(*i* − 1), best(*i* − 2) + value(*i*)): either skip house *i* or take it and skip its neighbour.
+
+</details>
+
+**11. Increasing run.** The longest strictly increasing subsequence of 10 9 2 5 3 7 101 18 has length 4 (for example 2 3 7 18).
+
+<details>
+<summary>Hint</summary>
+
+Keep, for each length, the smallest number that can end an increasing subsequence of that length. That list stays sorted, so each new number goes in by binary search: O(*n* log *n*).
+
+</details>
+
+**12. Edit distance.** The fewest single-letter inserts, deletes or replacements to turn "horse" into "ros" is 3, and "intention" into "execution" is 5.
+
+<details>
+<summary>Hint</summary>
+
+d(*i*, *j*) = cost for the first *i* letters of one word and the first *j* of the other. If the last letters match it is d(*i* − 1, *j* − 1); otherwise 1 + the smallest of the three neighbouring cells.
+
+</details>
+
+## <span class="sec-tag">Watch it run</span>Patience sorting
+
+<Viz kind="patience" args="10 9 2 5 3 7 101 18" caption="Each number either extends the longest run or lowers the end of a shorter one, found by binary search. Try 0 8 4 12 2 10 6 14 1 9." />
+
+## <span class="sec-tag">The code</span>All twelve solutions
+
+<Code title="1. Problems 1 to 6: trees and graph basics">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+#define N -1000000                       // a missing child in level order
+typedef struct T { int v; struct T *l, *r; } T;
+
+T* build(const int* a, int n) {          // level order with N for missing children
+    if (!n || a[0] == N) return NULL;
+    T** q = malloc(n * sizeof(T*));
+    int h = 0, t = 0, i = 1;
+    T* root = calloc(1, sizeof(T));
+    root->v = a[0]; q[t++] = root;
+    while (i < n) {
+        T* cur = q[h++];
+        if (i < n && a[i] != N) { cur->l = calloc(1, sizeof(T)); cur->l->v = a[i]; q[t++] = cur->l; } i++;
+        if (i < n && a[i] != N) { cur->r = calloc(1, sizeof(T)); cur->r->v = a[i]; q[t++] = cur->r; } i++;
+    }
+    free(q);
+    return root;
+}
+
+int depth(T* t) { if (!t) return 0; int a = depth(t->l), b = depth(t->r); return 1 + (a > b ? a : b); }
+int valid(T* t, long lo, long hi) { return !t || (lo < t->v && t->v < hi && valid(t->l, lo, t->v) && valid(t->r, t->v, hi)); }
+int lca(T* t, int p, int q) {
+    while (t) {
+        if (p < t->v && q < t->v) t = t->l;
+        else if (p > t->v && q > t->v) t = t->r;
+        else return t->v;
+    }
+    return N;
+}
+
+int parent[16];
+int find(int x) { while (parent[x] != x) x = parent[x] = parent[parent[x]]; return x; }
+
+void course_order(int n, int pre[][2], int m) {   // pre[i] = {course, needs}
+    int indeg[16] = {0}, q[16], h = 0, t = 0, done = 0, order[16];
+    for (int i = 0; i < m; i++) indeg[pre[i][0]]++;
+    for (int c = 0; c < n; c++) if (!indeg[c]) q[t++] = c;
+    while (h < t) {
+        int c = q[h++];
+        order[done++] = c;
+        for (int i = 0; i < m; i++) if (pre[i][1] == c && --indeg[pre[i][0]] == 0) q[t++] = pre[i][0];
+    }
+    if (done < n) { printf(" impossible"); return; }
+    for (int i = 0; i < n; i++) printf(" %d", order[i]);
+}
+
+int main(void) {
+    int a[7] = {3, 9, 20, N, N, 15, 7};
+    T* t1 = build(a, 7);
+    printf("1. tree depth: %d\n", depth(t1));
+
+    int b1[3] = {2, 1, 3}, b2[7] = {5, 1, 4, N, N, 3, 6};
+    printf("2. valid BST: 2 1 3 %s, 5 1 4 N N 3 6 %s\n", valid(build(b1, 3), -1000000000L, 1000000000L) ? "yes" : "no", valid(build(b2, 7), -1000000000L, 1000000000L) ? "yes" : "no");
+
+    int c[11] = {6, 2, 8, 0, 4, 7, 9, N, N, 3, 5};
+    T* bst = build(c, 11);
+    printf("3. common ancestor: of 2 and 8 is %d, of 2 and 4 is %d, of 3 and 5 is %d\n", lca(bst, 2, 8), lca(bst, 2, 4), lca(bst, 3, 5));
+
+    printf("4. level order:");
+    T* q[16]; int h = 0, tl = 0;
+    q[tl++] = t1;
+    while (h < tl) {
+        int level_end = tl;
+        printf(" [");
+        for (int first = 1; h < level_end; first = 0) {
+            T* cur = q[h++];
+            printf(first ? "%d" : " %d", cur->v);
+            if (cur->l) q[tl++] = cur->l;
+            if (cur->r) q[tl++] = cur->r;
+        }
+        printf("]");
+    }
+    printf("\n");
+
+    int edges[3][2] = {{0, 1}, {1, 2}, {3, 4}}, groups = 5;
+    for (int i = 0; i < 5; i++) parent[i] = i;
+    for (int i = 0; i < 3; i++) { int x = find(edges[i][0]), y = find(edges[i][1]); if (x != y) { parent[x] = y; groups--; } }
+    printf("5. components: %d\n", groups);
+
+    int pre1[4][2] = {{1, 0}, {2, 0}, {3, 1}, {3, 2}}, pre2[2][2] = {{0, 1}, {1, 0}};
+    printf("6. course order:");
+    course_order(4, pre1, 4);
+    printf("; with a cycle:");
+    course_order(2, pre2, 2);
+    printf("\n");
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <climits>
+#include <cstdio>
+#include <memory>
+#include <numeric>
+#include <queue>
+#include <utility>
+#include <vector>
+using namespace std;
+
+const int N = INT_MIN;                   // a missing child in level order
+struct T { int v; unique_ptr<T> l, r; T(int v) : v(v) {} };
+
+unique_ptr<T> build(const vector<int>& a) {
+    if (a.empty() || a[0] == N) return nullptr;
+    auto root = make_unique<T>(a[0]);
+    queue<T*> q;
+    q.push(root.get());
+    for (size_t i = 1; i < a.size();) {
+        T* cur = q.front(); q.pop();
+        if (i < a.size() && a[i] != N) { cur->l = make_unique<T>(a[i]); q.push(cur->l.get()); } i++;
+        if (i < a.size() && a[i] != N) { cur->r = make_unique<T>(a[i]); q.push(cur->r.get()); } i++;
+    }
+    return root;
+}
+
+int depth(const T* t) { return t ? 1 + max(depth(t->l.get()), depth(t->r.get())) : 0; }
+bool valid(const T* t, long long lo = LLONG_MIN, long long hi = LLONG_MAX) {
+    return !t || (lo < t->v && t->v < hi && valid(t->l.get(), lo, t->v) && valid(t->r.get(), t->v, hi));
+}
+int lca(const T* t, int p, int q) {
+    while (t) {
+        if (p < t->v && q < t->v) t = t->l.get();
+        else if (p > t->v && q > t->v) t = t->r.get();
+        else return t->v;
+    }
+    return N;
+}
+
+vector<int> course_order(int n, const vector<pair<int, int>>& pre) {   // (course, needs)
+    vector<vector<int>> unlocks(n);
+    vector<int> indeg(n), order;
+    for (auto [c, need] : pre) { unlocks[need].push_back(c); indeg[c]++; }
+    queue<int> q;
+    for (int c = 0; c < n; c++) if (!indeg[c]) q.push(c);
+    while (!q.empty()) {
+        int c = q.front(); q.pop();
+        order.push_back(c);
+        for (int d : unlocks[c]) if (--indeg[d] == 0) q.push(d);
+    }
+    return (int)order.size() == n ? order : vector<int>{};
+}
+
+int main() {
+    auto t1 = build({3, 9, 20, N, N, 15, 7});
+    printf("1. tree depth: %d\n", depth(t1.get()));
+    printf("2. valid BST: 2 1 3 %s, 5 1 4 N N 3 6 %s\n", valid(build({2, 1, 3}).get()) ? "yes" : "no", valid(build({5, 1, 4, N, N, 3, 6}).get()) ? "yes" : "no");
+    auto bst = build({6, 2, 8, 0, 4, 7, 9, N, N, 3, 5});
+    printf("3. common ancestor: of 2 and 8 is %d, of 2 and 4 is %d, of 3 and 5 is %d\n", lca(bst.get(), 2, 8), lca(bst.get(), 2, 4), lca(bst.get(), 3, 5));
+
+    printf("4. level order:");
+    queue<const T*> q;
+    q.push(t1.get());
+    while (!q.empty()) {
+        printf(" [");
+        for (size_t k = q.size(), i = 0; i < k; i++) {
+            const T* cur = q.front(); q.pop();
+            printf(i ? " %d" : "%d", cur->v);
+            if (cur->l) q.push(cur->l.get());
+            if (cur->r) q.push(cur->r.get());
+        }
+        printf("]");
+    }
+    printf("\n");
+
+    vector<int> parent(5);
+    iota(parent.begin(), parent.end(), 0);
+    auto find = [&](int x) { while (parent[x] != x) x = parent[x] = parent[parent[x]]; return x; };
+    int groups = 5;
+    for (auto [a, b] : vector<pair<int, int>>{{0, 1}, {1, 2}, {3, 4}}) { int x = find(a), y = find(b); if (x != y) { parent[x] = y; groups--; } }
+    printf("5. components: %d\n", groups);
+
+    printf("6. course order:");
+    for (int c : course_order(4, {{1, 0}, {2, 0}, {3, 1}, {3, 2}})) printf(" %d", c);
+    auto none = course_order(2, {{0, 1}, {1, 0}});
+    printf("; with a cycle: %s\n", none.empty() ? "impossible" : "?");
+}
+```
+
+```python
+from collections import deque
+
+
+class T:
+    def __init__(self, v):
+        self.v, self.l, self.r = v, None, None
+
+
+def build(a):                           # level order, None for a missing child
+    if not a or a[0] is None:
+        return None
+    root = T(a[0])
+    q, i = deque([root]), 1
+    while i < len(a):
+        cur = q.popleft()
+        for side in ("l", "r"):
+            if i < len(a) and a[i] is not None:
+                setattr(cur, side, T(a[i]))
+                q.append(getattr(cur, side))
+            i += 1
+    return root
+
+
+def depth(t):                           # 1. recursion
+    return 1 + max(depth(t.l), depth(t.r)) if t else 0
+
+
+def valid(t, lo=float("-inf"), hi=float("inf")):    # 2. bounds passed down
+    return t is None or (lo < t.v < hi and valid(t.l, lo, t.v) and valid(t.r, t.v, hi))
+
+
+def lca(t, p, q):                       # 3. walk down while both are on one side
+    while t:
+        if p < t.v and q < t.v:
+            t = t.l
+        elif p > t.v and q > t.v:
+            t = t.r
+        else:
+            return t.v
+
+
+def levels(t):                          # 4. BFS, one level at a time
+    out, q = [], deque([t])
+    while q:
+        level = []
+        for _ in range(len(q)):
+            cur = q.popleft()
+            level.append(cur.v)
+            q.extend(c for c in (cur.l, cur.r) if c)
+        out.append(level)
+    return out
+
+
+def components(n, edges):               # 5. union-find
+    parent = list(range(n))
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+    for a, b in edges:
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[ra] = rb
+            n -= 1
+    return n
+
+
+def course_order(n, pre):               # 6. Kahn's algorithm; pre holds (course, needs)
+    unlocks, indeg = [[] for _ in range(n)], [0] * n
+    for c, need in pre:
+        unlocks[need].append(c)
+        indeg[c] += 1
+    q, order = deque(c for c in range(n) if indeg[c] == 0), []
+    while q:
+        c = q.popleft()
+        order.append(c)
+        for d in unlocks[c]:
+            indeg[d] -= 1
+            if indeg[d] == 0:
+                q.append(d)
+    return order if len(order) == n else None
+
+
+N = None
+t1 = build([3, 9, 20, N, N, 15, 7])
+print("1. tree depth:", depth(t1))
+yn = lambda b: "yes" if b else "no"
+print(f"2. valid BST: 2 1 3 {yn(valid(build([2, 1, 3])))}, 5 1 4 N N 3 6 {yn(valid(build([5, 1, 4, N, N, 3, 6])))}")
+bst = build([6, 2, 8, 0, 4, 7, 9, N, N, 3, 5])
+print(f"3. common ancestor: of 2 and 8 is {lca(bst, 2, 8)}, of 2 and 4 is {lca(bst, 2, 4)}, of 3 and 5 is {lca(bst, 3, 5)}")
+print("4. level order:", *["[" + " ".join(map(str, lv)) + "]" for lv in levels(t1)])
+print("5. components:", components(5, [(0, 1), (1, 2), (3, 4)]))
+print("6. course order:", *course_order(4, [(1, 0), (2, 0), (3, 1), (3, 2)]), end="")
+print("; with a cycle:", course_order(2, [(0, 1), (1, 0)]) or "impossible")
+```
+
+```text
+1. tree depth: 3
+2. valid BST: 2 1 3 yes, 5 1 4 N N 3 6 no
+3. common ancestor: of 2 and 8 is 6, of 2 and 4 is 2, of 3 and 5 is 4
+4. level order: [3] [9 20] [15 7]
+5. components: 2
+6. course order: 0 1 2 3; with a cycle: impossible
+```
+
+</Code>
+
+<Code title="2. Problems 7 to 12: BFS, Dijkstra and dynamic programming">
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+int main(void) {
+    const char* g[3] = {"S.#.", ".##.", "...E"};
+    int rows = 3, cols = 4, dist[3][4], qr[12], qc[12], h = 0, t = 0;
+    int dr[4] = {1, -1, 0, 0}, dc[4] = {0, 0, 1, -1};
+    memset(dist, -1, sizeof(dist));
+    dist[0][0] = 0; qr[t] = 0; qc[t++] = 0;
+    while (h < t) {
+        int r = qr[h], c = qc[h++];
+        for (int d = 0; d < 4; d++) {
+            int nr = r + dr[d], nc = c + dc[d];
+            if (nr >= 0 && nr < rows && nc >= 0 && nc < cols && g[nr][nc] != '#' && dist[nr][nc] < 0) { dist[nr][nc] = dist[r][c] + 1; qr[t] = nr; qc[t++] = nc; }
+        }
+    }
+    printf("7. grid escape: %d steps\n", dist[2][3]);
+
+    // 8. Dijkstra with an O(V^2) scan: fine for a handful of nodes
+    int n = 4, w[5][5] = {{0}}, best[5], done[5] = {0};
+    int links[5][3] = {{1, 2, 4}, {1, 3, 1}, {3, 2, 2}, {2, 4, 1}, {3, 4, 5}};
+    for (int i = 0; i < 5; i++) w[links[i][0]][links[i][1]] = links[i][2];
+    for (int v = 1; v <= n; v++) best[v] = 1000000;
+    best[1] = 0;
+    for (int it = 0; it < n; it++) {
+        int u = -1;
+        for (int v = 1; v <= n; v++) if (!done[v] && (u < 0 || best[v] < best[u])) u = v;
+        done[u] = 1;
+        for (int v = 1; v <= n; v++) if (w[u][v] && best[u] + w[u][v] < best[v]) best[v] = best[u] + w[u][v];
+    }
+    int last = 0;
+    for (int v = 1; v <= n; v++) if (best[v] > last) last = best[v];
+    printf("8. network delay: every node has the signal at time %d\n", last);
+
+    long long a = 1, b = 1;                     // ways for 0 and 1 stairs
+    for (int i = 2; i <= 10; i++) { long long c = a + b; a = b; b = c; }
+    printf("9. stairs: %lld ways to climb 10\n", b);
+
+    int house[5] = {2, 7, 9, 3, 1}, skip = 0, take = 0;
+    for (int i = 0; i < 5; i++) { int nt = skip + house[i]; skip = skip > take ? skip : take; take = nt; }
+    printf("10. house robber: %d\n", skip > take ? skip : take);
+
+    int s[8] = {10, 9, 2, 5, 3, 7, 101, 18}, tails[8], len = 0;
+    for (int i = 0; i < 8; i++) {
+        int lo = 0, hi = len;
+        while (lo < hi) { int mid = (lo + hi) / 2; if (tails[mid] < s[i]) lo = mid + 1; else hi = mid; }
+        tails[lo] = s[i];
+        if (lo == len) len++;
+    }
+    printf("11. increasing run: %d\n", len);
+
+    const char* pairs[2][2] = {{"horse", "ros"}, {"intention", "execution"}};
+    printf("12. edit distance:");
+    for (int p = 0; p < 2; p++) {
+        const char *x = pairs[p][0], *y = pairs[p][1];
+        int m = strlen(x), k = strlen(y), d[16][16];
+        for (int i = 0; i <= m; i++) d[i][0] = i;
+        for (int j = 0; j <= k; j++) d[0][j] = j;
+        for (int i = 1; i <= m; i++)
+            for (int j = 1; j <= k; j++) {
+                if (x[i - 1] == y[j - 1]) { d[i][j] = d[i - 1][j - 1]; continue; }
+                int best3 = d[i - 1][j - 1];
+                if (d[i - 1][j] < best3) best3 = d[i - 1][j];
+                if (d[i][j - 1] < best3) best3 = d[i][j - 1];
+                d[i][j] = best3 + 1;
+            }
+        printf("%s %s to %s %d", p ? "," : "", x, y, d[m][k]);
+    }
+    printf("\n");
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <climits>
+#include <cstdio>
+#include <functional>
+#include <queue>
+#include <string>
+#include <tuple>
+#include <utility>
+#include <vector>
+using namespace std;
+
+int edit(const string& x, const string& y) {
+    vector<vector<int>> d(x.size() + 1, vector<int>(y.size() + 1));
+    for (size_t i = 0; i <= x.size(); i++) d[i][0] = i;
+    for (size_t j = 0; j <= y.size(); j++) d[0][j] = j;
+    for (size_t i = 1; i <= x.size(); i++)
+        for (size_t j = 1; j <= y.size(); j++)
+            d[i][j] = x[i - 1] == y[j - 1] ? d[i - 1][j - 1] : 1 + min({d[i - 1][j - 1], d[i - 1][j], d[i][j - 1]});
+    return d[x.size()][y.size()];
+}
+
+int main() {
+    vector<string> g = {"S.#.", ".##.", "...E"};
+    int rows = g.size(), cols = g[0].size();
+    vector<vector<int>> dist(rows, vector<int>(cols, -1));
+    queue<pair<int, int>> q;
+    q.push({0, 0}); dist[0][0] = 0;
+    int dr[4] = {1, -1, 0, 0}, dc[4] = {0, 0, 1, -1};
+    while (!q.empty()) {
+        auto [r, c] = q.front(); q.pop();
+        for (int d = 0; d < 4; d++) {
+            int nr = r + dr[d], nc = c + dc[d];
+            if (nr >= 0 && nr < rows && nc >= 0 && nc < cols && g[nr][nc] != '#' && dist[nr][nc] < 0) { dist[nr][nc] = dist[r][c] + 1; q.push({nr, nc}); }
+        }
+    }
+    printf("7. grid escape: %d steps\n", dist[2][3]);
+
+    int n = 4;
+    vector<vector<pair<int, int>>> adj(n + 1);
+    for (auto [a, b, w] : vector<tuple<int, int, int>>{{1, 2, 4}, {1, 3, 1}, {3, 2, 2}, {2, 4, 1}, {3, 4, 5}}) adj[a].push_back({b, w});
+    vector<int> best(n + 1, INT_MAX);
+    priority_queue<pair<int, int>, vector<pair<int, int>>, greater<>> pq;
+    best[1] = 0; pq.push({0, 1});
+    while (!pq.empty()) {
+        auto [d, u] = pq.top(); pq.pop();
+        if (d > best[u]) continue;
+        for (auto [v, w] : adj[u]) if (d + w < best[v]) { best[v] = d + w; pq.push({best[v], v}); }
+    }
+    printf("8. network delay: every node has the signal at time %d\n", *max_element(best.begin() + 1, best.end()));
+
+    long long a = 1, b = 1;
+    for (int i = 2; i <= 10; i++) { long long c = a + b; a = b; b = c; }
+    printf("9. stairs: %lld ways to climb 10\n", b);
+
+    int skip = 0, take = 0;
+    for (int h : {2, 7, 9, 3, 1}) { int nt = skip + h; skip = max(skip, take); take = nt; }
+    printf("10. house robber: %d\n", max(skip, take));
+
+    vector<int> tails;
+    for (int x : {10, 9, 2, 5, 3, 7, 101, 18}) {
+        auto it = lower_bound(tails.begin(), tails.end(), x);
+        if (it == tails.end()) tails.push_back(x); else *it = x;
+    }
+    printf("11. increasing run: %zu\n", tails.size());
+
+    printf("12. edit distance: horse to ros %d, intention to execution %d\n", edit("horse", "ros"), edit("intention", "execution"));
+}
+```
+
+```python
+import bisect
+import heapq
+from collections import deque
+
+grid = ["S.#.", ".##.", "...E"]          # 7. BFS over open cells
+rows, cols = len(grid), len(grid[0])
+dist, q = {(0, 0): 0}, deque([(0, 0)])
+while q:
+    r, c = q.popleft()
+    for nr, nc in ((r + 1, c), (r - 1, c), (r, c + 1), (r, c - 1)):
+        if 0 <= nr < rows and 0 <= nc < cols and grid[nr][nc] != "#" and (nr, nc) not in dist:
+            dist[(nr, nc)] = dist[(r, c)] + 1
+            q.append((nr, nc))
+print(f"7. grid escape: {dist[(2, 3)]} steps")
+
+adj = {v: [] for v in range(1, 5)}       # 8. Dijkstra
+for a, b, w in [(1, 2, 4), (1, 3, 1), (3, 2, 2), (2, 4, 1), (3, 4, 5)]:
+    adj[a].append((b, w))
+best, pq = {1: 0}, [(0, 1)]
+while pq:
+    d, u = heapq.heappop(pq)
+    if d > best[u]:
+        continue
+    for v, w in adj[u]:
+        if d + w < best.get(v, float("inf")):
+            best[v] = d + w
+            heapq.heappush(pq, (best[v], v))
+print("8. network delay: every node has the signal at time", max(best.values()))
+
+a, b = 1, 1                              # 9. ways(n) = ways(n-1) + ways(n-2)
+for _ in range(2, 11):
+    a, b = b, a + b
+print(f"9. stairs: {b} ways to climb 10")
+
+skip = take = 0                          # 10. best without / with the last house
+for h in [2, 7, 9, 3, 1]:
+    skip, take = max(skip, take), skip + h
+print("10. house robber:", max(skip, take))
+
+tails = []                               # 11. patience sorting
+for x in [10, 9, 2, 5, 3, 7, 101, 18]:
+    i = bisect.bisect_left(tails, x)
+    tails[i:i + 1] = [x]
+print("11. increasing run:", len(tails))
+
+
+def edit(x, y):                          # 12. one row of the table at a time
+    prev = list(range(len(y) + 1))
+    for i in range(1, len(x) + 1):
+        cur = [i] + [0] * len(y)
+        for j in range(1, len(y) + 1):
+            cur[j] = prev[j - 1] if x[i - 1] == y[j - 1] else 1 + min(prev[j - 1], prev[j], cur[j - 1])
+        prev = cur
+    return prev[-1]
+
+
+print(f"12. edit distance: horse to ros {edit('horse', 'ros')}, intention to execution {edit('intention', 'execution')}")
+```
+
+```text
+7. grid escape: 5 steps
+8. network delay: every node has the signal at time 4
+9. stairs: 89 ways to climb 10
+10. house robber: 12
+11. increasing run: 4
+12. edit distance: horse to ros 3, intention to execution 5
+```
+
+</Code>
+
+<Callout kind="core" title="The reasoning, in one line each">
+Depth, validity and common ancestors are each one recursive rule applied at every node. Level order and the grid escape are BFS, because both are about distance in steps. Components, course order and network delay each name their algorithm once the graph is drawn. The last four are DP: each answer is built from the answers for a shorter staircase, fewer houses, a shorter prefix or a shorter pair of words.
+</Callout>
+
+## <span class="sec-tag">Costs at a glance</span>The twelve, side by side
+
+| # | Problem | Better approach | Time | Space |
+|---|---|---|---|---|
+| 1 | tree depth | recursion | O(*n*) | O(height) |
+| 2 | valid BST | bounds passed down | O(*n*) | O(height) |
+| 3 | common ancestor | walk down a BST | O(height) | O(1) |
+| 4 | level order | BFS | O(*n*) | O(width) |
+| 5 | components | union-find | O(*E* α(*n*)) | O(*n*) |
+| 6 | course order | Kahn's algorithm | O(*V* + *E*) | O(*V* + *E*) |
+| 7 | grid escape | BFS | O(cells) | O(cells) |
+| 8 | network delay | Dijkstra | O(*E* log *V*) | O(*V* + *E*) |
+| 9 | stairs | Fibonacci DP | O(*n*) | O(1) |
+| 10 | house robber | take or skip | O(*n*) | O(1) |
+| 11 | increasing run | patience sorting | O(*n* log *n*) | O(*n*) |
+| 12 | edit distance | 2-D table, one row at a time | O(*mn*) | O(*n*) |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="The longest increasing run, at scale">
+
+Write `lis_length(nums)` returning the length of the longest strictly increasing subsequence of `nums` (0 for an empty list). It must handle 100 000 numbers.
+
+```python
+def lis_length(nums):
+    best = [1] * len(nums)
+    for i in range(len(nums)):
+        for j in range(i):
+            if nums[j] < nums[i] and best[j] + 1 > best[i]:
+                best[i] = best[j] + 1
+    return max(best, default=0)
+```
+
+```python
+lis_length([10, 9, 2, 5, 3, 7, 101, 18]) ==> 4
+lis_length([0, 1, 0, 3, 2, 3]) ==> 4
+lis_length([7, 7, 7]) ==> 1
+lis_length([]) ==> 0
+lis_length([(i * 7919) % 100003 for i in range(100000)]) ==> 306
+lis_length([(i * i) % 1000003 for i in range(100000)]) ==> 1190
+```
+
+<details>
+<summary>Solution</summary>
+
+Patience sorting: `tails[k]` is the smallest number that ends an increasing subsequence of length *k* + 1. Each new number replaces the first tail that is not smaller than it, or extends the list; binary search finds the spot. The starter's O(*n*²) table makes five billion comparisons here.
+
+<Code title="The longest increasing run: solution">
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    int a[6] = {0, 1, 0, 3, 2, 3}, tails[6], len = 0;
+    for (int i = 0; i < 6; i++) {
+        int lo = 0, hi = len;
+        while (lo < hi) { int mid = (lo + hi) / 2; if (tails[mid] < a[i]) lo = mid + 1; else hi = mid; }
+        tails[lo] = a[i];
+        if (lo == len) len++;
+    }
+    printf("%d\n", len);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+int lis_length(const vector<int>& a) {
+    vector<int> tails;
+    for (int x : a) {
+        auto it = lower_bound(tails.begin(), tails.end(), x);
+        if (it == tails.end()) tails.push_back(x); else *it = x;
+    }
+    return tails.size();
+}
+
+int main() { printf("%d\n", lis_length({0, 1, 0, 3, 2, 3})); }
+```
+
+```python
+import bisect
+
+def lis_length(nums):
+    tails = []
+    for x in nums:
+        i = bisect.bisect_left(tails, x)
+        if i == len(tails):
+            tails.append(x)
+        else:
+            tails[i] = x
+    return len(tails)
+
+
+print(lis_length([0, 1, 0, 3, 2, 3]))
+```
+
+```text
+4
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="How many networks">
+
+Write `count_components(n, edges)` returning how many connected groups `n` nodes (numbered from 0) form, given undirected `edges` as pairs. It must handle 200 000 nodes and 150 000 edges.
+
+```python
+def count_components(n, edges):
+    label = list(range(n))
+    for a, b in edges:
+        old, new = label[a], label[b]
+        if old != new:
+            for i in range(n):
+                if label[i] == old:
+                    label[i] = new
+    return len(set(label))
+```
+
+```python
+count_components(5, [(0, 1), (1, 2), (3, 4)]) ==> 2
+count_components(4, []) ==> 4
+count_components(3, [(0, 1), (1, 2), (2, 0)]) ==> 1
+count_components(200000, [((i * 7919) % 200000, (i * 104729 + 7) % 200000) for i in range(150000)]) ==> 50000
+count_components(200000, [(i, i + 1) for i in range(0, 199999, 2)]) ==> 100000
+```
+
+<details>
+<summary>Solution</summary>
+
+Union-find with path compression: start with *n* groups and subtract one whenever an edge joins two different roots. The starter relabels the whole array for every edge that merges, which is 200 000 steps each time.
+
+<Code title="How many networks: solution">
+
+```c
+#include <stdio.h>
+
+int parent[8];
+int find(int x) { while (parent[x] != x) x = parent[x] = parent[parent[x]]; return x; }
+
+int main(void) {
+    int edges[3][2] = {{0, 1}, {1, 2}, {3, 4}}, n = 5, groups = 5;
+    for (int i = 0; i < n; i++) parent[i] = i;
+    for (int i = 0; i < 3; i++) { int a = find(edges[i][0]), b = find(edges[i][1]); if (a != b) { parent[a] = b; groups--; } }
+    printf("%d\n", groups);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <numeric>
+#include <utility>
+#include <vector>
+using namespace std;
+
+int count_components(int n, const vector<pair<int, int>>& edges) {
+    vector<int> parent(n);
+    iota(parent.begin(), parent.end(), 0);
+    auto find = [&](int x) { while (parent[x] != x) x = parent[x] = parent[parent[x]]; return x; };
+    int groups = n;
+    for (auto [a, b] : edges) { int x = find(a), y = find(b); if (x != y) { parent[x] = y; groups--; } }
+    return groups;
+}
+
+int main() { printf("%d\n", count_components(5, {{0, 1}, {1, 2}, {3, 4}})); }
+```
+
+```python
+def count_components(n, edges):
+    parent = list(range(n))
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+    groups = n
+    for a, b in edges:
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[ra] = rb
+            groups -= 1
+    return groups
+
+
+print(count_components(5, [(0, 1), (1, 2), (3, 4)]))
+```
+
+```text
+2
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="An order for the courses">
+
+Write `course_order(n, prereqs)` for courses numbered 0 to *n* − 1, where each pair `(a, b)` means course `a` needs course `b` first. Return the order in which to take them that always picks the lowest-numbered course available next, or `[]` if no order exists. It must handle 100 000 courses.
+
+```python
+def course_order(n, prereqs):
+    needs = [set() for _ in range(n)]
+    for a, b in prereqs:
+        needs[a].add(b)
+    done, order = set(), []
+    while len(order) < n:
+        for c in range(n):
+            if c not in done and needs[c] <= done:
+                done.add(c)
+                order.append(c)
+                break
+        else:
+            return []
+    return order
+```
+
+```python
+course_order(4, [(1, 0), (2, 0), (3, 1), (3, 2)]) ==> [0, 1, 2, 3]
+course_order(2, [(0, 1), (1, 0)]) ==> []
+course_order(3, [(0, 2)]) ==> [1, 2, 0]
+r = course_order(100000, [(i, i + 1) for i in range(99999)])
+r[:3] ==> [99999, 99998, 99997]
+r2 = course_order(100000, [((i * 7919) % 100000, (i * 7919) % 100000 + 1 + i % 5) for i in range(100000) if (i * 7919) % 100000 + 1 + i % 5 < 100000])
+r2[:5] ==> [99996, 99991, 99986, 99981, 99976]
+sum(i * x for i, x in enumerate(r2[:1000])) ==> 48283834500
+```
+
+<details>
+<summary>Solution</summary>
+
+Kahn's algorithm with a min-heap in place of the queue: count each course's unmet prerequisites, push every course with none, and repeatedly pop the smallest, lowering the counts of the courses it unlocks. If fewer than *n* courses come out, there is a cycle. O((*n* + *m*) log *n*). The starter rescans every course from 0 each time it picks one.
+
+<Code title="An order for the courses: solution">
+
+```c
+#include <stdio.h>
+
+int main(void) {                         // a small version: an O(n^2) pick of the smallest free course
+    int n = 4, pre[4][2] = {{1, 0}, {2, 0}, {3, 1}, {3, 2}}, indeg[4] = {0}, taken[4] = {0};
+    for (int i = 0; i < 4; i++) indeg[pre[i][0]]++;
+    for (int k = 0; k < n; k++) {
+        int c = 0;
+        while (c < n && (taken[c] || indeg[c])) c++;
+        if (c == n) { printf("[]\n"); return 0; }
+        taken[c] = 1;
+        printf("%d%s", c, k < n - 1 ? " " : "\n");
+        for (int i = 0; i < 4; i++) if (pre[i][1] == c) indeg[pre[i][0]]--;
+    }
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <functional>
+#include <queue>
+#include <utility>
+#include <vector>
+using namespace std;
+
+vector<int> course_order(int n, const vector<pair<int, int>>& prereqs) {
+    vector<vector<int>> unlocks(n);
+    vector<int> indeg(n), order;
+    for (auto [a, b] : prereqs) { unlocks[b].push_back(a); indeg[a]++; }
+    priority_queue<int, vector<int>, greater<int>> ready;
+    for (int c = 0; c < n; c++) if (!indeg[c]) ready.push(c);
+    while (!ready.empty()) {
+        int c = ready.top(); ready.pop();
+        order.push_back(c);
+        for (int d : unlocks[c]) if (--indeg[d] == 0) ready.push(d);
+    }
+    return (int)order.size() == n ? order : vector<int>{};
+}
+
+int main() {
+    auto r = course_order(4, {{1, 0}, {2, 0}, {3, 1}, {3, 2}});
+    for (size_t i = 0; i < r.size(); i++) printf("%d%s", r[i], i + 1 < r.size() ? " " : "\n");
+}
+```
+
+```python
+import heapq
+
+def course_order(n, prereqs):
+    unlocks, indeg = [[] for _ in range(n)], [0] * n
+    for a, b in prereqs:
+        unlocks[b].append(a)
+        indeg[a] += 1
+    ready = [c for c in range(n) if indeg[c] == 0]
+    heapq.heapify(ready)
+    order = []
+    while ready:
+        c = heapq.heappop(ready)
+        order.append(c)
+        for d in unlocks[c]:
+            indeg[d] -= 1
+            if indeg[d] == 0:
+                heapq.heappush(ready, d)
+    return order if len(order) == n else []
+
+
+print(*course_order(4, [(1, 0), (2, 0), (3, 1), (3, 2)]))
+```
+
+```text
+0 1 2 3
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'Why isn\'t "each node is bigger than its left child and smaller than its right" enough for a valid BST?', o:['it is enough','a deeper node can break the rule for an ancestor','it ignores duplicates only','trees can\'t be checked recursively'], a:1, w:'Every node in the right subtree must exceed the root, not just its parent.'},
+{q:'Fewest steps through a grid with walls:', o:['DFS','BFS','Dijkstra with weights','DP over rows'], a:1, w:'All steps cost the same.'},
+{q:'Kahn\'s algorithm detects a cycle when', o:['the queue never empties','fewer than n nodes are output','a node has in-degree 2','never'], a:1, w:'Nodes on a cycle never reach in-degree 0.'},
+{q:'House robber\'s recurrence is', o:['best(i) = best(i-1) + v(i)','best(i) = max(best(i-1), best(i-2) + v(i))','best(i) = v(i) × 2','best(i) = min(...)'], a:1, w:'Skip house i, or take it and skip i-1.'},
+{q:'Patience sorting finds the longest increasing subsequence in', o:['O(n²)','O(n log n)','O(n)','O(2ⁿ)'], a:1, w:'One binary search per number.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Tree diameter.** The diameter is the longest path between any two nodes, counted in edges. How do you find it in one pass?
+
+<details>
+<summary>Answer</summary>
+
+Recursively compute each subtree's depth; at each node, the longest path through it is depth(left) + depth(right). Keep the largest such value seen while returning depths as usual. O(*n*).
+
+</details>
+
+**2. Rotting oranges.** In a grid, fresh oranges next to rotten ones rot each minute. How long until all have rotted?
+
+<details>
+<summary>Answer</summary>
+
+Multi-source BFS: start the queue with every rotten orange at time 0 and spread level by level. The answer is the last level reached, or −1 if a fresh orange is never reached.
+
+</details>
+
+**3. Coin ways.** How many ways can 5 be made from coins 1, 2 and 5 (order not mattering)?
+
+<details>
+<summary>Answer</summary>
+
+ways[0] = 1; for each coin in turn, for amounts from the coin up, ways[*a*] += ways[*a* − coin]. Doing coins in the outer loop counts each combination once. The answer is 4: 5, 2+2+1, 2+1+1+1, 1+1+1+1+1.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+The last two stops are projects. The first builds a route planner over a small city map: loading the roads, Dijkstra and A*, turn-by-turn directions, and measuring which is faster.
