@@ -1,0 +1,640 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Number theory"
+module: i2
+meta: about 55 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "Primes, divisors and remainders turn up everywhere: in hashing, in random number generators, in cryptography, and in any problem that says \"give the answer modulo 10⁹ + 7\". This stop covers the classic tools: Euclid's algorithm for the greatest common divisor, the sieve of Eratosthenes for every prime up to a million, factorising numbers, and arithmetic modulo m, including raising to huge powers quickly and dividing by way of modular inverses. It ends with a toy version of RSA built from those pieces."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>Crossing out multiples
+
+<Fig name="i2-sieve" wide caption="The sieve of Eratosthenes: every number that survives being crossed out as a multiple of a smaller prime is itself prime. Colours show which prime crossed each number out first. Only primes up to the square root of the limit need to cross anything out." />
+
+Three ideas carry this stop:
+
+1. **gcd(a, b) = gcd(b, a mod b).** Any common divisor of *a* and *b* also divides the remainder, and the other way round. Repeating this reaches gcd(*g*, 0) = *g* in O(log min(*a*, *b*)) steps.
+2. **Sieve once, use many times.** Crossing out multiples of each prime finds all primes up to *n* in O(*n* log log *n*), almost linear. Keeping the smallest prime factor of each number turns factorising into a few divisions.
+3. **Work modulo m.** Remainders can be added, subtracted and multiplied freely. Powers come from repeated squaring in O(log *e*) steps. Division means multiplying by an inverse, which exists exactly when the number and *m* share no factor.
+
+## <span class="sec-tag">The idea</span>The core formulas
+
+```text
+gcd(a, 0) = a,   gcd(a, b) = gcd(b, a mod b)        lcm(a, b) = a / gcd(a, b) × b
+extended Euclid: find x, y with a·x + b·y = gcd(a, b)
+sieve:           for p = 2 .. √n: if p is still unmarked, mark p², p² + p, p² + 2p, … ≤ n
+fast power:      a^e = (a^(e/2))²  if e is even,   a · a^(e−1)  if e is odd
+inverse mod m:   x with a·x ≡ 1 (mod m), exists iff gcd(a, m) = 1
+                 from extended Euclid, or a^(m−2) mod m when m is prime (Fermat)
+```
+
+### Euclid and the worst case
+
+Euclid's algorithm is slowest on consecutive Fibonacci numbers, where every quotient is 1. Even then, gcd(832 040, 514 229) takes only 28 divisions. The lcm is best computed as *a* / gcd × *b*, dividing first so the intermediate value can't overflow.
+
+### Extended Euclid
+
+Running Euclid backwards writes the gcd as a combination of the two numbers: 1071 × (−3) + 462 × 7 = 21. When the gcd is 1, that *x* is exactly the inverse of *a* modulo *b*. This works for any modulus, prime or not.
+
+### Factorising
+
+Trial division only needs to test divisors up to √*n*: if nothing up to there divides *n*, it's prime. That's fast for one number up to about 10¹²; for many numbers up to 10⁶ or 10⁷, sieve the smallest prime factors first.
+
+### Modular arithmetic
+
+`(a + b) mod m`, `(a − b + m) mod m` and `(a × b) mod m` can be taken at every step. Keep products in 64 bits: two numbers below 10⁹ + 7 multiply to under 1.1 × 10¹⁸, which fits. Fermat's little theorem says *a*ᵖ⁻¹ ≡ 1 (mod *p*) for prime *p* not dividing *a*, so *a*ᵖ⁻² is *a*'s inverse.
+
+<Callout kind="core" title="RSA in one paragraph">
+Pick two primes, say 61 and 53, so *n* = 3233 and (61 − 1)(53 − 1) = 3120. Pick *e* = 17, which shares no factor with 3120, and let *d* = 17⁻¹ mod 3120 = 2753. Anyone can encrypt *m* as *m*ᵉ mod *n*; only someone who knows *d* (which needs the factors of *n*) can decrypt with *c*ᵈ mod *n*. Real RSA uses primes with hundreds of digits.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Euclid, one division at a time
+
+<Viz kind="euclid" args="1071 462" caption="Each row divides a by b and carries on with b and the remainder. When the remainder reaches 0, the last divisor is the gcd. Try 832040 514229 to see the slowest case for numbers that size, or two numbers that share no factor." />
+
+## <span class="sec-tag">The code</span>Divisors and primes, then remainders
+
+<Code title="1. gcd, the sieve and factorising">
+
+```c
+#include <stdio.h>
+
+long long gcd(long long a, long long b) { while (b) { long long r = a % b; a = b; b = r; } return a; }
+
+static char composite[1000001];
+
+void factor(long long n) {
+    printf("%lld =", n);
+    const char *sep = " ";
+    for (long long d = 2; d * d <= n; d++)
+        while (n % d == 0) { printf("%s%lld", sep, d); sep = " x "; n /= d; }
+    if (n > 1) printf("%s%lld", sep, n);
+    printf("\n");
+}
+
+int main(void) {
+    printf("gcd(1071, 462) = %lld, lcm = %lld\n", gcd(1071, 462), 1071 / gcd(1071, 462) * 462);
+    int steps = 0;
+    for (long long a = 832040, b = 514229; b; steps++) { long long r = a % b; a = b; b = r; }
+    printf("gcd(832040, 514229) = %lld after %d divisions\n", gcd(832040, 514229), steps);
+
+    int n = 1000000, count = 0, last = 0;
+    long long sum = 0;
+    for (long long p = 2; p * p <= n; p++)
+        if (!composite[p])
+            for (long long m = p * p; m <= n; m += p) composite[m] = 1;   // start at p*p
+    for (int i = 2; i <= n; i++) if (!composite[i]) { count++; sum += i; last = i; }
+    printf("primes up to 10^6: %d of them, largest %d, sum %lld\n", count, last, sum);
+
+    long long nums[] = {360, 1001, 600851475143LL, 2147483647LL, 3000000021LL};
+    for (int i = 0; i < 5; i++) factor(nums[i]);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <numeric>
+#include <string>
+#include <vector>
+using namespace std;
+
+void factor(long long n) {
+    printf("%lld =", n);
+    string sep = " ";
+    for (long long d = 2; d * d <= n; d++)
+        while (n % d == 0) { printf("%s%lld", sep.c_str(), d); sep = " x "; n /= d; }
+    if (n > 1) printf("%s%lld", sep.c_str(), n);
+    printf("\n");
+}
+
+int main() {
+    printf("gcd(1071, 462) = %d, lcm = %d\n", gcd(1071, 462), lcm(1071, 462));
+    int steps = 0;
+    for (long long a = 832040, b = 514229; b; steps++) { long long r = a % b; a = b; b = r; }
+    printf("gcd(832040, 514229) = %d after %d divisions\n", gcd(832040, 514229), steps);
+
+    int n = 1000000, count = 0, last = 0;
+    long long sum = 0;
+    vector<bool> composite(n + 1);
+    for (long long p = 2; p * p <= n; p++)
+        if (!composite[p])
+            for (long long m = p * p; m <= n; m += p) composite[m] = true;
+    for (int i = 2; i <= n; i++) if (!composite[i]) { count++; sum += i; last = i; }
+    printf("primes up to 10^6: %d of them, largest %d, sum %lld\n", count, last, sum);
+
+    for (long long x : {360LL, 1001LL, 600851475143LL, 2147483647LL, 3000000021LL}) factor(x);
+}
+```
+
+```python
+from math import gcd, lcm
+
+
+def factor(n):
+    parts, d, m = [], 2, n
+    while d * d <= m:
+        while m % d == 0:
+            parts.append(d)
+            m //= d
+        d += 1
+    if m > 1:
+        parts.append(m)
+    print(f"{n} = {' x '.join(map(str, parts))}")
+
+
+print(f"gcd(1071, 462) = {gcd(1071, 462)}, lcm = {lcm(1071, 462)}")
+a, b, steps = 832040, 514229, 0
+while b:
+    a, b, steps = b, a % b, steps + 1
+print(f"gcd(832040, 514229) = {a} after {steps} divisions")
+
+n = 1000000
+composite = bytearray(n + 1)
+p = 2
+while p * p <= n:
+    if not composite[p]:
+        for m in range(p * p, n + 1, p):  # start at p*p
+            composite[m] = 1
+    p += 1
+primes = [i for i in range(2, n + 1) if not composite[i]]
+print(f"primes up to 10^6: {len(primes)} of them, largest {primes[-1]}, sum {sum(primes)}")
+
+for x in [360, 1001, 600851475143, 2147483647, 3000000021]:
+    factor(x)
+```
+
+```text
+gcd(1071, 462) = 21, lcm = 23562
+gcd(832040, 514229) = 1 after 28 divisions
+primes up to 10^6: 78498 of them, largest 999983, sum 37550402023
+360 = 2 x 2 x 2 x 3 x 3 x 5
+1001 = 7 x 11 x 13
+600851475143 = 71 x 839 x 1471 x 6857
+2147483647 = 2147483647
+3000000021 = 3 x 1000000007
+```
+
+</Code>
+
+Dividing out each factor shrinks what's left, so for 600 851 475 143 the loop stops soon after *d* = 1 471, far below √*n* ≈ 775 146. 2 147 483 647 = 2³¹ − 1 is prime, so the loop runs all the way to √n ≈ 46 341.
+
+<Code title="2. Fast powers, inverses and a tiny RSA">
+
+```c
+#include <stdio.h>
+
+typedef long long ll;
+const ll MOD = 1000000007;
+
+ll power(ll a, ll e, ll m) {                             // repeated squaring
+    ll r = 1;
+    a %= m;
+    while (e) {
+        if (e & 1) r = r * a % m;
+        a = a * a % m;
+        e >>= 1;
+    }
+    return r;
+}
+
+ll ext_gcd(ll a, ll b, ll *x, ll *y) {                   // a*x + b*y = gcd(a, b)
+    if (!b) { *x = 1; *y = 0; return a; }
+    ll x1, y1, g = ext_gcd(b, a % b, &x1, &y1);
+    *x = y1; *y = x1 - a / b * y1;
+    return g;
+}
+
+ll inverse(ll a, ll m) {
+    ll x, y;
+    if (ext_gcd(a, m, &x, &y) != 1) return -1;           // no inverse
+    return (x % m + m) % m;
+}
+
+int main(void) {
+    printf("2^(10^18) mod 10^9+7 = %lld, 3^(10^18) mod 10^9+7 = %lld\n", power(2, 1000000000000000000LL, MOD), power(3, 1000000000000000000LL, MOD));
+    ll x, y, g = ext_gcd(1071, 462, &x, &y);
+    printf("1071 x (%lld) + 462 x %lld = %lld\n", x, y, g);
+    printf("inverse of 10 mod 17: %lld by Euclid, %lld by Fermat\n", inverse(10, 17), power(10, 15, 17));
+    printf("inverse of 17 mod 3120: %lld; inverse of 6 mod 9: %lld (none)\n", inverse(17, 3120), inverse(6, 9));
+    ll n = 61 * 53, phi = 60 * 52, e = 17, d = inverse(e, phi), msg = 65;
+    ll secret = power(msg, e, n);
+    printf("RSA with n = %lld, e = %lld, d = %lld: %lld -> %lld -> %lld\n", n, e, d, msg, secret, power(secret, d, n));
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <tuple>
+using namespace std;
+
+using ll = long long;
+const ll MOD = 1000000007;
+
+ll power(ll a, ll e, ll m) {
+    ll r = 1;
+    a %= m;
+    for (; e; e >>= 1, a = a * a % m) if (e & 1) r = r * a % m;
+    return r;
+}
+
+tuple<ll, ll, ll> ext_gcd(ll a, ll b) {
+    if (!b) return {a, 1, 0};
+    auto [g, x1, y1] = ext_gcd(b, a % b);
+    return {g, y1, x1 - a / b * y1};
+}
+
+ll inverse(ll a, ll m) {
+    auto [g, x, y] = ext_gcd(a, m);
+    return g == 1 ? (x % m + m) % m : -1;
+}
+
+int main() {
+    printf("2^(10^18) mod 10^9+7 = %lld, 3^(10^18) mod 10^9+7 = %lld\n", power(2, 1000000000000000000LL, MOD), power(3, 1000000000000000000LL, MOD));
+    auto [g, x, y] = ext_gcd(1071, 462);
+    printf("1071 x (%lld) + 462 x %lld = %lld\n", x, y, g);
+    printf("inverse of 10 mod 17: %lld by Euclid, %lld by Fermat\n", inverse(10, 17), power(10, 15, 17));
+    printf("inverse of 17 mod 3120: %lld; inverse of 6 mod 9: %lld (none)\n", inverse(17, 3120), inverse(6, 9));
+    ll n = 61 * 53, phi = 60 * 52, e = 17, d = inverse(e, phi), msg = 65;
+    ll secret = power(msg, e, n);
+    printf("RSA with n = %lld, e = %lld, d = %lld: %lld -> %lld -> %lld\n", n, e, d, msg, secret, power(secret, d, n));
+}
+```
+
+```python
+MOD = 10**9 + 7
+
+
+def power(a, e, m):                       # repeated squaring (Python's pow(a, e, m) does the same)
+    r, a = 1, a % m
+    while e:
+        if e & 1:
+            r = r * a % m
+        a = a * a % m
+        e >>= 1
+    return r
+
+
+def ext_gcd(a, b):                        # returns g, x, y with a*x + b*y = g
+    if b == 0:
+        return a, 1, 0
+    g, x1, y1 = ext_gcd(b, a % b)
+    return g, y1, x1 - a // b * y1
+
+
+def inverse(a, m):
+    g, x, _ = ext_gcd(a, m)
+    return x % m if g == 1 else -1        # -1: no inverse
+
+
+print(f"2^(10^18) mod 10^9+7 = {power(2, 10**18, MOD)}, 3^(10^18) mod 10^9+7 = {power(3, 10**18, MOD)}")
+g, x, y = ext_gcd(1071, 462)
+print(f"1071 x ({x}) + 462 x {y} = {g}")
+print(f"inverse of 10 mod 17: {inverse(10, 17)} by Euclid, {power(10, 15, 17)} by Fermat")
+print(f"inverse of 17 mod 3120: {inverse(17, 3120)}; inverse of 6 mod 9: {inverse(6, 9)} (none)")
+n, phi, e, msg = 61 * 53, 60 * 52, 17, 65
+d = inverse(e, phi)
+secret = power(msg, e, n)
+print(f"RSA with n = {n}, e = {e}, d = {d}: {msg} -> {secret} -> {power(secret, d, n)}")
+```
+
+```text
+2^(10^18) mod 10^9+7 = 719476260, 3^(10^18) mod 10^9+7 = 246336683
+1071 x (-3) + 462 x 7 = 21
+inverse of 10 mod 17: 12 by Euclid, 12 by Fermat
+inverse of 17 mod 3120: 2753; inverse of 6 mod 9: -1 (none)
+RSA with n = 3233, e = 17, d = 2753: 65 -> 2790 -> 65
+```
+
+</Code>
+
+10¹⁸ has 60 bits, so the fast power does about 60 squarings and at most 60 multiplications instead of a billion billion.
+
+## <span class="sec-tag">Costs at a glance</span>Logarithms everywhere
+
+| Operation | Time |
+|---|---|
+| gcd, extended gcd | O(log min(*a*, *b*)) |
+| Sieve up to *n* | O(*n* log log *n*) |
+| Trial division of *n* | O(√*n*) |
+| Factorising with a smallest-prime-factor table | O(log *n*) per number |
+| Fast power *a*ᵉ mod *m* | O(log *e*) |
+| Modular inverse | O(log *m*) |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="Counting primes">
+
+Write `count_primes(n)` returning how many primes are less than or equal to `n`. It must handle `n` = 2 000 000 quickly.
+
+```python
+def count_primes(n):
+    count = 0
+    for k in range(2, n + 1):
+        d = 2
+        while d * d <= k and k % d:
+            d += 1
+        if d * d > k:
+            count += 1
+    return count
+```
+
+```python
+count_primes(10) ==> 4
+count_primes(2) ==> 1
+count_primes(1) ==> 0
+count_primes(100) ==> 25
+count_primes(1000) ==> 168
+count_primes(2000000) ==> 148933
+```
+
+<details>
+<summary>Solution</summary>
+
+A sieve: mark multiples of each prime up to √*n*, starting at *p*², then count what's left. In Python, assigning to a whole slice at once (`s[p*p::p] = …`) does the marking at C speed. The starter tests every number by trial division, around 300 million divisions for 2 million.
+
+<Code title="Counting primes: solution">
+
+```c
+#include <stdio.h>
+
+static char composite[2000001];
+
+int main(void) {
+    int n = 2000000, count = 0;
+    for (long long p = 2; p * p <= n; p++)
+        if (!composite[p]) for (long long m = p * p; m <= n; m += p) composite[m] = 1;
+    for (int i = 2; i <= n; i++) count += !composite[i];
+    printf("%d\n", count);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+int count_primes(int n) {
+    if (n < 2) return 0;
+    vector<bool> composite(n + 1);
+    for (long long p = 2; p * p <= n; p++)
+        if (!composite[p]) for (long long m = p * p; m <= n; m += p) composite[m] = true;
+    int count = 0;
+    for (int i = 2; i <= n; i++) count += !composite[i];
+    return count;
+}
+
+int main() { printf("%d\n", count_primes(2000000)); }
+```
+
+```python
+def count_primes(n):
+    if n < 2:
+        return 0
+    s = bytearray([1]) * (n + 1)
+    s[0] = s[1] = 0
+    p = 2
+    while p * p <= n:
+        if s[p]:
+            s[p * p::p] = bytes(len(range(p * p, n + 1, p)))
+        p += 1
+    return sum(s)
+
+
+print(count_primes(2000000))
+```
+
+```text
+148933
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="Modular inverse for any modulus">
+
+Write `mod_inverse(a, m)` returning the number *x* with 0 ≤ *x* < *m* and *a* · *x* ≡ 1 (mod *m*), or −1 if there is none. The modulus `m` (at least 2) need not be prime.
+
+```python
+def mod_inverse(a, m):
+    return pow(a, m - 2, m)
+```
+
+```python
+mod_inverse(3, 11) ==> 4
+mod_inverse(10, 17) ==> 12
+mod_inverse(17, 3120) ==> 2753
+mod_inverse(2, 4) ==> -1
+mod_inverse(7, 26) ==> 15
+mod_inverse(6, 9) ==> -1
+mod_inverse(123456789, 1000000006) ==> 105960265
+```
+
+<details>
+<summary>Solution</summary>
+
+Extended Euclid finds *x* and *y* with *a x* + *m y* = gcd(*a*, *m*). If the gcd is 1, *x* mod *m* is the inverse; otherwise there isn't one. The starter uses Fermat's little theorem, which is only true when *m* is prime.
+
+<Code title="Modular inverse for any modulus: solution">
+
+```c
+#include <stdio.h>
+
+long long ext_gcd(long long a, long long b, long long *x, long long *y) {
+    if (!b) { *x = 1; *y = 0; return a; }
+    long long x1, y1, g = ext_gcd(b, a % b, &x1, &y1);
+    *x = y1; *y = x1 - a / b * y1;
+    return g;
+}
+
+int main(void) {
+    long long a = 17, m = 3120, x, y;
+    long long g = ext_gcd(a % m, m, &x, &y);
+    printf("%lld\n", g == 1 ? (x % m + m) % m : -1);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <tuple>
+using namespace std;
+
+tuple<long long, long long, long long> ext_gcd(long long a, long long b) {
+    if (!b) return {a, 1, 0};
+    auto [g, x1, y1] = ext_gcd(b, a % b);
+    return {g, y1, x1 - a / b * y1};
+}
+
+long long mod_inverse(long long a, long long m) {
+    auto [g, x, y] = ext_gcd(a % m, m);
+    return g == 1 ? (x % m + m) % m : -1;
+}
+
+int main() { printf("%lld\n", mod_inverse(17, 3120)); }
+```
+
+```python
+def mod_inverse(a, m):
+    def ext_gcd(a, b):
+        if b == 0:
+            return a, 1, 0
+        g, x1, y1 = ext_gcd(b, a % b)
+        return g, y1, x1 - a // b * y1
+
+    g, x, _ = ext_gcd(a % m, m)
+    return x % m if g == 1 else -1
+
+
+print(mod_inverse(17, 3120))
+```
+
+```text
+2753
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Counting divisors up to n">
+
+*d*(*k*) is the number of divisors of *k*: *d*(6) = 4 because 1, 2, 3 and 6 divide 6. Write `divisor_sum(n)` returning *d*(1) + *d*(2) + … + *d*(*n*). It must handle `n` = 10¹².
+
+```python
+def divisor_sum(n):
+    total = 0
+    for k in range(1, n + 1):
+        d = 1
+        while d * d <= k:
+            if k % d == 0:
+                total += 1 if d * d == k else 2
+            d += 1
+    return total
+```
+
+```python
+divisor_sum(1) ==> 1
+divisor_sum(6) ==> 14
+divisor_sum(10) ==> 27
+divisor_sum(100) ==> 482
+divisor_sum(10**6) ==> 13970034
+divisor_sum(10**12) ==> 27785452449086
+```
+
+<details>
+<summary>Solution</summary>
+
+Count from the other side: each *i* divides ⌊*n* / *i*⌋ numbers up to *n*, so the total is Σ ⌊*n* / *i*⌋. That's O(*n*), and grouping the *i* that give the same quotient (there are only about 2√*n* different values) makes it O(√*n*): 2 million steps for 10¹². The starter factorises every number.
+
+<Code title="Counting divisors up to n: solution">
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    long long n = 1000000000000LL, total = 0;
+    for (long long i = 1; i <= n;) {
+        long long q = n / i, j = n / q;                  // every i..j gives the same quotient q
+        total += q * (j - i + 1);
+        i = j + 1;
+    }
+    printf("%lld\n", total);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+
+long long divisor_sum(long long n) {
+    long long total = 0;
+    for (long long i = 1; i <= n;) {
+        long long q = n / i, j = n / q;
+        total += q * (j - i + 1);
+        i = j + 1;
+    }
+    return total;
+}
+
+int main() { printf("%lld\n", divisor_sum(1000000000000LL)); }
+```
+
+```python
+def divisor_sum(n):
+    total, i = 0, 1
+    while i <= n:
+        q = n // i
+        j = n // q                        # every i..j gives the same quotient q
+        total += q * (j - i + 1)
+        i = j + 1
+    return total
+
+
+print(divisor_sum(10**12))
+```
+
+```text
+27785452449086
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'What is gcd(48, 18)?', o:['2','3','6','9'], a:2, w:'48 = 2·18 + 12, 18 = 1·12 + 6, 12 = 2·6.'},
+{q:'In the sieve, crossing out multiples of p can start at', o:['2p','p + 1','p²','p³'], a:2, w:'Smaller multiples kp with k < p were crossed out by a smaller prime.'},
+{q:'Trial division needs to test divisors up to', o:['n / 2','√n','log n','n'], a:1, w:'A composite n has a factor no larger than √n.'},
+{q:'How many squarings does fast power use for an exponent near 10¹⁸?', o:['about 18','about 60','about 10⁹','about 10¹⁸'], a:1, w:'10¹⁸ < 2⁶⁰.'},
+{q:'2 has an inverse modulo 9 but not modulo 4 because', o:['9 is odd','gcd(2, 9) = 1 but gcd(2, 4) = 2','4 is smaller','9 is a square'], a:1, w:'An inverse exists exactly when the gcd is 1.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Linear Diophantine equations.** When does 12*x* + 18*y* = 30 have integer solutions, and how do you find one?
+
+<details>
+<summary>Answer</summary>
+
+Exactly when gcd(12, 18) = 6 divides 30, which it does. Extended Euclid gives 12 × (−1) + 18 × 1 = 6; multiply by 30 / 6 = 5: *x* = −5, *y* = 5. All solutions are *x* = −5 + 3*t*, *y* = 5 − 2*t*.
+
+</details>
+
+**2. Euler's totient.** How many numbers from 1 to 36 share no factor with 36?
+
+<details>
+<summary>Answer</summary>
+
+φ(36) = 36 × (1 − 1/2) × (1 − 1/3) = 12: multiply *n* by (1 − 1/*p*) for each distinct prime *p* dividing it. Euler's theorem then says *a*^φ(*m*) ≡ 1 (mod *m*) whenever gcd(*a*, *m*) = 1, which generalises Fermat.
+
+</details>
+
+**3. Segmented sieve.** How would you list the primes between 10¹² and 10¹² + 10⁶?
+
+<details>
+<summary>Answer</summary>
+
+Sieve the primes up to √(10¹² + 10⁶) ≈ 10⁶ first. Then make an array for the window of a million numbers and, for each small prime *p*, cross out its multiples starting from the first one in the window. Memory stays O(10⁶) even though the numbers are huge.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+The next stop is counting: factorials and binomial coefficients modulo a prime, Pascal's triangle, Catalan numbers, inclusion-exclusion and stars and bars.

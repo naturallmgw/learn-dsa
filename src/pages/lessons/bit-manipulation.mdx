@@ -1,0 +1,584 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Bit manipulation"
+module: i1
+meta: about 45 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "Every integer is a row of bits, and the processor can work on all of them at once. AND, OR, XOR and shifts turn into fast, compact tricks: testing whether a number is a power of two in one step, finding the number that appears once in a list where everything else appears twice, counting 1 bits, walking through every subset of a set, and listing binary codes so that neighbours differ in just one bit. This stop shows the operators and the handful of tricks that come up again and again."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>Eight bits, six operators
+
+<Fig name="i1-bits" wide caption="AND keeps a bit when both numbers have it, OR when either has it, and XOR when exactly one has it. Shifting left by 2 multiplies by 4; shifting right by 2 divides by 4 and drops the remainder. Below: x AND (x − 1) clears the lowest 1 bit, and x AND −x keeps only that bit." />
+
+Three ideas carry this stop:
+
+1. **Each bit is a yes/no.** Bit *k* of a number says whether 2ᵏ is part of it. A 32-bit integer is 32 flags you can test, set and clear with a mask `1 << k`.
+2. **XOR cancels pairs.** *x* XOR *x* = 0 and *x* XOR 0 = *x*, and the order doesn't matter. XOR a whole list together and every value that appears twice disappears.
+3. **x − 1 flips the lowest 1 and everything below it.** That one fact gives the two tricks in the picture: `x & (x − 1)` clears the lowest 1, and `x & −x` isolates it. From them come popcount in one step per 1 bit, the power-of-two test and Fenwick trees.
+
+## <span class="sec-tag">The idea</span>The operators and the tricks
+
+```text
+x & y   AND          x | y   OR           x ^ y   XOR (exclusive or)
+~x      NOT          x << k  times 2^k    x >> k  divided by 2^k (rounded down for x ≥ 0)
+
+is bit k set?        (x >> k) & 1            set bit k      x | (1 << k)
+clear bit k          x & ~(1 << k)           toggle bit k   x ^ (1 << k)
+lowest 1 bit         x & −x                  clear it       x & (x − 1)
+power of two?        x > 0 and x & (x − 1) == 0
+Gray code of i       i ^ (i >> 1)
+```
+
+### Negative numbers
+
+Computers store negative integers in **two's complement**: −*x* is ~*x* + 1. In 8 bits, 12 is 00001100 and −12 is 11110100. That's why `x & −x` works: adding 1 to ~*x* carries up to exactly the lowest 1 of *x*.
+
+### Counting 1 bits
+
+Clearing the lowest 1 until nothing is left takes one step per 1 bit, not per bit position. Most languages also have a built-in: `__builtin_popcount` in C and C++ (`std::popcount` since C++20), and `int.bit_count()` in Python 3.10+. For all numbers 0 … *n*, a DP is even simpler: bits[*i*] = bits[*i* >> 1] + (*i* & 1).
+
+### Single number, and two of them
+
+XOR everything and the pairs cancel, leaving the one value that appears once. With two unique values *a* and *b*, the XOR of everything is *a* ^ *b*, which isn't 0, so it has some set bit. Split the list by that bit: *a* and *b* land in different halves, and XOR-ing each half gives each one.
+
+### Gray code
+
+Listing 0 … 2ⁿ − 1 so that neighbours differ in exactly one bit is useful for rotary encoders and for walking through subsets one change at a time. The *i*-th Gray code is `i ^ (i >> 1)`.
+
+<Callout kind="core" title="Shifts and signs in C">
+In C and C++, shifting a 32-bit int left by 31 or more, or shifting a negative number left, is undefined. Use unsigned types (or 64-bit ones) for bit work, and write `1u << k` or `1ULL << k` when *k* can reach 31.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Popcount, one 1 at a time
+
+<Viz kind="popcount" args="44" caption="Each step clears the lowest 1 bit with x AND (x − 1). The loop runs once per 1 bit, so 44 (101100) takes three steps. Try 255, which takes eight, or 128, which takes one." />
+
+## <span class="sec-tag">The code</span>Operators, then the tricks
+
+<Code title="1. The operators, single bits and the two lowest-bit tricks">
+
+```c
+#include <stdio.h>
+
+void show(const char *label, unsigned x) {
+    printf("%-12s", label);
+    for (int b = 7; b >= 0; b--) putchar('0' + (x >> b & 1));
+    printf(" = %u\n", x & 0xFF);
+}
+
+int popcount(unsigned x) {
+    int c = 0;
+    while (x) { x &= x - 1; c++; }                     // clear the lowest 1 each time
+    return c;
+}
+
+int main(void) {
+    unsigned a = 12, b = 10, x = 44;
+    show("a", a); show("b", b);
+    show("a & b", a & b); show("a | b", a | b); show("a ^ b", a ^ b);
+    show("a << 2", a << 2); show("a >> 2", a >> 2); show("~a", ~a);
+    show("-12", (unsigned)-12);
+    printf("x = 44: bit 3 set? %u, set bit 0 -> %u, clear bit 5 -> %u, toggle bit 2 -> %u\n",
+           x >> 3 & 1, x | 1u << 0, x & ~(1u << 5), x ^ 1u << 2);
+    show("x & (x-1)", x & (x - 1));
+    show("x & -x", x & -x);
+    printf("1 bits in 44, 255, 1024, 1000000: %d %d %d %d\n", popcount(44), popcount(255), popcount(1024), popcount(1000000));
+    printf("powers of two up to 100:");
+    for (unsigned n = 1; n <= 100; n++) if ((n & (n - 1)) == 0) printf(" %u", n);
+    printf("\n");
+    return 0;
+}
+```
+
+```cpp
+#include <bit>
+#include <cstdio>
+#include <string>
+using namespace std;
+
+void show(const char* label, unsigned x) {
+    string s;
+    for (int b = 7; b >= 0; b--) s += char('0' + (x >> b & 1));
+    printf("%-12s%s = %u\n", label, s.c_str(), x & 0xFF);
+}
+
+int main() {
+    unsigned a = 12, b = 10, x = 44;
+    show("a", a); show("b", b);
+    show("a & b", a & b); show("a | b", a | b); show("a ^ b", a ^ b);
+    show("a << 2", a << 2); show("a >> 2", a >> 2); show("~a", ~a);
+    show("-12", (unsigned)-12);
+    printf("x = 44: bit 3 set? %u, set bit 0 -> %u, clear bit 5 -> %u, toggle bit 2 -> %u\n",
+           x >> 3 & 1, x | 1u << 0, x & ~(1u << 5), x ^ 1u << 2);
+    show("x & (x-1)", x & (x - 1));
+    show("x & -x", x & -x);
+    printf("1 bits in 44, 255, 1024, 1000000: %d %d %d %d\n", popcount(44u), popcount(255u), popcount(1024u), popcount(1000000u));
+    printf("powers of two up to 100:");
+    for (unsigned n = 1; n <= 100; n++) if (has_single_bit(n)) printf(" %u", n);
+    printf("\n");
+}
+```
+
+```python
+def show(label, x):
+    print(f"{label:<12}{x & 0xFF:08b} = {x & 0xFF}")
+
+
+def popcount(x):
+    c = 0
+    while x:
+        x &= x - 1                        # clear the lowest 1 each time
+        c += 1
+    return c
+
+
+a, b, x = 12, 10, 44
+show("a", a)
+show("b", b)
+show("a & b", a & b)
+show("a | b", a | b)
+show("a ^ b", a ^ b)
+show("a << 2", a << 2)
+show("a >> 2", a >> 2)
+show("~a", ~a)
+show("-12", -12)                          # Python ints are unbounded; & 0xFF shows the low 8 bits
+print(f"x = 44: bit 3 set? {x >> 3 & 1}, set bit 0 -> {x | 1 << 0}, clear bit 5 -> {x & ~(1 << 5)}, toggle bit 2 -> {x ^ 1 << 2}")
+show("x & (x-1)", x & (x - 1))
+show("x & -x", x & -x)
+print(f"1 bits in 44, 255, 1024, 1000000: {popcount(44)} {popcount(255)} {popcount(1024)} {popcount(1000000)}")
+print("powers of two up to 100:", *[n for n in range(1, 101) if n & (n - 1) == 0])
+```
+
+```text
+a           00001100 = 12
+b           00001010 = 10
+a & b       00001000 = 8
+a | b       00001110 = 14
+a ^ b       00000110 = 6
+a << 2      00110000 = 48
+a >> 2      00000011 = 3
+~a          11110011 = 243
+-12         11110100 = 244
+x = 44: bit 3 set? 1, set bit 0 -> 45, clear bit 5 -> 12, toggle bit 2 -> 40
+x & (x-1)   00101000 = 40
+x & -x      00000100 = 4
+1 bits in 44, 255, 1024, 1000000: 3 8 1 7
+powers of two up to 100: 1 2 4 8 16 32 64
+```
+
+</Code>
+
+`~a` shows only its low 8 bits here; as a 32-bit unsigned number it's 4 294 967 283, and Python's unbounded `~12` is −13.
+
+<Code title="2. Single numbers, counting bits, Gray code and subsets">
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    int once[] = {4, 1, 2, 1, 2}, x = 0;
+    for (int i = 0; i < 5; i++) x ^= once[i];            // pairs cancel
+    printf("the number that appears once in 4 1 2 1 2: %d\n", x);
+
+    int two[] = {1, 2, 1, 3, 2, 5}, all = 0;
+    for (int i = 0; i < 6; i++) all ^= two[i];           // = a ^ b
+    int low = all & -all, p = 0, q = 0;                  // a and b differ in this bit
+    for (int i = 0; i < 6; i++) { if (two[i] & low) p ^= two[i]; else q ^= two[i]; }
+    printf("the two that appear once in 1 2 1 3 2 5: %d and %d\n", p < q ? p : q, p < q ? q : p);
+
+    int bits[17] = {0};
+    printf("1 bits in 0..16:");
+    for (int i = 1; i <= 16; i++) bits[i] = bits[i >> 1] + (i & 1);
+    for (int i = 0; i <= 16; i++) printf(" %d", bits[i]);
+    printf("\n");
+
+    printf("3-bit Gray code:");
+    for (int i = 0; i < 8; i++) {
+        int g = i ^ (i >> 1);
+        printf(" %d%d%d", g >> 2 & 1, g >> 1 & 1, g & 1);
+    }
+    printf("\n");
+
+    const char *items = "abc";
+    printf("subsets of {a, b, c} as masks:");
+    for (int m = 0; m < 8; m++) {
+        printf(" ");
+        if (!m) printf("-");
+        for (int k = 0; k < 3; k++) if (m >> k & 1) putchar(items[k]);
+    }
+    printf("\n");
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <string>
+#include <vector>
+using namespace std;
+
+int main() {
+    int x = 0;
+    for (int v : {4, 1, 2, 1, 2}) x ^= v;
+    printf("the number that appears once in 4 1 2 1 2: %d\n", x);
+
+    vector<int> two{1, 2, 1, 3, 2, 5};
+    int all = 0;
+    for (int v : two) all ^= v;
+    int low = all & -all, p = 0, q = 0;
+    for (int v : two) (v & low ? p : q) ^= v;
+    printf("the two that appear once in 1 2 1 3 2 5: %d and %d\n", min(p, q), max(p, q));
+
+    vector<int> bits(17);
+    for (int i = 1; i <= 16; i++) bits[i] = bits[i >> 1] + (i & 1);
+    printf("1 bits in 0..16:");
+    for (int b : bits) printf(" %d", b);
+    printf("\n");
+
+    printf("3-bit Gray code:");
+    for (int i = 0; i < 8; i++) {
+        int g = i ^ (i >> 1);
+        printf(" %d%d%d", g >> 2 & 1, g >> 1 & 1, g & 1);
+    }
+    printf("\n");
+
+    string items = "abc";
+    printf("subsets of {a, b, c} as masks:");
+    for (int m = 0; m < 8; m++) {
+        string s;
+        for (int k = 0; k < 3; k++) if (m >> k & 1) s += items[k];
+        printf(" %s", m ? s.c_str() : "-");
+    }
+    printf("\n");
+}
+```
+
+```python
+from functools import reduce
+from operator import xor
+
+print(f"the number that appears once in 4 1 2 1 2: {reduce(xor, [4, 1, 2, 1, 2])}")   # pairs cancel
+
+two = [1, 2, 1, 3, 2, 5]
+both = reduce(xor, two)                   # = a ^ b
+low = both & -both                        # a and b differ in this bit
+p = reduce(xor, [v for v in two if v & low], 0)
+q = reduce(xor, [v for v in two if not v & low], 0)
+print(f"the two that appear once in 1 2 1 3 2 5: {min(p, q)} and {max(p, q)}")
+
+bits = [0] * 17
+for i in range(1, 17):
+    bits[i] = bits[i >> 1] + (i & 1)
+print("1 bits in 0..16:", *bits)
+
+print("3-bit Gray code:", *[format(i ^ (i >> 1), "03b") for i in range(8)])
+
+items = "abc"
+subsets = ["".join(items[k] for k in range(3) if m >> k & 1) or "-" for m in range(8)]
+print("subsets of {a, b, c} as masks:", *subsets)
+```
+
+```text
+the number that appears once in 4 1 2 1 2: 4
+the two that appear once in 1 2 1 3 2 5: 3 and 5
+1 bits in 0..16: 0 1 1 2 1 2 2 3 1 2 2 3 2 3 3 4 1
+3-bit Gray code: 000 001 011 010 110 111 101 100
+subsets of {a, b, c} as masks: - a b ab c ac bc abc
+```
+
+</Code>
+
+Read the Gray code from left to right and only one bit changes at each step, including the wrap from 100 back to 000.
+
+## <span class="sec-tag">Costs at a glance</span>One instruction each
+
+| Operation | Cost |
+|---|---|
+| AND, OR, XOR, NOT, shifts, test/set/clear a bit | O(1), one instruction |
+| Popcount by clearing the lowest 1 | O(number of 1 bits); one instruction with the built-in |
+| Bits for all of 0 … *n* by DP | O(*n*) |
+| Single number by XOR | O(*n*) time, O(1) memory |
+| Listing all subsets of *n* items | O(2ⁿ) |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="The one without a partner">
+
+Every number in `nums` appears exactly twice, except one, which appears once. Write `single_number(nums)` returning it, in linear time. The list can hold 200 000 numbers.
+
+```python
+def single_number(nums):
+    for x in nums:
+        if nums.count(x) == 1:
+            return x
+```
+
+```python
+single_number([4, 1, 2, 1, 2]) ==> 4
+single_number([7]) ==> 7
+single_number([2, 2, 1]) ==> 1
+single_number([0, 5, 5]) ==> 0
+single_number([-3, 9, 9]) ==> -3
+single_number([(i * 7919) % 100003 for i in range(100000)] * 2 + [424242]) ==> 424242
+```
+
+<details>
+<summary>Solution</summary>
+
+XOR all the numbers together: each pair cancels to 0 and the lone number is left. The starter counts every number's copies, which is O(*n*²).
+
+<Code title="The one without a partner: solution">
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    int nums[] = {4, 1, 2, 1, 2}, x = 0;
+    for (int i = 0; i < 5; i++) x ^= nums[i];
+    printf("%d\n", x);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+int single_number(const vector<int>& nums) {
+    int x = 0;
+    for (int v : nums) x ^= v;
+    return x;
+}
+
+int main() { printf("%d\n", single_number({4, 1, 2, 1, 2})); }
+```
+
+```python
+def single_number(nums):
+    x = 0
+    for v in nums:
+        x ^= v
+    return x
+
+
+print(single_number([4, 1, 2, 1, 2]))
+```
+
+```text
+4
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="Bits in a mirror">
+
+Write `reverse_bits(x)` that treats the non-negative integer `x` (less than 2³²) as exactly 32 bits and returns the number you get by reversing their order.
+
+```python
+def reverse_bits(x):
+    return int(bin(x)[2:][::-1], 2)
+```
+
+```python
+reverse_bits(1) ==> 2147483648
+reverse_bits(2) ==> 1073741824
+reverse_bits(0) ==> 0
+reverse_bits(2147483648) ==> 1
+reverse_bits(4294967293) ==> 3221225471
+reverse_bits(43261596) ==> 964176192
+reverse_bits(12345678) ==> 1921400064
+```
+
+<details>
+<summary>Solution</summary>
+
+Take the lowest bit of `x` 32 times, each time shifting the result left and adding the bit. The starter reverses only the digits that `bin` prints, so it forgets the leading zeros: 1 reversed should become 2³¹, not 1.
+
+<Code title="Bits in a mirror: solution">
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    unsigned x = 43261596, r = 0;
+    for (int i = 0; i < 32; i++) { r = r << 1 | (x & 1); x >>= 1; }
+    printf("%u\n", r);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdint>
+#include <cstdio>
+
+uint32_t reverse_bits(uint32_t x) {
+    uint32_t r = 0;
+    for (int i = 0; i < 32; i++) { r = r << 1 | (x & 1); x >>= 1; }
+    return r;
+}
+
+int main() { printf("%u\n", reverse_bits(43261596)); }
+```
+
+```python
+def reverse_bits(x):
+    r = 0
+    for _ in range(32):
+        r = (r << 1) | (x & 1)
+        x >>= 1
+    return r
+
+
+print(reverse_bits(43261596))
+```
+
+```text
+964176192
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="All the Hamming distances">
+
+The Hamming distance of two numbers is how many bit positions they differ in. Write `total_hamming(nums)` returning the sum of the Hamming distances over every pair of numbers in `nums` (all below 2³⁰). It must handle 50 000 numbers.
+
+```python
+def total_hamming(nums):
+    total = 0
+    for i in range(len(nums)):
+        for j in range(i + 1, len(nums)):
+            total += bin(nums[i] ^ nums[j]).count("1")
+    return total
+```
+
+```python
+total_hamming([4, 14, 2]) ==> 6
+total_hamming([1, 2, 3]) ==> 4
+total_hamming([7]) ==> 0
+total_hamming([0, 0]) ==> 0
+total_hamming([1, 2, 4, 8]) ==> 12
+total_hamming([(i * 2654435761) % (1 << 30) for i in range(50)]) ==> 18675
+total_hamming([(i * 2654435761) % (1 << 30) for i in range(50000)]) ==> 18749999558
+```
+
+<details>
+<summary>Solution</summary>
+
+Look at one bit position at a time. If *c* of the *n* numbers have that bit set, exactly *c* × (*n* − *c*) pairs differ there. Adding this over 30 positions is O(30 *n*). The starter compares every pair, 1.25 billion pairs for 50 000 numbers.
+
+<Code title="All the Hamming distances: solution">
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    long long nums[] = {4, 14, 2}, total = 0;
+    int n = 3;
+    for (int b = 0; b < 30; b++) {
+        long long c = 0;
+        for (int i = 0; i < n; i++) c += nums[i] >> b & 1;
+        total += c * (n - c);
+    }
+    printf("%lld\n", total);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+long long total_hamming(const vector<long long>& nums) {
+    long long total = 0, n = nums.size();
+    for (int b = 0; b < 30; b++) {
+        long long c = 0;
+        for (long long v : nums) c += v >> b & 1;
+        total += c * (n - c);
+    }
+    return total;
+}
+
+int main() { printf("%lld\n", total_hamming({4, 14, 2})); }
+```
+
+```python
+def total_hamming(nums):
+    n, total = len(nums), 0
+    for b in range(30):
+        c = sum(v >> b & 1 for v in nums)
+        total += c * (n - c)
+    return total
+
+
+print(total_hamming([4, 14, 2]))
+```
+
+```text
+6
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'What is 12 XOR 10?', o:['2','6','8','14'], a:1, w:'1100 XOR 1010 = 0110.'},
+{q:'Which test says that x > 0 is a power of two?', o:['x & 1 == 0','x & (x − 1) == 0','x | (x − 1) == 0','x ^ x == 0'], a:1, w:'A power of two has a single 1 bit, and clearing it leaves 0.'},
+{q:'x & −x gives', o:['the highest 1 bit','the lowest 1 bit','x with its lowest bit cleared','the number of 1 bits'], a:1, w:'In two\'s complement, −x = ~x + 1.'},
+{q:'XOR-ing every number in [3, 5, 3, 9, 5] gives', o:['0','3','5','9'], a:3, w:'The pairs cancel.'},
+{q:'The Gray code of 5 (101) is', o:['101','110','111','011'], a:2, w:'5 ^ (5 >> 1) = 101 ^ 010 = 111.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Swap without a temporary.** How do `a ^= b; b ^= a; a ^= b;` swap two variables? When does it go wrong?
+
+<details>
+<summary>Answer</summary>
+
+After the first line *a* holds *a* ^ *b*; the second makes *b* = *b* ^ (*a* ^ *b*) = *a*; the third makes *a* = (*a* ^ *b*) ^ *a* = *b*. It fails if both names refer to the same memory (swapping x with itself gives 0). A normal swap is just as fast, so it's a curiosity.
+
+</details>
+
+**2. Three times each.** Every number appears three times except one. How do you find it in O(*n*) time and O(1) memory?
+
+<details>
+<summary>Answer</summary>
+
+For each bit position, count how many numbers have it set and take the count mod 3: what's left is that bit of the lone number. (There's also a clever two-variable state machine that does all bits at once.)
+
+</details>
+
+**3. Next number with the same 1 bits.** Given *x*, what is the next larger number with the same popcount?
+
+<details>
+<summary>Answer</summary>
+
+Let *c* = *x* & −*x* (lowest 1) and *r* = *x* + *c* (that 1 carries into the first 0 above the lowest run of 1s). Then the answer is *r* | (((*x* ^ *r*) >> 2) / *c*): the bits that changed, shifted down to refill the lowest positions. This is Gosper's hack, used to list all *k*-subsets in order.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+The next stop is number theory: gcd and lcm by Euclid's algorithm, finding all primes up to a million with a sieve, factorising, and arithmetic modulo a number, including fast powers and modular inverses.

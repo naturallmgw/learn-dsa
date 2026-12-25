@@ -1,0 +1,739 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Computational geometry"
+module: i4
+meta: about 55 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "Maps, games, robot paths and computer graphics all need to answer questions about points and shapes: do these two roads cross, how big is this field, which fence posts would a rubber band touch if you stretched it around them all? Almost everything rests on one small calculation, the cross product, which says whether a path turns left or right. This stop builds orientation tests, segment intersection, polygon area with the shoelace formula and the convex hull, using only integer arithmetic so the answers are exact."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>Left, right or straight on
+
+<Fig name="i4-hull" wide caption="<b>Left:</b> the cross product of the two steps o → a and a → b is positive for a left turn, negative for a right turn and zero when the three points are in a line. <b>Right:</b> the convex hull of 15 points, the shape a rubber band would make around them. The points on its edges but not at its corners (white) don't count as corners." />
+
+Three ideas carry this stop:
+
+1. **Points are vectors.** A point (*x*, *y*) is also the arrow from the origin to it. Subtracting two points gives the arrow between them, and two numbers per arrow are all the calculations need.
+2. **The cross product decides orientation.** For arrows *u* and *v*, *u* × *v* = *u*ₓ*v*ᵧ − *u*ᵧ*v*ₓ. Its sign says which side of *u* the arrow *v* points to; its size is the area of the parallelogram they span. Orientation tests, intersections, areas and hulls all come from it.
+3. **Stay with integers.** With integer coordinates, cross products are exact integers, so "exactly in a line" really means zero. Floating point would need a tolerance and can give contradictory answers.
+
+## <span class="sec-tag">The idea</span>Four tools from one formula
+
+```text
+cross(o, a, b) = (a.x − o.x)(b.y − o.y) − (a.y − o.y)(b.x − o.x)
+                 > 0 left turn,  < 0 right turn,  = 0 in a line
+
+segments p1p2 and p3p4 cross if p1, p2 are on different sides of line p3p4
+                         and p3, p4 are on different sides of line p1p2
+                 (plus the touching cases: an end point lies on the other segment)
+
+polygon area (shoelace) = |Σ (xᵢ · yᵢ₊₁ − xᵢ₊₁ · yᵢ)| / 2      corners in order, wrapping around
+
+convex hull (monotone chain): sort by x, then build the lower and upper chains,
+                 popping the last point while the turn is not to the left
+```
+
+### Segment intersection
+
+The general case uses four orientation tests. The special cases are the hard part: when one end point is exactly on the other segment's line, check whether it lies within that segment's bounding box. Forgetting them makes collinear, overlapping segments like (0, 0)–(3, 3) and (2, 2)–(5, 5) look separate.
+
+### The shoelace formula
+
+Each edge, together with the origin, makes a triangle whose signed area is half the cross product of its two corners. Going round the polygon, the parts outside cancel and the inside remains. The sign of the sum tells you the direction: positive for anticlockwise. With integer corners, twice the area is an integer.
+
+### Monotone chain
+
+Sort the points by *x* (then *y*). Walk left to right building the lower hull: before adding a point, pop the last one while the last two points and the new one don't make a left turn. Then walk right to left for the upper hull. The sort dominates: O(*n* log *n*). Using `<= 0` in the test drops points that lie on an edge; `< 0` would keep them.
+
+<Callout kind="core" title="Watch the size of products">
+A cross product multiplies coordinates together. With coordinates up to 10⁹ the products reach 10¹⁸, close to the 64-bit limit, and summing them for an area can overflow. Use 64-bit integers for coordinates up to about 10⁹, and 128-bit for anything larger.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Building the hull
+
+<Viz kind="hull" args="0,3 1,1 2,2 4,4 0,0 1,2 3,1 3,3 5,2 4,0 2,5 5,5 1,4 3,0 6,3" caption="The lower hull (orange) is built left to right and the upper hull (green) right to left. Whenever a new point would make the chain turn right or go straight, the last point is dropped (red). Try 0,0 9,0 9,9 0,9 5,5 for a square with a point inside." />
+
+## <span class="sec-tag">The code</span>Orientation, then the hull
+
+<Code title="1. Turns, crossing segments and polygon areas">
+
+```c
+#include <stdio.h>
+
+typedef struct { long long x, y; } P;
+
+long long cross(P o, P a, P b) { return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x); }
+
+int on_segment(P p, P q, P r) {                          // q in the bounding box of p, r
+    return (q.x >= (p.x < r.x ? p.x : r.x)) && (q.x <= (p.x > r.x ? p.x : r.x)) &&
+           (q.y >= (p.y < r.y ? p.y : r.y)) && (q.y <= (p.y > r.y ? p.y : r.y));
+}
+
+int intersect(P p1, P p2, P p3, P p4) {
+    long long d1 = cross(p3, p4, p1), d2 = cross(p3, p4, p2), d3 = cross(p1, p2, p3), d4 = cross(p1, p2, p4);
+    if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) return 1;
+    if (d1 == 0 && on_segment(p3, p1, p4)) return 1;     // touching and collinear cases
+    if (d2 == 0 && on_segment(p3, p2, p4)) return 1;
+    if (d3 == 0 && on_segment(p1, p3, p2)) return 1;
+    if (d4 == 0 && on_segment(p1, p4, p2)) return 1;
+    return 0;
+}
+
+long long area2(const P *poly, int n) {                  // twice the area (shoelace)
+    long long s = 0;
+    for (int i = 0; i < n; i++) { P a = poly[i], b = poly[(i + 1) % n]; s += a.x * b.y - b.x * a.y; }
+    return s < 0 ? -s : s;
+}
+
+int main(void) {
+    P o = {0, 0}, a = {4, 1};
+    P bs[] = {{5, 4}, {6, -2}, {8, 2}};
+    const char *names[] = {"left", "right", "straight"};
+    for (int i = 0; i < 3; i++) printf("(0,0) -> (4,1) -> (%lld,%lld): cross %lld, %s\n", bs[i].x, bs[i].y, cross(o, a, bs[i]), names[i]);
+
+    P seg[][4] = {{{0,0},{4,4},{0,4},{4,0}}, {{0,0},{2,2},{3,3},{5,5}}, {{0,0},{3,3},{2,2},{5,5}}, {{0,0},{2,0},{2,0},{2,3}},
+                  {{0,0},{1,1},{2,0},{3,-5}}, {{1,1},{4,1},{2,1},{3,1}}, {{0,0},{5,0},{2,1},{2,5}}, {{0,0},{5,0},{2,0},{2,5}}};
+    const char *what[] = {"an X", "same line, gap", "same line, overlap", "share an end", "apart", "one inside the other", "a T with a gap", "a T touching"};
+    for (int i = 0; i < 8; i++) printf("%-21s %s\n", what[i], intersect(seg[i][0], seg[i][1], seg[i][2], seg[i][3]) ? "cross" : "no");
+
+    P tri[] = {{0,0},{4,0},{4,3}}, pent[] = {{1,1},{5,1},{6,4},{3,6},{0,4}}, dart[] = {{0,0},{6,0},{6,6},{3,2},{0,6}};
+    printf("areas: triangle %.1f, pentagon %.1f, arrow shape %.1f\n", area2(tri, 3) / 2.0, area2(pent, 5) / 2.0, area2(dart, 5) / 2.0);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <array>
+#include <cstdio>
+#include <string>
+#include <vector>
+using namespace std;
+
+struct P { long long x, y; };
+
+long long cross(P o, P a, P b) { return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x); }
+
+bool on_segment(P p, P q, P r) {
+    return min(p.x, r.x) <= q.x && q.x <= max(p.x, r.x) && min(p.y, r.y) <= q.y && q.y <= max(p.y, r.y);
+}
+
+bool intersect(P p1, P p2, P p3, P p4) {
+    long long d1 = cross(p3, p4, p1), d2 = cross(p3, p4, p2), d3 = cross(p1, p2, p3), d4 = cross(p1, p2, p4);
+    if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) return true;
+    return (d1 == 0 && on_segment(p3, p1, p4)) || (d2 == 0 && on_segment(p3, p2, p4)) ||
+           (d3 == 0 && on_segment(p1, p3, p2)) || (d4 == 0 && on_segment(p1, p4, p2));
+}
+
+long long area2(const vector<P>& poly) {
+    long long s = 0;
+    for (size_t i = 0; i < poly.size(); i++) { P a = poly[i], b = poly[(i + 1) % poly.size()]; s += a.x * b.y - b.x * a.y; }
+    return s < 0 ? -s : s;
+}
+
+int main() {
+    P o{0, 0}, a{4, 1};
+    vector<P> bs{{5, 4}, {6, -2}, {8, 2}};
+    vector<string> names{"left", "right", "straight"};
+    for (int i = 0; i < 3; i++) printf("(0,0) -> (4,1) -> (%lld,%lld): cross %lld, %s\n", bs[i].x, bs[i].y, cross(o, a, bs[i]), names[i].c_str());
+
+    vector<array<P, 4>> seg{{{{0,0},{4,4},{0,4},{4,0}}}, {{{0,0},{2,2},{3,3},{5,5}}}, {{{0,0},{3,3},{2,2},{5,5}}}, {{{0,0},{2,0},{2,0},{2,3}}},
+                            {{{0,0},{1,1},{2,0},{3,-5}}}, {{{1,1},{4,1},{2,1},{3,1}}}, {{{0,0},{5,0},{2,1},{2,5}}}, {{{0,0},{5,0},{2,0},{2,5}}}};
+    vector<string> what{"an X", "same line, gap", "same line, overlap", "share an end", "apart", "one inside the other", "a T with a gap", "a T touching"};
+    for (int i = 0; i < 8; i++) printf("%-21s %s\n", what[i].c_str(), intersect(seg[i][0], seg[i][1], seg[i][2], seg[i][3]) ? "cross" : "no");
+
+    printf("areas: triangle %.1f, pentagon %.1f, arrow shape %.1f\n", area2({{0,0},{4,0},{4,3}}) / 2.0,
+           area2({{1,1},{5,1},{6,4},{3,6},{0,4}}) / 2.0, area2({{0,0},{6,0},{6,6},{3,2},{0,6}}) / 2.0);
+}
+```
+
+```python
+def cross(o, a, b):
+    return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+
+
+def on_segment(p, q, r):                  # q in the bounding box of p, r
+    return min(p[0], r[0]) <= q[0] <= max(p[0], r[0]) and min(p[1], r[1]) <= q[1] <= max(p[1], r[1])
+
+
+def intersect(p1, p2, p3, p4):
+    d1, d2 = cross(p3, p4, p1), cross(p3, p4, p2)
+    d3, d4 = cross(p1, p2, p3), cross(p1, p2, p4)
+    if ((d1 > 0 > d2) or (d1 < 0 < d2)) and ((d3 > 0 > d4) or (d3 < 0 < d4)):
+        return True
+    return ((d1 == 0 and on_segment(p3, p1, p4)) or (d2 == 0 and on_segment(p3, p2, p4)) or   # touching cases
+            (d3 == 0 and on_segment(p1, p3, p2)) or (d4 == 0 and on_segment(p1, p4, p2)))
+
+
+def area2(poly):                          # twice the area (shoelace)
+    n = len(poly)
+    return abs(sum(poly[i][0] * poly[(i + 1) % n][1] - poly[(i + 1) % n][0] * poly[i][1] for i in range(n)))
+
+
+for b, name in [((5, 4), "left"), ((6, -2), "right"), ((8, 2), "straight")]:
+    print(f"(0,0) -> (4,1) -> ({b[0]},{b[1]}): cross {cross((0, 0), (4, 1), b)}, {name}")
+
+segs = [((0, 0), (4, 4), (0, 4), (4, 0), "an X"), ((0, 0), (2, 2), (3, 3), (5, 5), "same line, gap"),
+        ((0, 0), (3, 3), (2, 2), (5, 5), "same line, overlap"), ((0, 0), (2, 0), (2, 0), (2, 3), "share an end"),
+        ((0, 0), (1, 1), (2, 0), (3, -5), "apart"), ((1, 1), (4, 1), (2, 1), (3, 1), "one inside the other"),
+        ((0, 0), (5, 0), (2, 1), (2, 5), "a T with a gap"), ((0, 0), (5, 0), (2, 0), (2, 5), "a T touching")]
+for p1, p2, p3, p4, what in segs:
+    print(f"{what:<21} {'cross' if intersect(p1, p2, p3, p4) else 'no'}")
+
+tri, pent, dart = [(0, 0), (4, 0), (4, 3)], [(1, 1), (5, 1), (6, 4), (3, 6), (0, 4)], [(0, 0), (6, 0), (6, 6), (3, 2), (0, 6)]
+print(f"areas: triangle {area2(tri) / 2:.1f}, pentagon {area2(pent) / 2:.1f}, arrow shape {area2(dart) / 2:.1f}")
+```
+
+```text
+(0,0) -> (4,1) -> (5,4): cross 11, left
+(0,0) -> (4,1) -> (6,-2): cross -14, right
+(0,0) -> (4,1) -> (8,2): cross 0, straight
+an X                  cross
+same line, gap        no
+same line, overlap    cross
+share an end          cross
+apart                 no
+one inside the other  cross
+a T with a gap        no
+a T touching          cross
+areas: triangle 6.0, pentagon 21.0, arrow shape 24.0
+```
+
+</Code>
+
+The arrow shape is not convex, with its notch at (3, 2), and the shoelace formula still works: it handles any polygon whose edges don't cross.
+
+<Code title="2. The convex hull, small and large">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+typedef struct { long long x, y; } P;
+static unsigned long long seed = 12345;
+int rnd(int n) { seed = seed * 6364136223846793005ULL + 1442695040888963407ULL; return (int)((seed >> 33) % n); }
+
+long long cross(P o, P a, P b) { return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x); }
+int by_xy(const void *a, const void *b) {
+    const P *p = a, *q = b;
+    if (p->x != q->x) return p->x < q->x ? -1 : 1;
+    return (p->y > q->y) - (p->y < q->y);
+}
+
+int hull(P *pts, int n, P *out) {                        // corners in anticlockwise order
+    qsort(pts, n, sizeof(P), by_xy);
+    int m = 0;
+    for (int i = 0; i < n; i++) {                        // lower hull
+        if (i && pts[i].x == pts[i - 1].x && pts[i].y == pts[i - 1].y) continue;
+        while (m >= 2 && cross(out[m - 2], out[m - 1], pts[i]) <= 0) m--;
+        out[m++] = pts[i];
+    }
+    for (int i = n - 2, low = m + 1; i >= 0; i--) {      // upper hull
+        while (m >= low && cross(out[m - 2], out[m - 1], pts[i]) <= 0) m--;
+        out[m++] = pts[i];
+    }
+    return m - 1;                                        // the last point repeats the first
+}
+
+long long area2(const P *h, int m) {
+    long long s = 0;
+    for (int i = 0; i < m; i++) s += h[i].x * h[(i + 1) % m].y - h[(i + 1) % m].x * h[i].y;
+    return s < 0 ? -s : s;
+}
+
+static P pts[100000], out[200002], disc[100000];
+
+int main(void) {
+    P small[] = {{0,3},{1,1},{2,2},{4,4},{0,0},{1,2},{3,1},{3,3},{5,2},{4,0},{2,5},{5,5},{1,4},{3,0},{6,3}};
+    int m = hull(small, 15, out);
+    printf("hull of 15 points:");
+    for (int i = 0; i < m; i++) printf(" (%lld,%lld)", out[i].x, out[i].y);
+    printf(", area %.1f\n", area2(out, m) / 2.0);
+
+    int nd = 0;
+    for (int i = 0; i < 100000; i++) {
+        pts[i].x = rnd(1000001) - 500000; pts[i].y = rnd(1000001) - 500000;
+        if (pts[i].x * pts[i].x + pts[i].y * pts[i].y <= 500000LL * 500000) disc[nd++] = pts[i];
+    }
+    m = hull(pts, 100000, out);
+    printf("100000 random points in a square: %d corners, twice the area %lld\n", m, area2(out, m));
+    m = hull(disc, nd, out);
+    printf("the %d of them inside the circle: %d corners, twice the area %lld\n", nd, m, area2(out, m));
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+struct P {
+    long long x, y;
+    bool operator<(const P& o) const { return x != o.x ? x < o.x : y < o.y; }
+    bool operator==(const P& o) const { return x == o.x && y == o.y; }
+};
+
+unsigned long long seed = 12345;
+int rnd(int n) { seed = seed * 6364136223846793005ULL + 1442695040888963407ULL; return (int)((seed >> 33) % n); }
+
+long long cross(P o, P a, P b) { return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x); }
+
+vector<P> hull(vector<P> pts) {
+    sort(pts.begin(), pts.end());
+    pts.erase(unique(pts.begin(), pts.end()), pts.end());
+    if (pts.size() <= 2) return pts;
+    vector<P> h;
+    for (int pass = 0; pass < 2; pass++) {
+        size_t start = h.size();
+        for (const P& p : pts) {
+            while (h.size() >= start + 2 && cross(h[h.size() - 2], h.back(), p) <= 0) h.pop_back();
+            h.push_back(p);
+        }
+        h.pop_back();                                    // its last point starts the other chain
+        reverse(pts.begin(), pts.end());
+    }
+    return h;
+}
+
+long long area2(const vector<P>& h) {
+    long long s = 0;
+    for (size_t i = 0; i < h.size(); i++) s += h[i].x * h[(i + 1) % h.size()].y - h[(i + 1) % h.size()].x * h[i].y;
+    return s < 0 ? -s : s;
+}
+
+int main() {
+    auto h = hull({{0,3},{1,1},{2,2},{4,4},{0,0},{1,2},{3,1},{3,3},{5,2},{4,0},{2,5},{5,5},{1,4},{3,0},{6,3}});
+    printf("hull of 15 points:");
+    for (auto& p : h) printf(" (%lld,%lld)", p.x, p.y);
+    printf(", area %.1f\n", area2(h) / 2.0);
+
+    vector<P> pts, disc;
+    for (int i = 0; i < 100000; i++) {
+        P p;
+        p.x = rnd(1000001) - 500000;
+        p.y = rnd(1000001) - 500000;
+        pts.push_back(p);
+        if (p.x * p.x + p.y * p.y <= 500000LL * 500000) disc.push_back(p);
+    }
+    h = hull(pts);
+    printf("100000 random points in a square: %zu corners, twice the area %lld\n", h.size(), area2(h));
+    h = hull(disc);
+    printf("the %zu of them inside the circle: %zu corners, twice the area %lld\n", disc.size(), h.size(), area2(h));
+}
+```
+
+```python
+seed = 12345
+
+
+def rnd(n):
+    global seed
+    seed = (seed * 6364136223846793005 + 1442695040888963407) & (2**64 - 1)
+    return (seed >> 33) % n
+
+
+def cross(o, a, b):
+    return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+
+
+def hull(points):                         # corners in anticlockwise order
+    pts = sorted(set(points))
+    if len(pts) <= 2:
+        return pts
+    lower, upper = [], []
+    for p in pts:
+        while len(lower) >= 2 and cross(lower[-2], lower[-1], p) <= 0:
+            lower.pop()
+        lower.append(p)
+    for p in reversed(pts):
+        while len(upper) >= 2 and cross(upper[-2], upper[-1], p) <= 0:
+            upper.pop()
+        upper.append(p)
+    return lower[:-1] + upper[:-1]        # each chain's last point starts the other
+
+
+def area2(h):
+    n = len(h)
+    return abs(sum(h[i][0] * h[(i + 1) % n][1] - h[(i + 1) % n][0] * h[i][1] for i in range(n)))
+
+
+small = [(0, 3), (1, 1), (2, 2), (4, 4), (0, 0), (1, 2), (3, 1), (3, 3), (5, 2), (4, 0), (2, 5), (5, 5), (1, 4), (3, 0), (6, 3)]
+h = hull(small)
+print("hull of 15 points:", " ".join(f"({x},{y})" for x, y in h) + f", area {area2(h) / 2:.1f}")
+pts = []
+for _ in range(100000):
+    x = rnd(1000001) - 500000
+    y = rnd(1000001) - 500000
+    pts.append((x, y))
+disc = [p for p in pts if p[0] ** 2 + p[1] ** 2 <= 500000**2]
+h = hull(pts)
+print(f"100000 random points in a square: {len(h)} corners, twice the area {area2(h)}")
+h = hull(disc)
+print(f"the {len(disc)} of them inside the circle: {len(h)} corners, twice the area {area2(h)}")
+```
+
+```text
+hull of 15 points: (0,0) (4,0) (6,3) (5,5) (2,5) (0,3), area 24.0
+100000 random points in a square: 32 corners, twice the area 1999310137742
+the 78788 of them inside the circle: 147 corners, twice the area 1567928701038
+```
+
+</Code>
+
+Points spread over a square give a hull with few corners, all near the square's edges; points in a circle give many more, because the circle's edge curves everywhere.
+
+## <span class="sec-tag">Costs at a glance</span>Constant-time tests, n log n hulls
+
+| Task | Time |
+|---|---|
+| Orientation (cross product) | O(1) |
+| Do two segments intersect? | O(1) |
+| Polygon area (shoelace) | O(*n*) |
+| Convex hull, monotone chain | O(*n* log *n*) for the sort, O(*n*) after |
+| Convex hull, gift wrapping | O(*n h*) for *h* corners |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="Area of a field">
+
+`points` lists the corners of a simple polygon (edges don't cross) in order, clockwise or anticlockwise, with integer coordinates. Write `polygon_area(points)` returning its area.
+
+```python
+def polygon_area(points):
+    xs = [p[0] for p in points]
+    ys = [p[1] for p in points]
+    return (max(xs) - min(xs)) * (max(ys) - min(ys))
+```
+
+```python
+polygon_area([(0, 0), (4, 0), (4, 3)]) ~=> 6.0
+polygon_area([(0, 0), (4, 0), (4, 4), (0, 4)]) ~=> 16.0
+polygon_area([(1, 1), (5, 1), (6, 4), (3, 6), (0, 4)]) ~=> 21.0
+polygon_area([(0, 0), (6, 0), (6, 6), (3, 2), (0, 6)]) ~=> 24.0
+polygon_area([(2, 1), (4, 5), (7, 8)]) ~=> 3.0
+polygon_area([(0, 0), (0, 1), (1, 1), (1, 0)]) ~=> 1.0
+```
+
+<details>
+<summary>Solution</summary>
+
+The shoelace formula: half the absolute value of Σ (*x*ᵢ *y*ᵢ₊₁ − *x*ᵢ₊₁ *y*ᵢ), wrapping from the last corner back to the first. The absolute value makes the direction of travel irrelevant. The starter returns the bounding box, which is right only for rectangles lined up with the axes.
+
+<Code title="Area of a field: solution">
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    long long p[][2] = {{1, 1}, {5, 1}, {6, 4}, {3, 6}, {0, 4}}, s = 0;
+    int n = 5;
+    for (int i = 0; i < n; i++) s += p[i][0] * p[(i + 1) % n][1] - p[(i + 1) % n][0] * p[i][1];
+    printf("%.1f\n", (s < 0 ? -s : s) / 2.0);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <cstdlib>
+#include <utility>
+#include <vector>
+using namespace std;
+
+double polygon_area(const vector<pair<long long, long long>>& p) {
+    long long s = 0;
+    for (size_t i = 0; i < p.size(); i++) {
+        auto [x1, y1] = p[i];
+        auto [x2, y2] = p[(i + 1) % p.size()];
+        s += x1 * y2 - x2 * y1;
+    }
+    return llabs(s) / 2.0;
+}
+
+int main() { printf("%.1f\n", polygon_area({{1, 1}, {5, 1}, {6, 4}, {3, 6}, {0, 4}})); }
+```
+
+```python
+def polygon_area(points):
+    n = len(points)
+    s = 0
+    for i in range(n):
+        x1, y1 = points[i]
+        x2, y2 = points[(i + 1) % n]
+        s += x1 * y2 - x2 * y1
+    return abs(s) / 2
+
+
+print(f"{polygon_area([(1, 1), (5, 1), (6, 4), (3, 6), (0, 4)]):.1f}")
+```
+
+```text
+21.0
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="Do the roads meet?">
+
+Write `segments_meet(p1, p2, p3, p4)` returning `True` if the closed segment from `p1` to `p2` and the closed segment from `p3` to `p4` share at least one point (crossing, touching or overlapping), with integer coordinates.
+
+```python
+def segments_meet(p1, p2, p3, p4):
+    def cross(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+    d1, d2 = cross(p3, p4, p1), cross(p3, p4, p2)
+    d3, d4 = cross(p1, p2, p3), cross(p1, p2, p4)
+    return d1 * d2 < 0 and d3 * d4 < 0
+```
+
+```python
+segments_meet((0, 0), (4, 4), (0, 4), (4, 0)) ==> True
+segments_meet((0, 0), (2, 2), (3, 3), (5, 5)) ==> False
+segments_meet((0, 0), (3, 3), (2, 2), (5, 5)) ==> True
+segments_meet((0, 0), (2, 0), (2, 0), (2, 3)) ==> True
+segments_meet((0, 0), (1, 1), (2, 0), (3, -5)) ==> False
+segments_meet((1, 1), (4, 1), (2, 1), (3, 1)) ==> True
+segments_meet((0, 0), (5, 0), (2, 1), (2, 5)) ==> False
+segments_meet((0, 0), (5, 0), (2, 0), (2, 5)) ==> True
+```
+
+<details>
+<summary>Solution</summary>
+
+The four orientation tests handle proper crossings. Then, for each end point whose orientation is 0 (it lies on the other segment's line), check whether it's inside the other segment's bounding box. The starter only handles proper crossings, so touching and overlapping segments are missed.
+
+<Code title="Do the roads meet?: solution">
+
+```c
+#include <stdio.h>
+
+typedef struct { long long x, y; } P;
+long long cross(P o, P a, P b) { return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x); }
+int between(long long a, long long q, long long b) { return (a <= q && q <= b) || (b <= q && q <= a); }
+int on_seg(P p, P q, P r) { return between(p.x, q.x, r.x) && between(p.y, q.y, r.y); }
+
+int meet(P p1, P p2, P p3, P p4) {
+    long long d1 = cross(p3, p4, p1), d2 = cross(p3, p4, p2), d3 = cross(p1, p2, p3), d4 = cross(p1, p2, p4);
+    if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) return 1;
+    return (!d1 && on_seg(p3, p1, p4)) || (!d2 && on_seg(p3, p2, p4)) || (!d3 && on_seg(p1, p3, p2)) || (!d4 && on_seg(p1, p4, p2));
+}
+
+int main(void) {
+    P a = {0, 0}, b = {3, 3}, c = {2, 2}, d = {5, 5};
+    printf("%s\n", meet(a, b, c, d) ? "True" : "False");
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+using namespace std;
+
+struct P { long long x, y; };
+long long cross(P o, P a, P b) { return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x); }
+bool on_seg(P p, P q, P r) { return min(p.x, r.x) <= q.x && q.x <= max(p.x, r.x) && min(p.y, r.y) <= q.y && q.y <= max(p.y, r.y); }
+
+bool segments_meet(P p1, P p2, P p3, P p4) {
+    long long d1 = cross(p3, p4, p1), d2 = cross(p3, p4, p2), d3 = cross(p1, p2, p3), d4 = cross(p1, p2, p4);
+    if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) return true;
+    return (!d1 && on_seg(p3, p1, p4)) || (!d2 && on_seg(p3, p2, p4)) || (!d3 && on_seg(p1, p3, p2)) || (!d4 && on_seg(p1, p4, p2));
+}
+
+int main() { printf("%s\n", segments_meet({0, 0}, {3, 3}, {2, 2}, {5, 5}) ? "True" : "False"); }
+```
+
+```python
+def segments_meet(p1, p2, p3, p4):
+    def cross(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+
+    def on_seg(p, q, r):
+        return min(p[0], r[0]) <= q[0] <= max(p[0], r[0]) and min(p[1], r[1]) <= q[1] <= max(p[1], r[1])
+
+    d1, d2 = cross(p3, p4, p1), cross(p3, p4, p2)
+    d3, d4 = cross(p1, p2, p3), cross(p1, p2, p4)
+    if ((d1 > 0 > d2) or (d1 < 0 < d2)) and ((d3 > 0 > d4) or (d3 < 0 < d4)):
+        return True
+    return ((d1 == 0 and on_seg(p3, p1, p4)) or (d2 == 0 and on_seg(p3, p2, p4)) or
+            (d3 == 0 and on_seg(p1, p3, p2)) or (d4 == 0 and on_seg(p1, p4, p2)))
+
+
+print(segments_meet((0, 0), (3, 3), (2, 2), (5, 5)))
+```
+
+```text
+True
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Corners of the rubber band">
+
+Write `hull_corners(points)` returning how many corners the convex hull of the integer points has. Points on an edge between two corners don't count, and repeated points count once. If all the distinct points lie on one line, return how many distinct end points there are (1 or 2).
+
+```python
+def hull_corners(points):
+    extremes = {min(points), max(points),
+                min(points, key=lambda p: (p[1], p[0])), max(points, key=lambda p: (p[1], p[0]))}
+    return len(extremes)
+```
+
+```python
+hull_corners([(0, 0), (1, 0), (0, 1), (1, 1)]) ==> 4
+hull_corners([(0, 0), (2, 0), (1, 1), (1, 0)]) ==> 3
+hull_corners([(0, 0), (1, 1), (2, 2)]) ==> 2
+hull_corners([(3, 4), (3, 4)]) ==> 1
+hull_corners([(0, 3), (1, 1), (2, 2), (4, 4), (0, 0), (1, 2), (3, 1), (3, 3)]) ==> 4
+hull_corners([(i, (i * i) % 7) for i in range(20)]) ==> 5
+hull_corners([(round(1000 * __import__("math").cos(k)), round(1000 * __import__("math").sin(k))) for k in range(5000)]) ==> 239
+```
+
+<details>
+<summary>Solution</summary>
+
+Build the hull with the monotone chain, popping while the turn is not strictly to the left, so collinear edge points are dropped. The starter only finds the leftmost, rightmost, lowest and highest points, so a hull can never have more than 4 corners by its count.
+
+<Code title="Corners of the rubber band: solution">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+typedef struct { long long x, y; } P;
+long long cross(P o, P a, P b) { return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x); }
+int cmp(const void *a, const void *b) {
+    const P *p = a, *q = b;
+    return p->x != q->x ? (p->x < q->x ? -1 : 1) : (p->y > q->y) - (p->y < q->y);
+}
+
+int main(void) {
+    P pts[] = {{0, 3}, {1, 1}, {2, 2}, {4, 4}, {0, 0}, {1, 2}, {3, 1}, {3, 3}}, h[20];
+    int n = 8, u = 0, m = 0;
+    qsort(pts, n, sizeof(P), cmp);
+    for (int i = 0; i < n; i++) if (!i || pts[i].x != pts[i - 1].x || pts[i].y != pts[i - 1].y) pts[u++] = pts[i];
+    n = u;
+    for (int i = 0; i < n; i++) { while (m >= 2 && cross(h[m - 2], h[m - 1], pts[i]) <= 0) m--; h[m++] = pts[i]; }
+    for (int i = n - 2, low = m + 1; i >= 0; i--) { while (m >= low && cross(h[m - 2], h[m - 1], pts[i]) <= 0) m--; h[m++] = pts[i]; }
+    printf("%d\n", n <= 2 ? n : m - 1);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+struct P {
+    long long x, y;
+    bool operator<(const P& o) const { return x != o.x ? x < o.x : y < o.y; }
+    bool operator==(const P& o) const { return x == o.x && y == o.y; }
+};
+long long cross(P o, P a, P b) { return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x); }
+
+int hull_corners(vector<P> pts) {
+    sort(pts.begin(), pts.end());
+    pts.erase(unique(pts.begin(), pts.end()), pts.end());
+    int n = pts.size();
+    if (n <= 2) return n;
+    vector<P> h;
+    for (int i = 0; i < n; i++) { while (h.size() >= 2 && cross(h[h.size() - 2], h.back(), pts[i]) <= 0) h.pop_back(); h.push_back(pts[i]); }
+    size_t low = h.size() + 1;
+    for (int i = n - 2; i >= 0; i--) { while (h.size() >= low && cross(h[h.size() - 2], h.back(), pts[i]) <= 0) h.pop_back(); h.push_back(pts[i]); }
+    return h.size() - 1;
+}
+
+int main() { printf("%d\n", hull_corners({{0, 3}, {1, 1}, {2, 2}, {4, 4}, {0, 0}, {1, 2}, {3, 1}, {3, 3}})); }
+```
+
+```python
+def hull_corners(points):
+    def cross(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+
+    pts = sorted(set(points))
+    if len(pts) <= 2:
+        return len(pts)
+    chain = []
+    for seq in (pts, pts[::-1]):
+        part = []
+        for p in seq:
+            while len(part) >= 2 and cross(part[-2], part[-1], p) <= 0:
+                part.pop()
+            part.append(p)
+        chain += part[:-1]
+    return len(chain)
+
+
+print(hull_corners([(0, 3), (1, 1), (2, 2), (4, 4), (0, 0), (1, 2), (3, 1), (3, 3)]))
+```
+
+```text
+4
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'cross((0,0), (1,0), (1,1)) is', o:['−1','0','1','2'], a:2, w:'(1)(1) − (0)(1) = 1: a left turn.'},
+{q:'A cross product of 0 means the three points', o:['form a right angle','lie on one line','form a left turn','are all the same point'], a:1, w:'The parallelogram they span has no area.'},
+{q:'What does the shoelace formula give for the square with corners (0,0), (2,0), (2,2), (0,2)?', o:['2','4','8','16'], a:1, w:'Twice the area is 8.'},
+{q:'The monotone chain convex hull runs in', o:['O(n)','O(n log n)','O(n²)','O(n h) only'], a:1, w:'The sort dominates; the chains are linear.'},
+{q:'Why use integer coordinates for these tests when possible?', o:['They use less memory','Cross products are then exact, so "zero" really means collinear','Floating point is not allowed in C','Integers are always faster'], a:1, w:'Rounding errors can make tests contradict each other.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Point in a convex polygon.** How do you test whether a point lies inside a convex polygon given anticlockwise?
+
+<details>
+<summary>Answer</summary>
+
+It's inside (or on the edge) if it is on the left of, or on, every edge: cross(*v*ᵢ, *v*ᵢ₊₁, *q*) ≥ 0 for all *i*. That's O(*n*); with a binary search on the angle from one corner it becomes O(log *n*).
+
+</details>
+
+**2. Pick's theorem.** A polygon with integer corners has area 10 and 8 grid points on its boundary. How many grid points are strictly inside?
+
+<details>
+<summary>Answer</summary>
+
+Pick's theorem: area = *I* + *B*/2 − 1, so 10 = *I* + 4 − 1 and *I* = 7. The boundary count comes from gcd(|Δ*x*|, |Δ*y*|) summed over the edges.
+
+</details>
+
+**3. Farthest pair.** How would you find the two points farthest apart among *n* points?
+
+<details>
+<summary>Answer</summary>
+
+The farthest pair are both hull corners. Build the hull in O(*n* log *n*), then use rotating calipers: walk two pointers round the hull, advancing whichever gives a bigger triangle area with the current edge, which visits every antipodal pair in O(*h*).
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+That completes the Bits and maths line. The next line is about range queries: answering "what is the sum or the minimum from position *l* to *r*?" quickly, even while the array changes, with prefix sums, sparse tables, Fenwick trees and segment trees.

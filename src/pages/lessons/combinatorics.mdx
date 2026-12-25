@@ -1,0 +1,627 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Combinatorics"
+module: i3
+meta: about 50 minutes · 2 programs · 3 challenges · 5-question quiz
+lede: "How many ways can you choose a team, arrange letters, build a tree, or share out sweets? Counting questions like these come up in probability, in analysing algorithms and in competition problems, and the answers grow so fast that they're usually asked for modulo a prime. This stop builds the tools: factorials and binomial coefficients modulo a prime with precomputed tables, Pascal's triangle, Catalan numbers, inclusion-exclusion and stars and bars."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>Two famous triangles of numbers
+
+<Fig name="i3-pascal" wide caption="<b>Left:</b> Pascal's triangle. Row n holds C(n, 0), C(n, 1), …, C(n, n), and each entry is the sum of the two above it: choosing k of n either includes the last item (C(n − 1, k − 1) ways) or doesn't (C(n − 1, k)). <b>Right:</b> the five shapes of binary tree with three nodes. The Catalan numbers count these, and many other things built by splitting into a left and a right part." />
+
+Three ideas carry this stop:
+
+1. **Multiply for "and", add for "or".** Choosing a shirt and trousers: multiply the counts. Choosing a shirt or a jumper: add them (if they don't overlap). Every formula here comes from those two rules.
+2. **Precompute factorials once.** With *n*! and (*n*!)⁻¹ modulo a prime stored for every *n* up to a million, each C(*n*, *k*) is two multiplications. Building the tables takes O(*n*), and only one modular inverse is needed.
+3. **Correct for overlaps.** When sets overlap, adding their sizes counts some things twice. Inclusion-exclusion adds the singles, subtracts the pairs, adds the triples, and so on.
+
+## <span class="sec-tag">The idea</span>The formulas worth remembering
+
+```text
+arrangements of n things:          n!
+choose k of n (order ignored):     C(n, k) = n! / (k! (n − k)!) = C(n−1, k−1) + C(n−1, k)
+choose k of n, order matters:      n! / (n − k)!
+Catalan:                           Cat(n) = C(2n, n) / (n + 1) = Σ Cat(i) · Cat(n − 1 − i)
+stars and bars:                    n identical things into k boxes: C(n + k − 1, k − 1)
+                                   (with every box non-empty: C(n − 1, k − 1))
+inclusion-exclusion:               |A ∪ B ∪ C| = |A| + |B| + |C| − |A∩B| − |A∩C| − |B∩C| + |A∩B∩C|
+```
+
+### Binomial coefficients modulo a prime
+
+Build `fact[i] = i! mod p` upward. Compute `inv_fact[n] = fact[n]^(p−2)` once by Fermat, then go downward with `inv_fact[i − 1] = inv_fact[i] · i`. Then C(*n*, *k*) = fact[*n*] · inv_fact[*k*] · inv_fact[*n* − *k*]. For small *n* without a modulus, Pascal's rule fills a table with additions only.
+
+### Catalan numbers
+
+A binary tree with *n* nodes is a root plus a left subtree with *i* nodes and a right subtree with *n* − 1 − *i*. Summing over *i* gives the recurrence; the closed form is C(2*n*, *n*) / (*n* + 1). The same numbers count balanced strings of *n* pairs of brackets, ways to triangulate a polygon with *n* + 2 sides, and paths on a grid that never cross the diagonal.
+
+### Stars and bars
+
+Sharing 10 identical sweets among 4 children is the same as arranging 10 stars and 3 bars in a row (the bars split the stars into 4 groups): C(13, 3) = 286 ways. If every child gets at least one, hand out one each first and share the remaining 6: C(9, 3) = 84.
+
+### Derangements
+
+How many ways can *n* people take back their coats so that nobody gets their own? Inclusion-exclusion gives *n*! (1 − 1/1! + 1/2! − … ± 1/*n*!), which is close to *n*!/*e*; a DP gives D(*n*) = (*n* − 1)(D(*n* − 1) + D(*n* − 2)).
+
+<Callout kind="core" title="Lucas's theorem">
+The factorial table only works when *n* is less than the prime *p*. For huge *n* and a small prime, write *n* and *k* in base *p*: C(*n*, *k*) ≡ the product of C(*n*ᵢ, *k*ᵢ) over the base-*p* digits.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Pascal's triangle
+
+<Viz kind="pascal" args="7 3" caption="Each row is built from the one above: inside numbers are sums of their two neighbours above, and the ends are 1. The last frame marks C(n, k) and the two numbers it came from. Try 10 5 for the middle of row 10." />
+
+## <span class="sec-tag">The code</span>Choosing, then counting with corrections
+
+<Code title="1. Pascal's triangle, nCr modulo a prime and Catalan numbers">
+
+```c
+#include <stdio.h>
+
+typedef long long ll;
+#define MOD 1000000007LL
+#define N 1000000
+
+static ll fact[N + 1], inv_fact[N + 1];
+
+ll power(ll a, ll e) { ll r = 1; for (a %= MOD; e; e >>= 1, a = a * a % MOD) if (e & 1) r = r * a % MOD; return r; }
+ll C(int n, int k) { return k < 0 || k > n ? 0 : fact[n] * inv_fact[k] % MOD * inv_fact[n - k] % MOD; }
+
+int main(void) {
+    ll row[11] = {1};
+    for (int n = 0; n <= 6; n++) {                       // Pascal: add the two above
+        if (n) for (int k = n; k >= 1; k--) row[k] += row[k - 1];
+        printf("row %d:", n);
+        for (int k = 0; k <= n; k++) printf(" %lld", row[k]);
+        printf("\n");
+    }
+    fact[0] = 1;
+    for (int i = 1; i <= N; i++) fact[i] = fact[i - 1] * i % MOD;
+    inv_fact[N] = power(fact[N], MOD - 2);               // one inverse, by Fermat
+    for (int i = N; i >= 1; i--) inv_fact[i - 1] = inv_fact[i] * i % MOD;
+    printf("C(100, 50) mod p = %lld, C(10^6, 500000) mod p = %lld\n", C(100, 50), C(1000000, 500000));
+
+    ll cat[16] = {1};
+    for (int n = 1; n < 16; n++)                         // root, then left and right subtrees
+        for (int i = 0; i < n; i++) cat[n] += cat[i] * cat[n - 1 - i];
+    printf("Catalan 0..15:");
+    for (int n = 0; n < 16; n++) printf(" %lld", cat[n]);
+    printf("\n");
+    printf("Catalan(1000) mod p = %lld\n", C(2000, 1000) * power(1001, MOD - 2) % MOD);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+using ll = long long;
+const ll MOD = 1000000007;
+
+ll power(ll a, ll e) { ll r = 1; for (a %= MOD; e; e >>= 1, a = a * a % MOD) if (e & 1) r = r * a % MOD; return r; }
+
+struct Binom {
+    vector<ll> fact, inv_fact;
+    Binom(int n) : fact(n + 1), inv_fact(n + 1) {
+        fact[0] = 1;
+        for (int i = 1; i <= n; i++) fact[i] = fact[i - 1] * i % MOD;
+        inv_fact[n] = power(fact[n], MOD - 2);
+        for (int i = n; i >= 1; i--) inv_fact[i - 1] = inv_fact[i] * i % MOD;
+    }
+    ll operator()(int n, int k) const { return k < 0 || k > n ? 0 : fact[n] * inv_fact[k] % MOD * inv_fact[n - k] % MOD; }
+};
+
+int main() {
+    vector<ll> row{1};
+    for (int n = 0; n <= 6; n++) {
+        if (n) { row.push_back(0); for (int k = n; k >= 1; k--) row[k] += row[k - 1]; }
+        printf("row %d:", n);
+        for (ll v : row) printf(" %lld", v);
+        printf("\n");
+    }
+    Binom C(1000000);
+    printf("C(100, 50) mod p = %lld, C(10^6, 500000) mod p = %lld\n", C(100, 50), C(1000000, 500000));
+    vector<ll> cat(16);
+    cat[0] = 1;
+    for (int n = 1; n < 16; n++) for (int i = 0; i < n; i++) cat[n] += cat[i] * cat[n - 1 - i];
+    printf("Catalan 0..15:");
+    for (ll c : cat) printf(" %lld", c);
+    printf("\n");
+    printf("Catalan(1000) mod p = %lld\n", C(2000, 1000) * power(1001, MOD - 2) % MOD);
+}
+```
+
+```python
+MOD = 10**9 + 7
+N = 10**6
+
+row = [1]
+for n in range(7):                        # Pascal: add the two above
+    if n:
+        row = [1] + [row[k - 1] + row[k] for k in range(1, n)] + [1]
+    print(f"row {n}:", *row)
+
+fact = [1] * (N + 1)
+for i in range(1, N + 1):
+    fact[i] = fact[i - 1] * i % MOD
+inv_fact = [1] * (N + 1)
+inv_fact[N] = pow(fact[N], MOD - 2, MOD)  # one inverse, by Fermat
+for i in range(N, 0, -1):
+    inv_fact[i - 1] = inv_fact[i] * i % MOD
+
+
+def C(n, k):
+    return 0 if k < 0 or k > n else fact[n] * inv_fact[k] % MOD * inv_fact[n - k] % MOD
+
+
+print(f"C(100, 50) mod p = {C(100, 50)}, C(10^6, 500000) mod p = {C(10**6, 500000)}")
+cat = [1] + [0] * 15
+for n in range(1, 16):                    # root, then left and right subtrees
+    cat[n] = sum(cat[i] * cat[n - 1 - i] for i in range(n))
+print("Catalan 0..15:", *cat)
+print(f"Catalan(1000) mod p = {C(2000, 1000) * pow(1001, MOD - 2, MOD) % MOD}")
+```
+
+```text
+row 0: 1
+row 1: 1 1
+row 2: 1 2 1
+row 3: 1 3 3 1
+row 4: 1 4 6 4 1
+row 5: 1 5 10 10 5 1
+row 6: 1 6 15 20 15 6 1
+C(100, 50) mod p = 538992043, C(10^6, 500000) mod p = 996692777
+Catalan 0..15: 1 1 2 5 14 42 132 429 1430 4862 16796 58786 208012 742900 2674440 9694845
+Catalan(1000) mod p = 110961515
+```
+
+</Code>
+
+C(100, 50) is a 30-digit number, 100 891 344 545 564 193 334 812 497 256; modulo 10⁹ + 7 it's the 9-digit value above.
+
+<Code title="2. Inclusion-exclusion, derangements and stars and bars">
+
+```c
+#include <stdio.h>
+
+long long binom(int n, int k) {                          // exact, small n
+    long long r = 1;
+    for (int i = 1; i <= k; i++) r = r * (n - k + i) / i;
+    return r;
+}
+
+int main(void) {
+    long long n = 1000000;
+    int p[] = {2, 3, 5};
+    long long total = 0;
+    for (int mask = 1; mask < 8; mask++) {               // every non-empty subset of {2, 3, 5}
+        long long prod = 1;
+        int bits = 0;
+        for (int i = 0; i < 3; i++) if (mask >> i & 1) { prod *= p[i]; bits++; }
+        total += (bits % 2 ? 1 : -1) * (n / prod);
+    }
+    long long check = 0;
+    for (long long k = 1; k <= n; k++) if (k % 2 == 0 || k % 3 == 0 || k % 5 == 0) check++;
+    printf("numbers up to 10^6 divisible by 2, 3 or 5: %lld (counting one by one: %lld)\n", total, check);
+
+    long long d[13] = {1, 0};
+    for (int i = 2; i <= 12; i++) d[i] = (i - 1) * (d[i - 1] + d[i - 2]);
+    printf("derangements of 1..12 items:");
+    for (int i = 1; i <= 12; i++) printf(" %lld", d[i]);
+    printf("\n");
+
+    int ways = 0;
+    for (int a = 0; a <= 10; a++) for (int b = 0; a + b <= 10; b++) for (int c = 0; a + b + c <= 10; c++) ways++;
+    printf("10 sweets for 4 children: C(13, 3) = %lld (listing them: %d); at least one each: C(9, 3) = %lld\n", binom(13, 3), ways, binom(9, 3));
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+long long binom(int n, int k) {
+    long long r = 1;
+    for (int i = 1; i <= k; i++) r = r * (n - k + i) / i;
+    return r;
+}
+
+int main() {
+    long long n = 1000000, total = 0;
+    vector<int> p{2, 3, 5};
+    for (int mask = 1; mask < 1 << p.size(); mask++) {
+        long long prod = 1;
+        int bits = 0;
+        for (size_t i = 0; i < p.size(); i++) if (mask >> i & 1) { prod *= p[i]; bits++; }
+        total += (bits % 2 ? 1 : -1) * (n / prod);
+    }
+    long long check = 0;
+    for (long long k = 1; k <= n; k++) if (k % 2 == 0 || k % 3 == 0 || k % 5 == 0) check++;
+    printf("numbers up to 10^6 divisible by 2, 3 or 5: %lld (counting one by one: %lld)\n", total, check);
+
+    vector<long long> d(13);
+    d[0] = 1;
+    for (int i = 2; i <= 12; i++) d[i] = (i - 1) * (d[i - 1] + d[i - 2]);
+    printf("derangements of 1..12 items:");
+    for (int i = 1; i <= 12; i++) printf(" %lld", d[i]);
+    printf("\n");
+
+    int ways = 0;
+    for (int a = 0; a <= 10; a++) for (int b = 0; a + b <= 10; b++) for (int c = 0; a + b + c <= 10; c++) ways++;
+    printf("10 sweets for 4 children: C(13, 3) = %lld (listing them: %d); at least one each: C(9, 3) = %lld\n", binom(13, 3), ways, binom(9, 3));
+}
+```
+
+```python
+from math import comb
+
+n, p = 10**6, [2, 3, 5]
+total = 0
+for mask in range(1, 1 << len(p)):        # every non-empty subset of {2, 3, 5}
+    prod, bits = 1, 0
+    for i in range(len(p)):
+        if mask >> i & 1:
+            prod *= p[i]
+            bits += 1
+    total += (1 if bits % 2 else -1) * (n // prod)
+check = sum(1 for k in range(1, n + 1) if k % 2 == 0 or k % 3 == 0 or k % 5 == 0)
+print(f"numbers up to 10^6 divisible by 2, 3 or 5: {total} (counting one by one: {check})")
+
+d = [1, 0] + [0] * 11
+for i in range(2, 13):
+    d[i] = (i - 1) * (d[i - 1] + d[i - 2])
+print("derangements of 1..12 items:", *d[1:])
+
+ways = sum(1 for a in range(11) for b in range(11 - a) for c in range(11 - a - b))   # the 4th child gets the rest
+print(f"10 sweets for 4 children: C(13, 3) = {comb(13, 3)} (listing them: {ways}); at least one each: C(9, 3) = {comb(9, 3)}")
+```
+
+```text
+numbers up to 10^6 divisible by 2, 3 or 5: 733334 (counting one by one: 733334)
+derangements of 1..12 items: 0 1 2 9 44 265 1854 14833 133496 1334961 14684570 176214841
+10 sweets for 4 children: C(13, 3) = 286 (listing them: 286); at least one each: C(9, 3) = 84
+```
+
+</Code>
+
+D(12) = 176 214 841 out of 12! = 479 001 600 arrangements is 36.8%, already very close to 1/*e*.
+
+## <span class="sec-tag">Costs at a glance</span>Precompute, then answer instantly
+
+| Task | Time |
+|---|---|
+| Factorial and inverse tables up to *n* | O(*n*), plus one O(log *p*) inverse |
+| Each C(*n*, *k*) after that | O(1) |
+| Pascal's triangle up to row *n* | O(*n*²), additions only |
+| Catalan numbers up to *n* by the recurrence | O(*n*²); by the formula O(*n*) with the tables |
+| Inclusion-exclusion over *m* sets | O(2ᵐ) |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="Many binomials">
+
+`queries` is a list of pairs (*n*, *k*) with 0 ≤ *n* < 10⁶. Write `ncr_queries(queries)` returning the list of C(*n*, *k*) mod 10⁹ + 7 for each pair (0 when *k* > *n*). It must answer 100 000 queries quickly.
+
+```python
+from math import comb
+
+
+def ncr_queries(queries):
+    return [comb(n, k) % (10**9 + 7) if k <= n else 0 for n, k in queries]
+```
+
+```python
+ncr_queries([(5, 2), (10, 0), (10, 10), (3, 5)]) ==> [10, 1, 1, 0]
+ncr_queries([(100, 50)]) ==> [538992043]
+ncr_queries([(999999, 1), (52, 5)]) ==> [999999, 2598960]
+q = [(i * 7919 % 1000000, i * 31 % 30000) for i in range(1, 100001)]
+sum(ncr_queries(q)) % (10**9 + 7) ==> 379525527
+```
+
+<details>
+<summary>Solution</summary>
+
+Build factorials and inverse factorials up to the largest *n* once; then each query is three multiplications. The starter computes every binomial exactly as a huge integer before reducing it.
+
+<Code title="Many binomials: solution">
+
+```c
+#include <stdio.h>
+
+typedef long long ll;
+#define MOD 1000000007LL
+static ll f[1000001], inv[1000001];
+
+ll power(ll a, ll e) { ll r = 1; for (a %= MOD; e; e >>= 1, a = a * a % MOD) if (e & 1) r = r * a % MOD; return r; }
+
+int main(void) {
+    int top = 1000000;
+    f[0] = 1;
+    for (int i = 1; i <= top; i++) f[i] = f[i - 1] * i % MOD;
+    inv[top] = power(f[top], MOD - 2);
+    for (int i = top; i >= 1; i--) inv[i - 1] = inv[i] * i % MOD;
+    int qs[][2] = {{5, 2}, {10, 0}, {10, 10}, {3, 5}};
+    for (int i = 0; i < 4; i++) {
+        int n = qs[i][0], k = qs[i][1];
+        printf("%lld%s", k > n ? 0 : f[n] * inv[k] % MOD * inv[n - k] % MOD, i < 3 ? " " : "\n");
+    }
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <utility>
+#include <vector>
+using namespace std;
+
+using ll = long long;
+const ll MOD = 1000000007;
+
+ll power(ll a, ll e) { ll r = 1; for (a %= MOD; e; e >>= 1, a = a * a % MOD) if (e & 1) r = r * a % MOD; return r; }
+
+vector<ll> ncr_queries(const vector<pair<int, int>>& qs) {
+    int top = 1;
+    for (auto [n, k] : qs) top = max(top, n);
+    vector<ll> f(top + 1), inv(top + 1);
+    f[0] = 1;
+    for (int i = 1; i <= top; i++) f[i] = f[i - 1] * i % MOD;
+    inv[top] = power(f[top], MOD - 2);
+    for (int i = top; i >= 1; i--) inv[i - 1] = inv[i] * i % MOD;
+    vector<ll> out;
+    for (auto [n, k] : qs) out.push_back(k > n ? 0 : f[n] * inv[k] % MOD * inv[n - k] % MOD);
+    return out;
+}
+
+int main() {
+    auto r = ncr_queries({{5, 2}, {10, 0}, {10, 10}, {3, 5}});
+    for (size_t i = 0; i < r.size(); i++) printf("%lld%s", r[i], i + 1 < r.size() ? " " : "\n");
+}
+```
+
+```python
+def ncr_queries(queries):
+    MOD = 10**9 + 7
+    top = max([n for n, _ in queries] + [1])
+    f = [1] * (top + 1)
+    for i in range(1, top + 1):
+        f[i] = f[i - 1] * i % MOD
+    inv = [1] * (top + 1)
+    inv[top] = pow(f[top], MOD - 2, MOD)
+    for i in range(top, 0, -1):
+        inv[i - 1] = inv[i] * i % MOD
+    return [f[n] * inv[k] % MOD * inv[n - k] % MOD if k <= n else 0 for n, k in queries]
+
+
+print(*ncr_queries([(5, 2), (10, 0), (10, 10), (3, 5)]))
+```
+
+```text
+10 1 1 0
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="Counting tree shapes">
+
+Write `tree_shapes(n)` returning the exact number of different binary trees with `n` nodes (shapes only, no labels). An empty tree counts as one shape.
+
+```python
+def tree_shapes(n):
+    return 2 ** n if n else 1
+```
+
+```python
+tree_shapes(0) ==> 1
+tree_shapes(1) ==> 1
+tree_shapes(3) ==> 5
+tree_shapes(5) ==> 42
+tree_shapes(10) ==> 16796
+tree_shapes(19) ==> 1767263190
+tree_shapes(100) ==> 896519947090131496687170070074100632420837521538745909320
+```
+
+<details>
+<summary>Solution</summary>
+
+These are the Catalan numbers: C(2*n*, *n*) / (*n* + 1), or the recurrence over the size of the left subtree. Python's big integers give the exact value; C and C++ run out of 64 bits for *n* in the high 30s, so they print a smaller case. The starter guesses 2ⁿ, which is already wrong for 3 nodes (8 instead of 5).
+
+<Code title="Counting tree shapes: solution">
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    unsigned long long cat[20] = {1};
+    for (int n = 1; n < 20; n++)
+        for (int i = 0; i < n; i++) cat[n] += cat[i] * cat[n - 1 - i];
+    printf("%llu\n", cat[19]);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+unsigned long long tree_shapes(int n) {
+    vector<unsigned long long> cat(n + 1);
+    cat[0] = 1;
+    for (int m = 1; m <= n; m++)
+        for (int i = 0; i < m; i++) cat[m] += cat[i] * cat[m - 1 - i];
+    return cat[n];
+}
+
+int main() { printf("%llu\n", tree_shapes(19)); }
+```
+
+```python
+from math import comb
+
+
+def tree_shapes(n):
+    return comb(2 * n, n) // (n + 1)
+
+
+print(tree_shapes(19))
+```
+
+```text
+1767263190
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Divisible by any of them">
+
+Write `count_divisible(n, primes)` returning how many of the numbers 1 … `n` are divisible by at least one of the distinct primes in `primes` (at most 15 of them). It must handle `n` = 10¹⁸.
+
+```python
+def count_divisible(n, primes):
+    return sum(1 for k in range(1, n + 1) if any(k % p == 0 for p in primes))
+```
+
+```python
+count_divisible(100, [2, 3]) ==> 67
+count_divisible(30, [2, 3, 5]) ==> 22
+count_divisible(1, [2]) ==> 0
+count_divisible(10**6, [2, 3, 5]) ==> 733334
+count_divisible(10**9, [7, 11, 13]) ==> 280719280
+count_divisible(10**12, [2, 3, 5, 7, 11, 13, 17, 19]) ==> 828975977583
+count_divisible(10**18, [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47]) ==> 861295907364149673
+```
+
+<details>
+<summary>Solution</summary>
+
+Inclusion-exclusion over every non-empty subset of the primes: add ⌊*n* / product⌋ for odd-sized subsets and subtract it for even-sized ones. With 15 primes that's 32 767 subsets, whatever *n* is. The starter checks every number up to *n*.
+
+<Code title="Divisible by any of them: solution">
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    long long n = 1000000000LL, p[] = {7, 11, 13}, total = 0;
+    int m = 3;
+    for (int mask = 1; mask < 1 << m; mask++) {
+        long long prod = 1;
+        int bits = 0;
+        for (int i = 0; i < m; i++) if (mask >> i & 1) { prod *= p[i]; bits++; }
+        total += (bits % 2 ? 1 : -1) * (n / prod);
+    }
+    printf("%lld\n", total);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <vector>
+using namespace std;
+
+long long count_divisible(long long n, const vector<long long>& p) {
+    long long total = 0;
+    int m = p.size();
+    for (int mask = 1; mask < 1 << m; mask++) {
+        __int128 prod = 1;
+        int bits = 0;
+        for (int i = 0; i < m && prod <= n; i++) if (mask >> i & 1) { prod *= p[i]; bits++; }
+        if (prod > n) continue;                          // product too big: n / prod = 0
+        total += (bits % 2 ? 1 : -1) * (n / (long long)prod);
+    }
+    return total;
+}
+
+int main() { printf("%lld\n", count_divisible(1000000000LL, {7, 11, 13})); }
+```
+
+```python
+def count_divisible(n, primes):
+    total = 0
+    for mask in range(1, 1 << len(primes)):
+        prod, bits = 1, 0
+        for i, p in enumerate(primes):
+            if mask >> i & 1:
+                prod *= p
+                bits += 1
+        total += (1 if bits % 2 else -1) * (n // prod)
+    return total
+
+
+print(count_divisible(10**9, [7, 11, 13]))
+```
+
+```text
+280719280
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'C(5, 2) equals', o:['5','10','20','25'], a:1, w:'5! / (2! 3!) = 10.'},
+{q:'Which identity does Pascal\'s triangle show?', o:['C(n, k) = C(n−1, k−1) + C(n−1, k)','C(n, k) = n · C(n−1, k)','C(n, k) = 2ⁿ','C(n, k) = C(n, k+1)'], a:0, w:'The last item is either chosen or not.'},
+{q:'How many binary tree shapes have 4 nodes?', o:['8','12','14','16'], a:2, w:'Catalan(4) = 14.'},
+{q:'In how many ways can 5 identical balls go into 3 boxes?', o:['15','21','10','125'], a:1, w:'Stars and bars: C(5 + 2, 2) = 21.'},
+{q:'Numbers up to 30 divisible by 2 or 3:', o:['25','20','15','18'], a:1, w:'15 + 10 − 5 = 20.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Lattice paths that stay below the diagonal.** How many paths of *n* rights and *n* ups never go above the diagonal?
+
+<details>
+<summary>Answer</summary>
+
+Catalan(*n*). The reflection trick: every bad path, reflected after its first step above the diagonal, becomes a path to (*n* − 1, *n* + 1), so bad paths number C(2*n*, *n* + 1), and good ones C(2*n*, *n*) − C(2*n*, *n* + 1) = C(2*n*, *n*) / (*n* + 1).
+
+</details>
+
+**2. Surjections.** In how many ways can 5 different jobs go to 3 workers so that everyone gets at least one?
+
+<details>
+<summary>Answer</summary>
+
+Inclusion-exclusion on who gets nothing: 3⁵ − C(3, 1) 2⁵ + C(3, 2) 1⁵ = 243 − 96 + 3 = 150.
+
+</details>
+
+**3. Choosing with repetition.** How many ways can you pick 4 scoops from 6 flavours if repeats are allowed and order doesn't matter?
+
+<details>
+<summary>Answer</summary>
+
+Stars and bars again: 4 scoops into 6 flavour boxes, C(4 + 6 − 1, 6 − 1) = C(9, 5) = 126.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+The last stop on this line is computational geometry: points and vectors, the cross product that tells left turns from right turns, segment intersection, polygon areas and the convex hull.
