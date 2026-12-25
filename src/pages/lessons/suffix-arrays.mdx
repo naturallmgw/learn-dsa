@@ -1,0 +1,1004 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Suffix arrays and LCP"
+module: k5
+meta: about 55 minutes · 2 programs · 3 challenges · 5 quiz questions
+lede: "Write down every suffix of a string and sort them: the list of their starting positions is the suffix array. Every substring is the start of some suffix, so equal substrings end up next to each other, and many questions become questions about neighbours. Add the LCP array, how many letters each suffix shares with the one before it, and you can count distinct substrings, find the longest repeat or the longest common substring of two strings, and find every occurrence of a pattern by binary search. Prefix doubling builds the array in O(n log² n) with an ordinary sort; Kasai's algorithm adds the LCP array in O(n)."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>All suffixes, sorted
+
+<Fig name="k5-suffix" wide caption="Sorting the six suffixes of 'banana' puts the ones that start alike next to each other. The shared starts, the LCP values, are exactly the substrings that occur more than once." />
+
+Three ideas carry this stop:
+
+1. **Every substring is a prefix of a suffix.** So all copies of any substring sit in one run of consecutive rows of the suffix array, and binary search finds that run in O(*m* log *n*) for a pattern of length *m*.
+2. **Prefix doubling.** If every suffix is ranked by its first *k* letters, ranking by the first 2*k* is a sort by the pair (rank of the first *k*, rank of the *k* starting *k* later). Doubling *k* each round needs about log₂ *n* rounds, each a sort: O(*n* log² *n*), or O(*n* log *n*) with radix sort.
+3. **Kasai's LCP in O(*n*).** Go through the suffixes in text order. If suffix *i* shares *h* letters with its predecessor in sorted order, then suffix *i* + 1 shares at least *h* − 1 with its own predecessor, so *h* never has to restart from 0 and drops by at most one per step.
+
+## <span class="sec-tag">The idea</span>Building, then using
+
+```text
+suffix_array(s):  rank[i] = s[i];  k = 1
+                  repeat:
+                      sort positions by (rank[i], rank[i + k] or −1 past the end)
+                      give new ranks, equal pairs sharing one;  stop when all ranks differ;  k *= 2
+
+kasai(s, sa):     h = 0
+                  for i in text order:
+                      if suffix i is first in sorted order:  h = 0;  continue
+                      j = the suffix just before i in sorted order
+                      while s[i + h] == s[j + h]:  h += 1
+                      lcp[rank of i] = h;   if h > 0:  h −= 1
+```
+
+### What the two arrays answer
+
+- **Distinct substrings:** the suffix starting at *p* has *n* − *p* prefixes, of which the first LCP are already counted by its predecessor. Total: *n*(*n* + 1)/2 − Σ LCP.
+- **Longest repeated substring:** the largest LCP value, between those two neighbours.
+- **Longest common substring of *a* and *b*:** build the array of *a* + "#" + *b*; the answer is the largest LCP between neighbours that come from different strings.
+- **Occurrences of *p*:** binary search for the first and last rows whose suffix starts with *p*; every row between is a match.
+
+<Callout kind="core" title="Suffix trees and faster builds">
+A suffix tree stores the same information as a compressed trie of all suffixes and can be built in O(*n*), but it uses many times the memory. Suffix arrays plus LCP give nearly all the same answers. For very large texts, SA-IS builds the array in O(*n*); genome tools and full-text indexes (via the related Burrows–Wheeler transform, as in `bzip2` and DNA aligners) rely on these.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Doubling the sort
+
+<Viz kind="doubling" args="banana" caption="Each round sorts the suffixes by twice as many letters as the last, using the ranks from the round before as two-part keys. 'banana' needs three rounds. Try mississipp and aaaa." />
+
+## <span class="sec-tag">The code</span>Building the arrays, then searching
+
+<Code title="1. Suffix array, LCP, distinct substrings and the longest repeat">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static unsigned long long rs = 12345;
+long long rnd(long long n) { rs = rs * 6364136223846793005ULL + 1442695040888963407ULL; return (long long)((rs >> 33) % (unsigned long long)n); }
+
+static int *rk, n_, k_;
+int key2(int i) { return i + k_ < n_ ? rk[i + k_] : -1; }
+int cmp(const void* a, const void* b) {
+    int i = *(const int*)a, j = *(const int*)b;
+    if (rk[i] != rk[j]) return rk[i] < rk[j] ? -1 : 1;
+    int x = key2(i), y = key2(j);
+    return x < y ? -1 : x > y;
+}
+
+void suffix_array(const char* s, int n, int* sa) {
+    rk = malloc(n * sizeof(int)); int* tmp = malloc(n * sizeof(int));
+    n_ = n;
+    for (int i = 0; i < n; i++) { sa[i] = i; rk[i] = (unsigned char)s[i]; }
+    for (k_ = 1;; k_ *= 2) {
+        qsort(sa, n, sizeof(int), cmp);
+        tmp[sa[0]] = 0;
+        for (int i = 1; i < n; i++) tmp[sa[i]] = tmp[sa[i - 1]] + (cmp(&sa[i - 1], &sa[i]) != 0);
+        memcpy(rk, tmp, n * sizeof(int));
+        if (rk[sa[n - 1]] == n - 1) break;
+    }
+    free(rk); free(tmp);
+}
+
+void kasai(const char* s, int n, const int* sa, int* lcp) {   // lcp[i] = common start of sa[i] and sa[i-1]
+    int* rank = malloc(n * sizeof(int));
+    for (int i = 0; i < n; i++) rank[sa[i]] = i;
+    for (int i = 0, h = 0; i < n; i++) {
+        if (rank[i] == 0) { lcp[0] = 0; h = 0; continue; }
+        int j = sa[rank[i] - 1];
+        while (i + h < n && j + h < n && s[i + h] == s[j + h]) h++;
+        lcp[rank[i]] = h;
+        if (h) h--;
+    }
+    free(rank);
+}
+
+void report(const char* name, const char* s, int show) {
+    int n = strlen(s);
+    int* sa = malloc(n * sizeof(int)); int* lcp = malloc(n * sizeof(int));
+    suffix_array(s, n, sa); kasai(s, n, sa, lcp);
+    long long distinct = (long long)n * (n + 1) / 2;
+    int best = 0;
+    for (int i = 0; i < n; i++) { distinct -= lcp[i]; if (lcp[i] > lcp[best]) best = i; }
+    int a = sa[best], b = best ? sa[best - 1] : 0;
+    if (a > b) { int t = a; a = b; b = t; }
+    printf("%s:", name);
+    if (show) {
+        printf(" SA"); for (int i = 0; i < n; i++) printf(" %d", sa[i]);
+        printf(", LCP"); for (int i = 0; i < n; i++) printf(" %d", lcp[i]);
+        printf(",");
+    }
+    printf(" %lld distinct substrings, longest repeat %.*s (%d letters, at %d and %d)\n", distinct, lcp[best], s + sa[best], lcp[best], a, b);
+    free(sa); free(lcp);
+}
+
+int main(void) {
+    report("banana", "banana", 1);
+    report("mississippi", "mississippi", 1);
+    int n = 100000;
+    char* t = malloc(n + 1);
+    for (int i = 0; i < n; i++) t[i] = "acgt"[rnd(4)];
+    t[n] = 0;
+    report("100000 random DNA letters", t, 0);
+    free(t);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdint>
+#include <cstdio>
+#include <string>
+#include <utility>
+#include <vector>
+using namespace std;
+
+uint64_t rs = 12345;
+long long rnd(long long n) { rs = rs * 6364136223846793005ULL + 1442695040888963407ULL; return (long long)((rs >> 33) % (uint64_t)n); }
+
+vector<int> suffix_array(const string& s) {
+    int n = s.size();
+    vector<int> sa(n), rank(n), tmp(n);
+    for (int i = 0; i < n; i++) { sa[i] = i; rank[i] = (unsigned char)s[i]; }
+    for (int k = 1;; k *= 2) {
+        auto key = [&](int i) { return make_pair(rank[i], i + k < n ? rank[i + k] : -1); };
+        sort(sa.begin(), sa.end(), [&](int a, int b) { return key(a) < key(b); });
+        tmp[sa[0]] = 0;
+        for (int i = 1; i < n; i++) tmp[sa[i]] = tmp[sa[i - 1]] + (key(sa[i - 1]) != key(sa[i]));
+        rank = tmp;
+        if (rank[sa[n - 1]] == n - 1) break;
+    }
+    return sa;
+}
+
+vector<int> kasai(const string& s, const vector<int>& sa) {
+    int n = s.size();
+    vector<int> rank(n), lcp(n);
+    for (int i = 0; i < n; i++) rank[sa[i]] = i;
+    for (int i = 0, h = 0; i < n; i++) {
+        if (rank[i] == 0) { h = 0; continue; }
+        int j = sa[rank[i] - 1];
+        while (i + h < n && j + h < n && s[i + h] == s[j + h]) h++;
+        lcp[rank[i]] = h;
+        if (h) h--;
+    }
+    return lcp;
+}
+
+void report(const string& name, const string& s, bool show) {
+    auto sa = suffix_array(s);
+    auto lcp = kasai(s, sa);
+    long long n = s.size(), distinct = n * (n + 1) / 2;
+    int best = 0;
+    for (int i = 0; i < n; i++) { distinct -= lcp[i]; if (lcp[i] > lcp[best]) best = i; }
+    int a = min(sa[best], best ? sa[best - 1] : 0), b = max(sa[best], best ? sa[best - 1] : 0);
+    printf("%s:", name.c_str());
+    if (show) {
+        printf(" SA"); for (int v : sa) printf(" %d", v);
+        printf(", LCP"); for (int v : lcp) printf(" %d", v);
+        printf(",");
+    }
+    printf(" %lld distinct substrings, longest repeat %s (%d letters, at %d and %d)\n", distinct, s.substr(sa[best], lcp[best]).c_str(), lcp[best], a, b);
+}
+
+int main() {
+    report("banana", "banana", true);
+    report("mississippi", "mississippi", true);
+    string t;
+    for (int i = 0; i < 100000; i++) t += "acgt"[rnd(4)];
+    report("100000 random DNA letters", t, false);
+}
+```
+
+```python
+x = 12345
+def rnd(n):
+    global x
+    x = (x * 6364136223846793005 + 1442695040888963407) & ((1 << 64) - 1)
+    return (x >> 33) % n
+
+
+def suffix_array(s):                    # prefix doubling: O(n log^2 n)
+    n = len(s)
+    if n == 0:
+        return []
+    rank, sa, k = [ord(c) for c in s], list(range(n)), 1
+    while True:
+        key = lambda i: (rank[i], rank[i + k] if i + k < n else -1)
+        sa.sort(key=key)
+        new = [0] * n
+        for j in range(1, n):
+            new[sa[j]] = new[sa[j - 1]] + (key(sa[j]) != key(sa[j - 1]))
+        rank = new
+        if rank[sa[-1]] == n - 1:       # every suffix has its own rank
+            return sa
+        k *= 2
+
+
+def kasai(s, sa):                       # lcp[i] = letters shared by sa[i] and sa[i-1]
+    n = len(s)
+    rank = [0] * n
+    for i, p in enumerate(sa):
+        rank[p] = i
+    lcp, h = [0] * n, 0
+    for i in range(n):
+        if rank[i] == 0:
+            h = 0
+            continue
+        j = sa[rank[i] - 1]
+        while i + h < n and j + h < n and s[i + h] == s[j + h]:
+            h += 1
+        lcp[rank[i]] = h
+        if h:
+            h -= 1                      # the next suffix keeps at least h - 1
+    return lcp
+
+
+def report(name, s, show):
+    sa = suffix_array(s)
+    lcp = kasai(s, sa)
+    n = len(s)
+    best = max(range(n), key=lambda i: lcp[i])
+    a, b = sorted([sa[best], sa[best - 1] if best else 0])
+    line = f"{name}:"
+    if show:
+        line += " SA " + " ".join(map(str, sa)) + ", LCP " + " ".join(map(str, lcp)) + ","
+    line += f" {n * (n + 1) // 2 - sum(lcp)} distinct substrings, longest repeat {s[sa[best]:sa[best] + lcp[best]]} ({lcp[best]} letters, at {a} and {b})"
+    print(line)
+
+
+report("banana", "banana", True)
+report("mississippi", "mississippi", True)
+report("100000 random DNA letters", "".join("acgt"[rnd(4)] for _ in range(100000)), False)
+```
+
+```text
+banana: SA 5 3 1 0 4 2, LCP 0 1 3 0 0 2, 15 distinct substrings, longest repeat ana (3 letters, at 1 and 3)
+mississippi: SA 10 7 4 1 0 9 8 6 3 5 2, LCP 0 1 1 4 0 0 1 0 2 1 3, 53 distinct substrings, longest repeat issi (4 letters, at 1 and 4)
+100000 random DNA letters: 4999299688 distinct substrings, longest repeat cccctgtaaaacgtac (16 letters, at 4473 and 78065)
+```
+
+</Code>
+
+The 100 000-letter text has about 5 billion substring positions, and all but about 750 000 of them are different; the arrays found that from 200 000 numbers.
+
+<Code title="2. Finding patterns, and the longest common substring">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static unsigned long long rs = 12345;
+long long rnd(long long n) { rs = rs * 6364136223846793005ULL + 1442695040888963407ULL; return (long long)((rs >> 33) % (unsigned long long)n); }
+
+static int *rk, n_, k_;
+int key2(int i) { return i + k_ < n_ ? rk[i + k_] : -1; }
+int cmp(const void* a, const void* b) {
+    int i = *(const int*)a, j = *(const int*)b;
+    if (rk[i] != rk[j]) return rk[i] < rk[j] ? -1 : 1;
+    int x = key2(i), y = key2(j);
+    return x < y ? -1 : x > y;
+}
+void suffix_array(const char* s, int n, int* sa) {
+    rk = malloc(n * sizeof(int)); int* tmp = malloc(n * sizeof(int));
+    n_ = n;
+    for (int i = 0; i < n; i++) { sa[i] = i; rk[i] = (unsigned char)s[i]; }
+    for (k_ = 1;; k_ *= 2) {
+        qsort(sa, n, sizeof(int), cmp);
+        tmp[sa[0]] = 0;
+        for (int i = 1; i < n; i++) tmp[sa[i]] = tmp[sa[i - 1]] + (cmp(&sa[i - 1], &sa[i]) != 0);
+        memcpy(rk, tmp, n * sizeof(int));
+        if (rk[sa[n - 1]] == n - 1) break;
+    }
+    free(rk); free(tmp);
+}
+void kasai(const char* s, int n, const int* sa, int* lcp) {
+    int* rank = malloc(n * sizeof(int));
+    for (int i = 0; i < n; i++) rank[sa[i]] = i;
+    for (int i = 0, h = 0; i < n; i++) {
+        if (rank[i] == 0) { lcp[0] = 0; h = 0; continue; }
+        int j = sa[rank[i] - 1];
+        while (i + h < n && j + h < n && s[i + h] == s[j + h]) h++;
+        lcp[rank[i]] = h;
+        if (h) h--;
+    }
+    free(rank);
+}
+int icmp(const void* a, const void* b) { return *(const int*)a - *(const int*)b; }
+
+void find(const char* t, const int* sa, int n, const char* p) {
+    int m = strlen(p), lo = 0, hi = n;
+    while (lo < hi) { int mid = (lo + hi) / 2; if (strncmp(t + sa[mid], p, m) < 0) lo = mid + 1; else hi = mid; }
+    int first = lo;
+    hi = n;
+    while (lo < hi) { int mid = (lo + hi) / 2; if (strncmp(t + sa[mid], p, m) <= 0) lo = mid + 1; else hi = mid; }
+    int cnt = lo - first, show = cnt < 3 ? cnt : 3;
+    int* pos = malloc((cnt + 1) * sizeof(int));
+    memcpy(pos, sa + first, cnt * sizeof(int));
+    qsort(pos, cnt, sizeof(int), icmp);
+    printf("%s %d time%s, first at", p, cnt, cnt == 1 ? "" : "s");
+    for (int i = 0; i < show; i++) printf(" %d", pos[i]);
+    printf("\n");
+    free(pos);
+}
+
+void lcs(const char* a, const char* b, const char* name) {
+    int na = strlen(a), n = na + 1 + strlen(b);
+    char* u = malloc(n + 1);
+    sprintf(u, "%s#%s", a, b);
+    int* sa = malloc(n * sizeof(int)); int* lcp = malloc(n * sizeof(int));
+    suffix_array(u, n, sa); kasai(u, n, sa, lcp);
+    int best = 0, at = 0;
+    for (int i = 1; i < n; i++)
+        if ((sa[i] < na) != (sa[i - 1] < na) && lcp[i] > best) { best = lcp[i]; at = sa[i]; }
+    if (best) printf("longest common substring of %s: %.*s (%d letters)\n", name, best, u + at, best);
+    else printf("longest common substring of %s: none\n", name);
+    free(u); free(sa); free(lcp);
+}
+
+int main(void) {
+    int n = 100000;
+    char* t = malloc(n + 1);
+    for (int i = 0; i < n; i++) t[i] = "acgt"[rnd(4)];
+    t[n] = 0;
+    int* sa = malloc(n * sizeof(int));
+    suffix_array(t, n, sa);
+    printf("in 100000 random DNA letters:\n");
+    const char* pats[4] = {"gattaca", "acgt", "tttttttt", "cat"};
+    for (int i = 0; i < 4; i++) find(t, sa, n, pats[i]);
+    lcs("xabcdey", "zzbcdezz", "xabcdey and zzbcdezz");
+    lcs("abc", "def", "abc and def");
+    char* a = malloc(50001); char* b = malloc(50001);
+    memcpy(a, t, 50000); a[50000] = 0; memcpy(b, t + 50000, 50000); b[50000] = 0;
+    lcs(a, b, "the two halves");
+    free(t); free(sa); free(a); free(b);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdint>
+#include <cstdio>
+#include <string>
+#include <utility>
+#include <vector>
+using namespace std;
+
+uint64_t rs = 12345;
+long long rnd(long long n) { rs = rs * 6364136223846793005ULL + 1442695040888963407ULL; return (long long)((rs >> 33) % (uint64_t)n); }
+
+vector<int> suffix_array(const string& s) {
+    int n = s.size();
+    vector<int> sa(n), rank(n), tmp(n);
+    for (int i = 0; i < n; i++) { sa[i] = i; rank[i] = (unsigned char)s[i]; }
+    for (int k = 1;; k *= 2) {
+        auto key = [&](int i) { return make_pair(rank[i], i + k < n ? rank[i + k] : -1); };
+        sort(sa.begin(), sa.end(), [&](int a, int b) { return key(a) < key(b); });
+        tmp[sa[0]] = 0;
+        for (int i = 1; i < n; i++) tmp[sa[i]] = tmp[sa[i - 1]] + (key(sa[i - 1]) != key(sa[i]));
+        rank = tmp;
+        if (rank[sa[n - 1]] == n - 1) break;
+    }
+    return sa;
+}
+
+vector<int> kasai(const string& s, const vector<int>& sa) {
+    int n = s.size();
+    vector<int> rank(n), lcp(n);
+    for (int i = 0; i < n; i++) rank[sa[i]] = i;
+    for (int i = 0, h = 0; i < n; i++) {
+        if (rank[i] == 0) { h = 0; continue; }
+        int j = sa[rank[i] - 1];
+        while (i + h < n && j + h < n && s[i + h] == s[j + h]) h++;
+        lcp[rank[i]] = h;
+        if (h) h--;
+    }
+    return lcp;
+}
+
+void find(const string& t, const vector<int>& sa, const string& p) {
+    auto less_than = [&](int i) { return t.compare(sa[i], p.size(), p) < 0; };
+    auto at_most = [&](int i) { return t.compare(sa[i], p.size(), p) <= 0; };
+    int lo = 0, hi = sa.size();
+    while (lo < hi) { int mid = (lo + hi) / 2; if (less_than(mid)) lo = mid + 1; else hi = mid; }
+    int first = lo;
+    hi = sa.size();
+    while (lo < hi) { int mid = (lo + hi) / 2; if (at_most(mid)) lo = mid + 1; else hi = mid; }
+    vector<int> pos(sa.begin() + first, sa.begin() + lo);
+    sort(pos.begin(), pos.end());
+    printf("%s %zu time%s, first at", p.c_str(), pos.size(), pos.size() == 1 ? "" : "s");
+    for (size_t i = 0; i < pos.size() && i < 3; i++) printf(" %d", pos[i]);
+    printf("\n");
+}
+
+void lcs(const string& a, const string& b, const char* name) {
+    string u = a + "#" + b;
+    auto sa = suffix_array(u);
+    auto lcp = kasai(u, sa);
+    int na = a.size(), best = 0, at = 0;
+    for (size_t i = 1; i < u.size(); i++)
+        if ((sa[i] < na) != (sa[i - 1] < na) && lcp[i] > best) { best = lcp[i]; at = sa[i]; }
+    if (best) printf("longest common substring of %s: %s (%d letters)\n", name, u.substr(at, best).c_str(), best);
+    else printf("longest common substring of %s: none\n", name);
+}
+
+int main() {
+    string t;
+    for (int i = 0; i < 100000; i++) t += "acgt"[rnd(4)];
+    auto sa = suffix_array(t);
+    printf("in 100000 random DNA letters:\n");
+    for (string p : {"gattaca", "acgt", "tttttttt", "cat"}) find(t, sa, p);
+    lcs("xabcdey", "zzbcdezz", "xabcdey and zzbcdezz");
+    lcs("abc", "def", "abc and def");
+    lcs(t.substr(0, 50000), t.substr(50000), "the two halves");
+}
+```
+
+```python
+x = 12345
+def rnd(n):
+    global x
+    x = (x * 6364136223846793005 + 1442695040888963407) & ((1 << 64) - 1)
+    return (x >> 33) % n
+
+
+def suffix_array(s):
+    n = len(s)
+    rank, sa, k = [ord(c) for c in s], list(range(n)), 1
+    while True:
+        key = lambda i: (rank[i], rank[i + k] if i + k < n else -1)
+        sa.sort(key=key)
+        new = [0] * n
+        for j in range(1, n):
+            new[sa[j]] = new[sa[j - 1]] + (key(sa[j]) != key(sa[j - 1]))
+        rank = new
+        if rank[sa[-1]] == n - 1:
+            return sa
+        k *= 2
+
+
+def kasai(s, sa):
+    n = len(s)
+    rank = [0] * n
+    for i, p in enumerate(sa):
+        rank[p] = i
+    lcp, h = [0] * n, 0
+    for i in range(n):
+        if rank[i] == 0:
+            h = 0
+            continue
+        j = sa[rank[i] - 1]
+        while i + h < n and j + h < n and s[i + h] == s[j + h]:
+            h += 1
+        lcp[rank[i]] = h
+        if h:
+            h -= 1
+    return lcp
+
+
+def find(t, sa, p):                     # all rows whose suffix starts with p form one run
+    m, lo, hi = len(p), 0, len(sa)
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if t[sa[mid]:sa[mid] + m] < p:
+            lo = mid + 1
+        else:
+            hi = mid
+    first, hi = lo, len(sa)
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if t[sa[mid]:sa[mid] + m] <= p:
+            lo = mid + 1
+        else:
+            hi = mid
+    pos = sorted(sa[first:lo])
+    print(f"{p} {len(pos)} time{'' if len(pos) == 1 else 's'}, first at", *pos[:3])
+
+
+def lcs(a, b, name):
+    u = a + "#" + b
+    sa = suffix_array(u)
+    lcp = kasai(u, sa)
+    best = at = 0
+    for i in range(1, len(u)):
+        if (sa[i] < len(a)) != (sa[i - 1] < len(a)) and lcp[i] > best:   # neighbours from different strings
+            best, at = lcp[i], sa[i]
+    print(f"longest common substring of {name}: " + (f"{u[at:at + best]} ({best} letters)" if best else "none"))
+
+
+t = "".join("acgt"[rnd(4)] for _ in range(100000))
+sa = suffix_array(t)
+print("in 100000 random DNA letters:")
+for p in ["gattaca", "acgt", "tttttttt", "cat"]:
+    find(t, sa, p)
+lcs("xabcdey", "zzbcdezz", "xabcdey and zzbcdezz")
+lcs("abc", "def", "abc and def")
+lcs(t[:50000], t[50000:], "the two halves")
+```
+
+```text
+in 100000 random DNA letters:
+gattaca 8 times, first at 13680 28083 29395
+acgt 387 times, first at 253 443 447
+tttttttt 1 time, first at 32116
+cat 1538 times, first at 14 160 191
+longest common substring of xabcdey and zzbcdezz: bcde (4 letters)
+longest common substring of abc and def: none
+longest common substring of the two halves: cccctgtaaaacgtac (16 letters)
+```
+
+</Code>
+
+The two halves of the text share the same 16-letter stretch that was the longest repeat in the first program, because that repeat had one copy in each half. Each pattern search costs two binary searches over 100 000 rows, about 34 string comparisons, whatever the number of matches.
+
+## <span class="sec-tag">Costs at a glance</span>Build once, ask many times
+
+| Task | With suffix array + LCP | Without |
+|---|---|---|
+| Build | O(*n* log² *n*) doubling with sort; O(*n*) with SA-IS | — |
+| LCP array | O(*n*) Kasai | — |
+| All occurrences of *p* | O(*m* log *n* + matches) | O(*n* + *m*) per pattern with KMP |
+| Distinct substrings | O(*n*) after building | O(*n*²) or worse |
+| Longest repeated / common substring | O(*n*) after building | O(*n*²) dynamic programming |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="Sort the suffixes">
+
+Write `suffix_array(s)` returning the starting positions of the suffixes of `s` in sorted order. It must handle strings of 50 000 letters.
+
+```python
+from functools import cmp_to_key
+
+def suffix_array(s):
+    def compare(i, j):                  # compare two suffixes letter by letter
+        while i < len(s) and j < len(s):
+            if s[i] != s[j]:
+                return -1 if s[i] < s[j] else 1
+            i += 1
+            j += 1
+        return 1 if i < len(s) else -1
+    return sorted(range(len(s)), key=cmp_to_key(compare))
+```
+
+```python
+suffix_array("banana") ==> [5, 3, 1, 0, 4, 2]
+suffix_array("mississippi") ==> [10, 7, 4, 1, 0, 9, 8, 6, 3, 5, 2]
+suffix_array("a") ==> [0]
+sa = suffix_array("ab" * 25000)
+sa[:5] ==> [49998, 49996, 49994, 49992, 49990]
+sum(sa[:1000]) ==> 48999000
+```
+
+<details>
+<summary>Solution</summary>
+
+Prefix doubling: rank by the first letter, then repeatedly sort by the pair (rank, rank *k* places later) and rerank, doubling *k* until all ranks differ. On "abab…" the starter's comparisons run for thousands of letters each, because neighbouring suffixes share long starts.
+
+<Code title="Sort the suffixes: solution">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int rk[64], n_, k_;
+int key2(int i) { return i + k_ < n_ ? rk[i + k_] : -1; }
+int cmp(const void* a, const void* b) {
+    int i = *(const int*)a, j = *(const int*)b;
+    if (rk[i] != rk[j]) return rk[i] < rk[j] ? -1 : 1;
+    int x = key2(i), y = key2(j);
+    return x < y ? -1 : x > y;
+}
+
+int main(void) {
+    const char* s = "banana";
+    int n = strlen(s), sa[64], tmp[64];
+    n_ = n;
+    for (int i = 0; i < n; i++) { sa[i] = i; rk[i] = s[i]; }
+    for (k_ = 1;; k_ *= 2) {
+        qsort(sa, n, sizeof(int), cmp);
+        tmp[sa[0]] = 0;
+        for (int i = 1; i < n; i++) tmp[sa[i]] = tmp[sa[i - 1]] + (cmp(&sa[i - 1], &sa[i]) != 0);
+        memcpy(rk, tmp, sizeof(tmp));
+        if (rk[sa[n - 1]] == n - 1) break;
+    }
+    for (int i = 0; i < n; i++) printf("%d%s", sa[i], i < n - 1 ? " " : "\n");
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <string>
+#include <utility>
+#include <vector>
+using namespace std;
+
+vector<int> suffix_array(const string& s) {
+    int n = s.size();
+    vector<int> sa(n), rank(n), tmp(n);
+    if (n == 0) return sa;
+    for (int i = 0; i < n; i++) { sa[i] = i; rank[i] = (unsigned char)s[i]; }
+    for (int k = 1;; k *= 2) {
+        auto key = [&](int i) { return make_pair(rank[i], i + k < n ? rank[i + k] : -1); };
+        sort(sa.begin(), sa.end(), [&](int a, int b) { return key(a) < key(b); });
+        tmp[sa[0]] = 0;
+        for (int i = 1; i < n; i++) tmp[sa[i]] = tmp[sa[i - 1]] + (key(sa[i - 1]) != key(sa[i]));
+        rank = tmp;
+        if (rank[sa[n - 1]] == n - 1) break;
+    }
+    return sa;
+}
+
+int main() {
+    auto sa = suffix_array("banana");
+    for (size_t i = 0; i < sa.size(); i++) printf("%d%s", sa[i], i + 1 < sa.size() ? " " : "\n");
+}
+```
+
+```python
+def suffix_array(s):
+    n = len(s)
+    if n == 0:
+        return []
+    rank, sa, k = [ord(c) for c in s], list(range(n)), 1
+    while True:
+        key = lambda i: (rank[i], rank[i + k] if i + k < n else -1)
+        sa.sort(key=key)
+        new = [0] * n
+        for j in range(1, n):
+            new[sa[j]] = new[sa[j - 1]] + (key(sa[j]) != key(sa[j - 1]))
+        rank = new
+        if rank[sa[-1]] == n - 1:
+            return sa
+        k *= 2
+
+
+print(*suffix_array("banana"))
+```
+
+```text
+5 3 1 0 4 2
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="How many different substrings?">
+
+Write `distinct_substrings(s)` returning how many different non-empty strings occur as substrings of `s`. It must handle strings of 20 000 letters.
+
+```python
+def distinct_substrings(s):
+    total = 0
+    for L in range(1, len(s) + 1):
+        total += len({s[i:i + L] for i in range(len(s) - L + 1)})
+    return total
+```
+
+```python
+distinct_substrings("abab") ==> 7
+distinct_substrings("aaaa") ==> 4
+distinct_substrings("banana") ==> 15
+distinct_substrings("") ==> 0
+distinct_substrings("".join("ab"[bin(i * 2654435761 % 2**32).count("1") % 2] for i in range(20000))) ==> 199746432
+distinct_substrings("abcd" * 5000) ==> 79994
+```
+
+<details>
+<summary>Solution</summary>
+
+Build the suffix array and the LCP array: each suffix adds its length minus the LCP with its predecessor as new substrings, so the total is *n*(*n* + 1)/2 − Σ LCP. The starter builds a set of every substring of every length.
+
+<Code title="How many different substrings?: solution">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int rk[64], n_, k_;
+int key2(int i) { return i + k_ < n_ ? rk[i + k_] : -1; }
+int cmp(const void* a, const void* b) {
+    int i = *(const int*)a, j = *(const int*)b;
+    if (rk[i] != rk[j]) return rk[i] < rk[j] ? -1 : 1;
+    int x = key2(i), y = key2(j);
+    return x < y ? -1 : x > y;
+}
+
+long long distinct(const char* s) {
+    int n = strlen(s), sa[64], tmp[64], rank[64];
+    if (n == 0) return 0;
+    n_ = n;
+    for (int i = 0; i < n; i++) { sa[i] = i; rk[i] = s[i]; }
+    for (k_ = 1;; k_ *= 2) {
+        qsort(sa, n, sizeof(int), cmp);
+        tmp[sa[0]] = 0;
+        for (int i = 1; i < n; i++) tmp[sa[i]] = tmp[sa[i - 1]] + (cmp(&sa[i - 1], &sa[i]) != 0);
+        memcpy(rk, tmp, sizeof(tmp));
+        if (rk[sa[n - 1]] == n - 1) break;
+    }
+    for (int i = 0; i < n; i++) rank[sa[i]] = i;
+    long long total = (long long)n * (n + 1) / 2;
+    for (int i = 0, h = 0; i < n; i++) {
+        if (rank[i] == 0) { h = 0; continue; }
+        int j = sa[rank[i] - 1];
+        while (i + h < n && j + h < n && s[i + h] == s[j + h]) h++;
+        total -= h;
+        if (h) h--;
+    }
+    return total;
+}
+
+int main(void) {
+    printf("%lld %lld %lld\n", distinct("abab"), distinct("aaaa"), distinct("banana"));
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <string>
+#include <utility>
+#include <vector>
+using namespace std;
+
+long long distinct_substrings(const string& s) {
+    int n = s.size();
+    if (n == 0) return 0;
+    vector<int> sa(n), rank(n), tmp(n);
+    for (int i = 0; i < n; i++) { sa[i] = i; rank[i] = (unsigned char)s[i]; }
+    for (int k = 1;; k *= 2) {
+        auto key = [&](int i) { return make_pair(rank[i], i + k < n ? rank[i + k] : -1); };
+        sort(sa.begin(), sa.end(), [&](int a, int b) { return key(a) < key(b); });
+        tmp[sa[0]] = 0;
+        for (int i = 1; i < n; i++) tmp[sa[i]] = tmp[sa[i - 1]] + (key(sa[i - 1]) != key(sa[i]));
+        rank = tmp;
+        if (rank[sa[n - 1]] == n - 1) break;
+    }
+    long long total = (long long)n * (n + 1) / 2;
+    for (int i = 0, h = 0; i < n; i++) {
+        if (rank[i] == 0) { h = 0; continue; }
+        int j = sa[rank[i] - 1];
+        while (i + h < n && j + h < n && s[i + h] == s[j + h]) h++;
+        total -= h;
+        if (h) h--;
+    }
+    return total;
+}
+
+int main() { printf("%lld %lld %lld\n", distinct_substrings("abab"), distinct_substrings("aaaa"), distinct_substrings("banana")); }
+```
+
+```python
+def distinct_substrings(s):
+    n = len(s)
+    if n == 0:
+        return 0
+    rank, sa, k = [ord(c) for c in s], list(range(n)), 1
+    while True:
+        key = lambda i: (rank[i], rank[i + k] if i + k < n else -1)
+        sa.sort(key=key)
+        new = [0] * n
+        for j in range(1, n):
+            new[sa[j]] = new[sa[j - 1]] + (key(sa[j]) != key(sa[j - 1]))
+        rank = new
+        if rank[sa[-1]] == n - 1:
+            break
+        k *= 2
+    total, h = n * (n + 1) // 2, 0      # rank now maps each position to its row
+    for i in range(n):
+        if rank[i] == 0:
+            h = 0
+            continue
+        j = sa[rank[i] - 1]
+        while i + h < n and j + h < n and s[i + h] == s[j + h]:
+            h += 1
+        total -= h
+        if h:
+            h -= 1
+    return total
+
+
+print(distinct_substrings("abab"), distinct_substrings("aaaa"), distinct_substrings("banana"))
+```
+
+```text
+7 4 15
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="What do they share?">
+
+Write `longest_common(a, b)` returning the length of the longest string that is a substring of both `a` and `b` (neither contains "#"). It must handle two strings of 20 000 letters each.
+
+```python
+def longest_common(a, b):
+    best = 0
+    prev = [0] * (len(b) + 1)
+    for i in range(1, len(a) + 1):
+        cur = [0] * (len(b) + 1)
+        for j in range(1, len(b) + 1):
+            if a[i - 1] == b[j - 1]:
+                cur[j] = prev[j - 1] + 1
+                best = max(best, cur[j])
+        prev = cur
+    return best
+```
+
+```python
+longest_common("xabcdey", "zzbcdezz") ==> 4
+longest_common("abc", "def") ==> 0
+longest_common("banana", "ananas") ==> 5
+a = "".join("ab"[bin(i * 2654435761 % 2**32).count("1") % 2] for i in range(20000))
+b = "".join("ab"[bin(i * 40503 % 65536).count("1") % 2] for i in range(20000))
+longest_common(a, b) ==> 30
+```
+
+<details>
+<summary>Solution</summary>
+
+Build the suffix array and LCP of *a* + "#" + *b*. A common substring is a shared start of a suffix from *a* and one from *b*, and the longest such pair are neighbours in sorted order; so take the largest LCP between neighbours from different sides of the "#". The starter's table has 400 million cells.
+
+<Code title="What do they share?: solution">
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+int main(void) {                         // brute force over pairs of starts: fine for short words
+    const char* a = "banana"; const char* b = "ananas";
+    int na = strlen(a), nb = strlen(b), best = 0;
+    for (int i = 0; i < na; i++)
+        for (int j = 0; j < nb; j++) {
+            int k = 0;
+            while (i + k < na && j + k < nb && a[i + k] == b[j + k]) k++;
+            if (k > best) best = k;
+        }
+    printf("%d\n", best);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <string>
+#include <utility>
+#include <vector>
+using namespace std;
+
+int longest_common(const string& a, const string& b) {
+    string u = a + "#" + b;
+    int n = u.size(), na = a.size();
+    vector<int> sa(n), rank(n), tmp(n), lcp(n);
+    for (int i = 0; i < n; i++) { sa[i] = i; rank[i] = (unsigned char)u[i]; }
+    for (int k = 1;; k *= 2) {
+        auto key = [&](int i) { return make_pair(rank[i], i + k < n ? rank[i + k] : -1); };
+        sort(sa.begin(), sa.end(), [&](int x, int y) { return key(x) < key(y); });
+        tmp[sa[0]] = 0;
+        for (int i = 1; i < n; i++) tmp[sa[i]] = tmp[sa[i - 1]] + (key(sa[i - 1]) != key(sa[i]));
+        rank = tmp;
+        if (rank[sa[n - 1]] == n - 1) break;
+    }
+    int best = 0;
+    for (int i = 0, h = 0; i < n; i++) {
+        if (rank[i] == 0) { h = 0; continue; }
+        int j = sa[rank[i] - 1];
+        while (i + h < n && j + h < n && u[i + h] == u[j + h]) h++;
+        if ((i < na) != (j < na)) best = max(best, h);
+        if (h) h--;
+    }
+    return best;
+}
+
+int main() { printf("%d\n", longest_common("banana", "ananas")); }
+```
+
+```python
+def longest_common(a, b):
+    u = a + "#" + b
+    n, na = len(u), len(a)
+    rank, sa, k = [ord(c) for c in u], list(range(n)), 1
+    while True:
+        key = lambda i: (rank[i], rank[i + k] if i + k < n else -1)
+        sa.sort(key=key)
+        new = [0] * n
+        for j in range(1, n):
+            new[sa[j]] = new[sa[j - 1]] + (key(sa[j]) != key(sa[j - 1]))
+        rank = new
+        if rank[sa[-1]] == n - 1:
+            break
+        k *= 2
+    best, h = 0, 0
+    for i in range(n):
+        if rank[i] == 0:
+            h = 0
+            continue
+        j = sa[rank[i] - 1]
+        while i + h < n and j + h < n and u[i + h] == u[j + h]:
+            h += 1
+        if (i < na) != (j < na):        # one suffix from a, the other from b
+            best = max(best, h)
+        if h:
+            h -= 1
+    return best
+
+
+print(longest_common("banana", "ananas"))
+```
+
+```text
+5
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'The suffix array of "banana" begins with 5 because', o:['5 is the last position','the suffix "a" sorts first','"banana" has 5 vowels','it is the longest suffix'], a:1, w:'"a" comes before every longer suffix starting with a.'},
+{q:'Prefix doubling sorts, in round k, by', o:['the first letter','the first 2^k letters, as a pair of ranks from the round before','the last k letters','the suffix length'], a:1, w:'Two halves, each already ranked.'},
+{q:'In Kasai\'s algorithm, after LCP h for suffix i, suffix i + 1 has LCP at least', o:['0','h − 1','h','h + 1'], a:1, w:'Drop the first letter of both suffixes.'},
+{q:'With LCP values summing to S, a string of length n has how many distinct substrings?', o:['n²','n(n + 1)/2 − S','S','n − S'], a:1, w:'Each suffix contributes its length minus what its predecessor already counted.'},
+{q:'To find all occurrences of p with a suffix array, you', o:['scan the whole text','binary search for the run of rows whose suffix starts with p','hash p','sort p'], a:1, w:'All matches are consecutive rows.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. The k-th smallest substring.** How do the suffix array and LCP find the k-th smallest distinct substring in sorted order?
+
+<details>
+<summary>Answer</summary>
+
+Go through the rows in order. Row *i* contributes the new substrings of lengths LCP[*i*] + 1 … *n* − SA[*i*], all in sorted order. Subtract each row's count from *k* until it falls inside a row; the answer is that suffix's first LCP[*i*] + *k* letters.
+
+</details>
+
+**2. Repeats at least k times.** How do you find the longest substring that occurs at least *k* times?
+
+<details>
+<summary>Answer</summary>
+
+It is the largest minimum of LCP over any *k* − 1 consecutive values (the LCP of *k* consecutive rows). A sliding-window minimum with a deque gives it in O(*n*).
+
+</details>
+
+**3. LCP of any two suffixes.** How can you answer "how many letters do the suffixes at *i* and *j* share?" in O(1)?
+
+<details>
+<summary>Answer</summary>
+
+It is the minimum of the LCP array between their rows (exclusive of the upper one). A sparse table over LCP answers range minimums in O(1) after O(*n* log *n*) work, as on the sparse-table stop.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+The last string stop searches for a whole dictionary at once: Aho-Corasick builds a trie of the patterns with failure links, KMP's idea spread over a tree, and finds every occurrence of every pattern in one pass over the text.

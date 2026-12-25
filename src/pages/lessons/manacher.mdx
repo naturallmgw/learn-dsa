@@ -1,0 +1,754 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Palindromes and Manacher's algorithm"
+module: k4
+meta: about 45 minutes · 2 programs · 3 challenges · 5 quiz questions
+lede: "Every palindrome has a centre: a letter for odd lengths, a gap between two letters for even ones. Expanding outwards from each of the 2n − 1 centres finds every palindrome, but on a string like 'aaaa…' that costs O(n²). Manacher's algorithm uses the palindromes it has already found: inside a long palindrome the right half mirrors the left, so the radius at a centre on the right can start from the radius of its mirror image. Each letter is then compared outward only once, which gives the longest palindrome, and the number of palindromic substrings, in O(n)."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>Mirrors inside mirrors
+
+<Fig name="k4-manacher" wide caption="Separators between the letters give every palindrome a middle cell. Centre 7 has a palindrome reaching to position 14, so at position 11 the neighbourhood is a mirror image of the one at position 3, and the known radius there carries over, up to the edge of the big palindrome." />
+
+Three ideas carry this stop:
+
+1. **One kind of centre.** Insert "#" between letters and at both ends: "aba" → "#a#b#a#". Every palindrome of the original, odd or even, is now an odd palindrome around one cell, and P[*i*], the radius around cell *i*, equals the palindrome's length in the original word.
+2. **Mirror, then extend.** Keep the palindrome that reaches furthest right, centred at *c* and ending at *r*. For *i* < *r*, start P[*i*] at min(P[2*c* − *i*], *r* − *i*): the mirror image's radius, capped at the edge of what is known. Then compare letters beyond.
+3. **The right edge only moves right.** Every successful comparison past *r* pushes *r* further, so there are at most about 2*n* of them overall, plus one failed comparison per centre: O(*n*).
+
+## <span class="sec-tag">The idea</span>The algorithm and what it gives
+
+```text
+t = "#" + "#".join(s) + "#";   P = [0] * len(t);   c = r = 0
+for i in 0 .. len(t)−1:
+    if i < r:  P[i] = min(P[2c − i], r − i)               # what the mirror already knows
+    while t[i − P[i] − 1] == t[i + P[i] + 1]  (inside t):  P[i] += 1
+    if i + P[i] > r:  c, r = i, i + P[i]
+```
+
+- **Longest palindromic substring:** the largest P[*i*]; it starts at (*i* − P[*i*]) / 2 in the original word.
+- **Number of palindromic substrings** (counted by position): Σ ⌈P[*i*] / 2⌉, because a centre with radius P holds that many palindromes of the original, one per step outwards that lands on a letter.
+- **Is *s*[*l*..*r*] a palindrome?** Its centre in *t* is *l* + *r* + 1; it is one exactly when P[*l* + *r* + 1] ≥ *r* − *l* + 1. After O(*n*) work, each such question is O(1), with no hashing.
+
+<Callout kind="core" title="Expanding around centres is often enough">
+For strings of a few thousand letters, expanding from every centre is simpler and plenty fast; most interview answers use it. Manacher matters when the input is long or adversarial (long runs of one letter), or when you need the radius at every centre, for example to answer many "is this piece a palindrome?" questions.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Radii, centre by centre
+
+<Viz kind="manacher" args="abacaba" caption="After the centre of 'abacaba' is found, every centre to its right starts from its mirror's radius and needs no new comparisons. Try cbbd for an even palindrome, and forgeeks." />
+
+## <span class="sec-tag">The code</span>Manacher, then against expanding
+
+<Code title="1. Radii, the longest palindrome and the count">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+// P has 2n+1 entries; returns the number of letter comparisons made
+long long manacher(const char* s, int n, int* P) {
+    int m = 2 * n + 1, c = 0, r = 0;
+    char* t = malloc(m);
+    for (int i = 0; i < m; i++) t[i] = i % 2 ? s[i / 2] : '#';
+    long long comps = 0;
+    for (int i = 0; i < m; i++) {
+        P[i] = 0;
+        if (i < r) P[i] = P[2 * c - i] < r - i ? P[2 * c - i] : r - i;
+        while (i - P[i] - 1 >= 0 && i + P[i] + 1 < m) {
+            comps++;
+            if (t[i - P[i] - 1] != t[i + P[i] + 1]) break;
+            P[i]++;
+        }
+        if (i + P[i] > r) { c = i; r = i + P[i]; }
+    }
+    free(t);
+    return comps;
+}
+
+int main(void) {
+    const char* words[6] = {"babad", "cbbd", "forgeeksskeegfor", "abacaba", "abba", "xyx"};
+    int P[64];
+    for (int w = 0; w < 6; w++) {
+        int n = strlen(words[w]), best = 0, at = 0;
+        long long count = 0;
+        manacher(words[w], n, P);
+        for (int i = 0; i < 2 * n + 1; i++) { count += (P[i] + 1) / 2; if (P[i] > best) { best = P[i]; at = i; } }
+        printf("%s: longest %.*s, %lld palindromic substrings", words[w], best, words[w] + (at - best) / 2, count);
+        if (n <= 4) { printf(", radii"); for (int i = 0; i < 2 * n + 1; i++) printf(" %d", P[i]); }
+        printf("\n");
+    }
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <string>
+#include <vector>
+using namespace std;
+
+vector<int> manacher(const string& s, long long* comps = nullptr) {
+    string t = "#";
+    for (char ch : s) { t += ch; t += '#'; }
+    int m = t.size(), c = 0, r = 0;
+    vector<int> P(m);
+    for (int i = 0; i < m; i++) {
+        if (i < r) P[i] = min(P[2 * c - i], r - i);
+        while (i - P[i] - 1 >= 0 && i + P[i] + 1 < m) {
+            if (comps) (*comps)++;
+            if (t[i - P[i] - 1] != t[i + P[i] + 1]) break;
+            P[i]++;
+        }
+        if (i + P[i] > r) { c = i; r = i + P[i]; }
+    }
+    return P;
+}
+
+int main() {
+    for (string w : {"babad", "cbbd", "forgeeksskeegfor", "abacaba", "abba", "xyx"}) {
+        auto P = manacher(w);
+        int best = 0, at = 0;
+        long long count = 0;
+        for (int i = 0; i < (int)P.size(); i++) { count += (P[i] + 1) / 2; if (P[i] > best) { best = P[i]; at = i; } }
+        printf("%s: longest %s, %lld palindromic substrings", w.c_str(), w.substr((at - best) / 2, best).c_str(), count);
+        if (w.size() <= 4) { printf(", radii"); for (int v : P) printf(" %d", v); }
+        printf("\n");
+    }
+}
+```
+
+```python
+def manacher(s):                        # (radii over "#a#b#...#", letter comparisons)
+    t = "#" + "#".join(s) + "#"
+    m = len(t)
+    P, c, r, comps = [0] * m, 0, 0, 0
+    for i in range(m):
+        if i < r:
+            P[i] = min(P[2 * c - i], r - i)   # what the mirror image already knows
+        while i - P[i] - 1 >= 0 and i + P[i] + 1 < m:
+            comps += 1
+            if t[i - P[i] - 1] != t[i + P[i] + 1]:
+                break
+            P[i] += 1
+        if i + P[i] > r:
+            c, r = i, i + P[i]
+    return P, comps
+
+
+for w in ["babad", "cbbd", "forgeeksskeegfor", "abacaba", "abba", "xyx"]:
+    P, _ = manacher(w)
+    best = max(P)
+    at = P.index(best)
+    count = sum((v + 1) // 2 for v in P)
+    line = f"{w}: longest {w[(at - best) // 2:(at - best) // 2 + best]}, {count} palindromic substrings"
+    if len(w) <= 4:
+        line += ", radii " + " ".join(map(str, P))
+    print(line)
+```
+
+```text
+babad: longest bab, 7 palindromic substrings
+cbbd: longest bb, 5 palindromic substrings, radii 0 1 0 1 2 1 0 1 0
+forgeeksskeegfor: longest geeksskeeg, 23 palindromic substrings
+abacaba: longest abacaba, 12 palindromic substrings
+abba: longest abba, 6 palindromic substrings, radii 0 1 0 1 4 1 0 1 0
+xyx: longest xyx, 4 palindromic substrings, radii 0 1 0 3 0 1 0
+```
+
+</Code>
+
+<Code title="2. Long strings: Manacher against expanding around centres">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static unsigned long long rs = 12345;
+long long rnd(long long n) { rs = rs * 6364136223846793005ULL + 1442695040888963407ULL; return (long long)((rs >> 33) % (unsigned long long)n); }
+
+long long manacher(const char* s, int n, int* P) {
+    int m = 2 * n + 1, c = 0, r = 0;
+    char* t = malloc(m);
+    for (int i = 0; i < m; i++) t[i] = i % 2 ? s[i / 2] : '#';
+    long long comps = 0;
+    for (int i = 0; i < m; i++) {
+        P[i] = 0;
+        if (i < r) P[i] = P[2 * c - i] < r - i ? P[2 * c - i] : r - i;
+        while (i - P[i] - 1 >= 0 && i + P[i] + 1 < m) {
+            comps++;
+            if (t[i - P[i] - 1] != t[i + P[i] + 1]) break;
+            P[i]++;
+        }
+        if (i + P[i] > r) { c = i; r = i + P[i]; }
+    }
+    free(t);
+    return comps;
+}
+
+long long expand(const char* s, int n) {             // comparisons made by expanding from every centre
+    long long comps = 0;
+    for (int c = 0; c < 2 * n - 1; c++)
+        for (int l = c / 2, r = l + c % 2; l >= 0 && r < n; l--, r++) { comps++; if (s[l] != s[r]) break; }
+    return comps;
+}
+
+void report(const char* name, const char* s, int n, int* P) {
+    manacher(s, n, P);
+    int best = 0, at = 0;
+    long long count = 0;
+    for (int i = 0; i < 2 * n + 1; i++) { count += (P[i] + 1) / 2; if (P[i] > best) { best = P[i]; at = i; } }
+    printf("%s: longest palindrome %d letters at %d, %lld palindromic substrings\n", name, best, (at - best) / 2, count);
+}
+
+int main(void) {
+    int n = 200000;
+    char* s = malloc(n + 1);
+    int* P = malloc((2 * n + 1) * sizeof(int));
+    for (int i = 0; i < n; i++) s[i] = "ab"[rnd(2)];
+    s[n] = 0;
+    report("200000 random letters a and b", s, n, P);
+
+    memset(s, 'a', 3000); s[3000] = 0;
+    long long e = expand(s, 3000), m = manacher(s, 3000, P);
+    printf("3000 a's: expanding %lld comparisons, Manacher %lld\n", e, m);
+    for (int i = 0; i < 3500; i++) s[i] = "abacaba"[i % 7];
+    s[3500] = 0;
+    e = expand(s, 3500); m = manacher(s, 3500, P);
+    printf("abacaba 500 times: expanding %lld comparisons, Manacher %lld\n", e, m);
+    report("abacaba 500 times", s, 3500, P);
+    free(s); free(P);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdint>
+#include <cstdio>
+#include <string>
+#include <vector>
+using namespace std;
+
+uint64_t rs = 12345;
+long long rnd(long long n) { rs = rs * 6364136223846793005ULL + 1442695040888963407ULL; return (long long)((rs >> 33) % (uint64_t)n); }
+
+vector<int> manacher(const string& s, long long& comps) {
+    string t = "#";
+    for (char ch : s) { t += ch; t += '#'; }
+    int m = t.size(), c = 0, r = 0;
+    vector<int> P(m);
+    for (int i = 0; i < m; i++) {
+        if (i < r) P[i] = min(P[2 * c - i], r - i);
+        while (i - P[i] - 1 >= 0 && i + P[i] + 1 < m) {
+            comps++;
+            if (t[i - P[i] - 1] != t[i + P[i] + 1]) break;
+            P[i]++;
+        }
+        if (i + P[i] > r) { c = i; r = i + P[i]; }
+    }
+    return P;
+}
+
+long long expand(const string& s) {
+    long long comps = 0;
+    int n = s.size();
+    for (int c = 0; c < 2 * n - 1; c++)
+        for (int l = c / 2, r = l + c % 2; l >= 0 && r < n; l--, r++) { comps++; if (s[l] != s[r]) break; }
+    return comps;
+}
+
+void report(const char* name, const string& s) {
+    long long c = 0;
+    auto P = manacher(s, c);
+    int best = 0, at = 0;
+    long long count = 0;
+    for (int i = 0; i < (int)P.size(); i++) { count += (P[i] + 1) / 2; if (P[i] > best) { best = P[i]; at = i; } }
+    printf("%s: longest palindrome %d letters at %d, %lld palindromic substrings\n", name, best, (at - best) / 2, count);
+}
+
+int main() {
+    string s;
+    for (int i = 0; i < 200000; i++) s += "ab"[rnd(2)];
+    report("200000 random letters a and b", s);
+    string a(3000, 'a');
+    long long m = 0;
+    manacher(a, m);
+    printf("3000 a's: expanding %lld comparisons, Manacher %lld\n", expand(a), m);
+    string b;
+    for (int i = 0; i < 500; i++) b += "abacaba";
+    m = 0;
+    manacher(b, m);
+    printf("abacaba 500 times: expanding %lld comparisons, Manacher %lld\n", expand(b), m);
+    report("abacaba 500 times", b);
+}
+```
+
+```python
+x = 12345
+def rnd(n):
+    global x
+    x = (x * 6364136223846793005 + 1442695040888963407) & ((1 << 64) - 1)
+    return (x >> 33) % n
+
+
+def manacher(s):
+    t = "#" + "#".join(s) + "#"
+    m = len(t)
+    P, c, r, comps = [0] * m, 0, 0, 0
+    for i in range(m):
+        if i < r:
+            P[i] = min(P[2 * c - i], r - i)
+        while i - P[i] - 1 >= 0 and i + P[i] + 1 < m:
+            comps += 1
+            if t[i - P[i] - 1] != t[i + P[i] + 1]:
+                break
+            P[i] += 1
+        if i + P[i] > r:
+            c, r = i, i + P[i]
+    return P, comps
+
+
+def expand(s):                          # comparisons made by expanding from every centre
+    comps, n = 0, len(s)
+    for c in range(2 * n - 1):
+        l, r = c // 2, c // 2 + c % 2
+        while l >= 0 and r < n:
+            comps += 1
+            if s[l] != s[r]:
+                break
+            l -= 1
+            r += 1
+    return comps
+
+
+def report(name, s):
+    P, _ = manacher(s)
+    best = max(P)
+    at = P.index(best)
+    print(f"{name}: longest palindrome {best} letters at {(at - best) // 2}, {sum((v + 1) // 2 for v in P)} palindromic substrings")
+
+
+report("200000 random letters a and b", "".join("ab"[rnd(2)] for _ in range(200000)))
+a = "a" * 3000
+print(f"3000 a's: expanding {expand(a)} comparisons, Manacher {manacher(a)[1]}")
+b = "abacaba" * 500
+print(f"abacaba 500 times: expanding {expand(b)} comparisons, Manacher {manacher(b)[1]}")
+report("abacaba 500 times", b)
+```
+
+```text
+200000 random letters a and b: longest palindrome 34 letters at 122770, 599348 palindromic substrings
+3000 a's: expanding 4501500 comparisons, Manacher 5999
+abacaba 500 times: expanding 885246 comparisons, Manacher 12993
+abacaba 500 times: longest palindrome 3500 letters at 0, 879250 palindromic substrings
+```
+
+</Code>
+
+On random text palindromes are short, so expanding is cheap and Manacher's advantage is small. On a run of one letter, expanding pays about *n*²/2 comparisons, and Manacher about 2*n*.
+
+## <span class="sec-tag">Costs at a glance</span>Every centre in linear time
+
+| Method | Time | Gives |
+|---|---|---|
+| Check every substring | O(*n*³) | everything, slowly |
+| Expand around each of 2*n* − 1 centres | O(*n*²) worst case, fast on typical text | longest, count, radii |
+| Dynamic programming table | O(*n*²) time and memory | "is s[i..j] a palindrome?" for all pairs |
+| Manacher | O(*n*) | longest, count, radii, O(1) palindrome questions |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="The longest palindrome">
+
+Write `longest_palindrome(s)` returning the longest substring of `s` that is a palindrome; if several have that length, return the one that starts first. It must handle strings of 100 000 letters.
+
+```python
+def longest_palindrome(s):
+    best = ""
+    for c in range(2 * len(s) - 1):
+        l, r = c // 2, c // 2 + c % 2
+        while l >= 0 and r < len(s) and s[l] == s[r]:
+            l -= 1
+            r += 1
+        if r - l - 1 > len(best):
+            best = s[l + 1:r]
+    return best
+```
+
+```python
+longest_palindrome("babad") ==> "bab"
+longest_palindrome("cbbd") ==> "bb"
+longest_palindrome("forgeeksskeegfor") ==> "geeksskeeg"
+longest_palindrome("") ==> ""
+len(longest_palindrome("a" * 100000)) ==> 100000
+longest_palindrome("ab" * 50000 + "c")[:5] ==> "ababa"
+len(longest_palindrome("ab" * 50000 + "c")) ==> 99999
+```
+
+<details>
+<summary>Solution</summary>
+
+Run Manacher and take the largest radius; scanning centres left to right and keeping only strictly larger radii returns the earliest of equally long palindromes. The starter expands from every centre, which on 100 000 equal letters makes about 2.5 billion comparisons.
+
+<Code title="The longest palindrome: solution">
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+int main(void) {
+    const char* w[3] = {"babad", "cbbd", "forgeeksskeegfor"};
+    for (int k = 0; k < 3; k++) {
+        const char* s = w[k];
+        int n = strlen(s), m = 2 * n + 1, P[64] = {0}, c = 0, r = 0, best = 0, at = 0;
+        char t[64];
+        for (int i = 0; i < m; i++) t[i] = i % 2 ? s[i / 2] : '#';
+        for (int i = 0; i < m; i++) {
+            if (i < r) P[i] = P[2 * c - i] < r - i ? P[2 * c - i] : r - i;
+            while (i - P[i] - 1 >= 0 && i + P[i] + 1 < m && t[i - P[i] - 1] == t[i + P[i] + 1]) P[i]++;
+            if (i + P[i] > r) { c = i; r = i + P[i]; }
+            if (P[i] > best) { best = P[i]; at = i; }
+        }
+        printf("%.*s%s", best, s + (at - best) / 2, k < 2 ? " " : "\n");
+    }
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <string>
+#include <vector>
+using namespace std;
+
+string longest_palindrome(const string& s) {
+    string t = "#";
+    for (char ch : s) { t += ch; t += '#'; }
+    int m = t.size(), c = 0, r = 0, best = 0, at = 0;
+    vector<int> P(m);
+    for (int i = 0; i < m; i++) {
+        if (i < r) P[i] = min(P[2 * c - i], r - i);
+        while (i - P[i] - 1 >= 0 && i + P[i] + 1 < m && t[i - P[i] - 1] == t[i + P[i] + 1]) P[i]++;
+        if (i + P[i] > r) { c = i; r = i + P[i]; }
+        if (P[i] > best) { best = P[i]; at = i; }
+    }
+    return s.substr((at - best) / 2, best);
+}
+
+int main() {
+    printf("%s %s %s\n", longest_palindrome("babad").c_str(), longest_palindrome("cbbd").c_str(), longest_palindrome("forgeeksskeegfor").c_str());
+}
+```
+
+```python
+def longest_palindrome(s):
+    t = "#" + "#".join(s) + "#"
+    m = len(t)
+    P, c, r, best, at = [0] * m, 0, 0, 0, 0
+    for i in range(m):
+        if i < r:
+            P[i] = min(P[2 * c - i], r - i)
+        while i - P[i] - 1 >= 0 and i + P[i] + 1 < m and t[i - P[i] - 1] == t[i + P[i] + 1]:
+            P[i] += 1
+        if i + P[i] > r:
+            c, r = i, i + P[i]
+        if P[i] > best:
+            best, at = P[i], i
+    start = (at - best) // 2
+    return s[start:start + best]
+
+
+print(longest_palindrome("babad"), longest_palindrome("cbbd"), longest_palindrome("forgeeksskeegfor"))
+```
+
+```text
+bab bb geeksskeeg
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="Count the palindromes">
+
+Write `count_palindromes(s)` returning how many substrings of `s` are palindromes, counting each position separately ("aaa" has 6: three "a", two "aa" and one "aaa"). It must handle strings of 100 000 letters.
+
+```python
+def count_palindromes(s):
+    count = 0
+    for c in range(2 * len(s) - 1):
+        l, r = c // 2, c // 2 + c % 2
+        while l >= 0 and r < len(s) and s[l] == s[r]:
+            count += 1
+            l -= 1
+            r += 1
+    return count
+```
+
+```python
+count_palindromes("aaa") ==> 6
+count_palindromes("abc") ==> 3
+count_palindromes("abacaba") ==> 12
+count_palindromes("") ==> 0
+count_palindromes("a" * 100000) ==> 5000050000
+count_palindromes("abacaba" * 14000) ==> 686119000
+```
+
+<details>
+<summary>Solution</summary>
+
+A radius P at a centre of the "#"-separated string holds ⌈P / 2⌉ palindromes of the original word, so the answer is the sum of those over all centres. The starter counts each palindrome one by one, and 100 000 equal letters contain five billion of them.
+
+<Code title="Count the palindromes: solution">
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+long long count_palindromes(const char* s) {
+    int n = strlen(s), m = 2 * n + 1, P[64] = {0}, c = 0, r = 0;
+    char t[64];
+    long long count = 0;
+    for (int i = 0; i < m; i++) t[i] = i % 2 ? s[i / 2] : '#';
+    for (int i = 0; i < m; i++) {
+        if (i < r) P[i] = P[2 * c - i] < r - i ? P[2 * c - i] : r - i;
+        while (i - P[i] - 1 >= 0 && i + P[i] + 1 < m && t[i - P[i] - 1] == t[i + P[i] + 1]) P[i]++;
+        if (i + P[i] > r) { c = i; r = i + P[i]; }
+        count += (P[i] + 1) / 2;
+    }
+    return count;
+}
+
+int main(void) {
+    printf("%lld %lld %lld\n", count_palindromes("aaa"), count_palindromes("abc"), count_palindromes("abacaba"));
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <string>
+#include <vector>
+using namespace std;
+
+long long count_palindromes(const string& s) {
+    string t = "#";
+    for (char ch : s) { t += ch; t += '#'; }
+    int m = t.size(), c = 0, r = 0;
+    vector<int> P(m);
+    long long count = 0;
+    for (int i = 0; i < m; i++) {
+        if (i < r) P[i] = min(P[2 * c - i], r - i);
+        while (i - P[i] - 1 >= 0 && i + P[i] + 1 < m && t[i - P[i] - 1] == t[i + P[i] + 1]) P[i]++;
+        if (i + P[i] > r) { c = i; r = i + P[i]; }
+        count += (P[i] + 1) / 2;
+    }
+    return count;
+}
+
+int main() { printf("%lld %lld %lld\n", count_palindromes("aaa"), count_palindromes("abc"), count_palindromes("abacaba")); }
+```
+
+```python
+def count_palindromes(s):
+    t = "#" + "#".join(s) + "#"
+    m = len(t)
+    P, c, r, count = [0] * m, 0, 0, 0
+    for i in range(m):
+        if i < r:
+            P[i] = min(P[2 * c - i], r - i)
+        while i - P[i] - 1 >= 0 and i + P[i] + 1 < m and t[i - P[i] - 1] == t[i + P[i] + 1]:
+            P[i] += 1
+        if i + P[i] > r:
+            c, r = i, i + P[i]
+        count += (P[i] + 1) // 2
+    return count
+
+
+print(count_palindromes("aaa"), count_palindromes("abc"), count_palindromes("abacaba"))
+```
+
+```text
+6 3 12
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Two palindromes">
+
+For each string, decide whether it can be cut into two non-empty pieces that are both palindromes ("abaaba" → "aba" + "aba"; "aab" → "aa" + "b"). Write `can_split(strings)` returning a list of booleans. It must handle strings of 200 000 letters.
+
+```python
+def can_split(strings):
+    def is_pal(s, l, r):
+        while l < r:
+            if s[l] != s[r]:
+                return False
+            l += 1
+            r -= 1
+        return True
+    return [any(is_pal(s, 0, k - 1) and is_pal(s, k, len(s) - 1) for k in range(1, len(s))) for s in strings]
+```
+
+```python
+can_split(["abaaba", "abc", "aab", "a", "aa", "racecarx", "abcba"]) ==> [True, False, True, False, True, True, False]
+can_split(["ab" * 50000 + "c", "a" * 99999 + "b" + "a" * 99998 + "c"]) ==> [False, False]
+can_split(["a" * 100000 + "bab", ("abc" * 66667)[:200000]]) ==> [True, False]
+```
+
+<details>
+<summary>Solution</summary>
+
+One Manacher pass gives every radius, and *s*[*l*..*r*] is a palindrome exactly when P[*l* + *r* + 1] ≥ *r* − *l* + 1. Then each of the *n* − 1 cut points costs O(1). The starter checks both pieces letter by letter at every cut; on the second batch, nearly every prefix is a long palindrome that has to be read in full.
+
+<Code title="Two palindromes: solution">
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+int can_split(const char* s) {
+    int n = strlen(s), m = 2 * n + 1, P[64] = {0}, c = 0, r = 0;
+    char t[64];
+    for (int i = 0; i < m; i++) t[i] = i % 2 ? s[i / 2] : '#';
+    for (int i = 0; i < m; i++) {
+        if (i < r) P[i] = P[2 * c - i] < r - i ? P[2 * c - i] : r - i;
+        while (i - P[i] - 1 >= 0 && i + P[i] + 1 < m && t[i - P[i] - 1] == t[i + P[i] + 1]) P[i]++;
+        if (i + P[i] > r) { c = i; r = i + P[i]; }
+    }
+    for (int k = 1; k < n; k++)                       // pieces s[0..k-1] and s[k..n-1]
+        if (P[k] >= k && P[k + n] >= n - k) return 1;
+    return 0;
+}
+
+int main(void) {
+    const char* w[7] = {"abaaba", "abc", "aab", "a", "aa", "racecarx", "abcba"};
+    for (int i = 0; i < 7; i++) printf("%s%s", can_split(w[i]) ? "True" : "False", i < 6 ? " " : "\n");
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <string>
+#include <vector>
+using namespace std;
+
+vector<bool> can_split(const vector<string>& strings) {
+    vector<bool> out;
+    for (auto& s : strings) {
+        string t = "#";
+        for (char ch : s) { t += ch; t += '#'; }
+        int n = s.size(), m = t.size(), c = 0, r = 0;
+        vector<int> P(m);
+        for (int i = 0; i < m; i++) {
+            if (i < r) P[i] = min(P[2 * c - i], r - i);
+            while (i - P[i] - 1 >= 0 && i + P[i] + 1 < m && t[i - P[i] - 1] == t[i + P[i] + 1]) P[i]++;
+            if (i + P[i] > r) { c = i; r = i + P[i]; }
+        }
+        bool ok = false;
+        for (int k = 1; k < n && !ok; k++) ok = P[k] >= k && P[k + n] >= n - k;
+        out.push_back(ok);
+    }
+    return out;
+}
+
+int main() {
+    auto r = can_split({"abaaba", "abc", "aab", "a", "aa", "racecarx", "abcba"});
+    for (size_t i = 0; i < r.size(); i++) printf("%s%s", r[i] ? "True" : "False", i + 1 < r.size() ? " " : "\n");
+}
+```
+
+```python
+def can_split(strings):
+    out = []
+    for s in strings:
+        t = "#" + "#".join(s) + "#"
+        n, m = len(s), len(t)
+        P, c, r = [0] * m, 0, 0
+        for i in range(m):
+            if i < r:
+                P[i] = min(P[2 * c - i], r - i)
+            while i - P[i] - 1 >= 0 and i + P[i] + 1 < m and t[i - P[i] - 1] == t[i + P[i] + 1]:
+                P[i] += 1
+            if i + P[i] > r:
+                c, r = i, i + P[i]
+        # s[l..r] is a palindrome when P[l + r + 1] >= r - l + 1
+        out.append(any(P[k] >= k and P[k + n] >= n - k for k in range(1, n)))
+    return out
+
+
+print(*can_split(["abaaba", "abc", "aab", "a", "aa", "racecarx", "abcba"]))
+```
+
+```text
+True False True False True True False
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'Why insert "#" between the letters?', o:['To mark word ends','So even and odd palindromes both have a single middle cell','To speed up comparisons','To avoid empty strings'], a:1, w:'"abba" becomes "#a#b#b#a#", centred on the middle #.'},
+{q:'For i inside the rightmost palindrome (centre c, right edge r), P[i] starts at', o:['0','P[c]','min(P[2c − i], r − i)','r − c'], a:2, w:'The mirror\'s radius, but not past the known edge.'},
+{q:'Why is Manacher O(n)?', o:['It skips letters','Each successful comparison moves the right edge r further right, and r never moves back','It uses hashing','It sorts the centres'], a:1, w:'At most about 2n successes, plus one failure per centre.'},
+{q:'With radii P over the #-separated string, the number of palindromic substrings is', o:['ΣP','Σ⌈P/2⌉','max P','the number of centres'], a:1, w:'Each centre contributes one palindrome per letter-step outward.'},
+{q:'Expanding around centres takes O(n²) on which kind of input?', o:['Random letters','Long runs of one letter','Sorted letters','Short strings'], a:1, w:'Every centre then expands almost to an end.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Longest palindromic prefix.** How does Manacher give the longest palindrome at the start of *s*, and what earlier stop solved the same thing?
+
+<details>
+<summary>Answer</summary>
+
+A palindrome *s*[0..*k*−1] has its centre at cell *k* of the #-string and needs P[*k*] ≥ *k*; the largest such *k* is the answer. The KMP stop found the same thing as the longest border of *s* + "#" + reverse(*s*).
+
+</details>
+
+**2. Fewest cuts into palindromes.** Using Manacher's radii, how do you find the fewest cuts that split *s* into palindromes, in O(*n*²)?
+
+<details>
+<summary>Answer</summary>
+
+Let cuts[*j*] be the fewest pieces for *s*[0..*j*−1], with cuts[0] = 0. For each *j*, and each *i* < *j* where *s*[*i*..*j*−1] is a palindrome (an O(1) check with P), take cuts[*j*] = min(cuts[*i*] + 1). The answer is cuts[*n*] − 1 cuts. (Faster methods exist, using the palindromic tree.)
+
+</details>
+
+**3. Expanding from a centre.** Why does every palindrome get found by expanding from its centre?
+
+<details>
+<summary>Answer</summary>
+
+A palindrome stays a palindrome when you remove its first and last letters, and that shorter palindrome has the same centre. So growing outward from the centre, one letter on each side at a time, passes through every palindrome around it and stops at the longest one.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+Suffix arrays sort all suffixes of a string. With the LCP array beside them, they answer many questions at once: how many distinct substrings there are, the longest repeat, and where any pattern occurs, by binary search.

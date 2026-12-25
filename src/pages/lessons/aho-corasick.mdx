@@ -1,0 +1,1122 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Aho-Corasick"
+module: k6
+meta: about 50 minutes · 2 programs · 3 challenges · 5 quiz questions
+lede: "Searching a text for 1 000 words one at a time reads the text 1 000 times. Aho-Corasick reads it once. All the patterns go into one trie, and each node gets a failure link: where to continue when the next letter has no child, which is the longest end of the current string that is also the start of some pattern. It is KMP's prefix function spread over a tree. One pass over the text, plus the matches themselves, finds every occurrence of every pattern; this is how antivirus scanners, intrusion detectors and grep -F search for many strings at once."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>A trie that knows where to fall back
+
+<Fig name="k6-aho" wide caption="Each node stands for the start of at least one pattern. Its failure link points to the longest proper ending of that string which is also a node, so after a mismatch the search continues from there instead of starting over, and a node's matches include the matches of every node down its chain of links." />
+
+Three ideas carry this stop:
+
+1. **One trie for all patterns.** Every node is a prefix of some pattern; nodes where a pattern ends are marked with it.
+2. **Failure links, built breadth-first.** A node's link goes to the longest proper suffix of its string that is also in the trie. For a child *u* = *v* + *c*, follow *v*'s links until some node has a child *c*; that child is *u*'s link (or the root). Parents are finished before children, so breadth-first order works.
+3. **Matches ride the links.** When the search stands at a node, every pattern that ends there or at any node along its failure chain has just occurred. Adding a count per node, summed along the chain when building, counts them all in O(1) per letter.
+
+## <span class="sec-tag">The idea</span>Build, then scan
+
+```text
+build(patterns):   insert each pattern into a trie; mark its last node
+                   breadth-first from the root's children (their links go to the root):
+                       for each child u = go[v][c]:
+                           f = fail[v];  while f ≠ root and c not in go[f]:  f = fail[f]
+                           fail[u] = go[f][c] if it exists and isn't u, else root
+                           count[u] += count[fail[u]]          # patterns ending along the chain
+
+scan(text):        v = root
+                   for each letter c:
+                       while v ≠ root and c not in go[v]:  v = fail[v]
+                       v = go[v][c] if it exists, else root
+                       report the patterns at v and along its failure chain (or add count[v])
+```
+
+### Why it is linear
+
+As with KMP, the depth of the current node rises by at most one per letter and every failure step lowers it, so the failure steps over the whole text add up to at most its length. Building takes O(total pattern length × alphabet) at most; reporting costs one step per match. For many short patterns and a long text this is far better than searching for each pattern separately.
+
+<Callout kind="core" title="A full automaton">
+Filling in the missing children in advance (for a node without child *c*, use the child *c* of its failure link) turns the trie into an automaton where every step is a single table lookup, at the cost of a table of nodes × alphabet. That is what fast scanners do for small alphabets such as DNA or bytes.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Reading "ushers"
+
+<Viz kind="aho" args="he she his hers ; ushers" caption="After 'she' the state also reports 'he' through its failure link. The next letter, r, has no child at 'she', so the search falls back to 'he' and continues to 'her' and 'hers'. Try a ab bab bc ca ; abccab." />
+
+## <span class="sec-tag">The code</span>Many patterns, one pass
+
+<Code title="1. Building the automaton and finding a dictionary">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define MAXN 20000
+static int go[MAXN][26], fail_[MAXN], cnt[MAXN], first_out[MAXN], nodes;
+static int out_next[MAXN], out_pat[MAXN], nouts;        // linked lists of patterns ending at each node
+static unsigned long long rs = 12345;
+long long rnd(long long n) { rs = rs * 6364136223846793005ULL + 1442695040888963407ULL; return (long long)((rs >> 33) % (unsigned long long)n); }
+
+int new_node(void) { memset(go[nodes], -1, sizeof(go[nodes])); fail_[nodes] = cnt[nodes] = 0; first_out[nodes] = -1; return nodes++; }
+
+void build(char pats[][16], int np) {
+    nodes = nouts = 0;
+    new_node();
+    for (int p = 0; p < np; p++) {
+        int v = 0;
+        for (const char* c = pats[p]; *c; c++) {
+            int k = *c - 'a';
+            if (go[v][k] < 0) go[v][k] = new_node();
+            v = go[v][k];
+        }
+        cnt[v]++;
+        // append pattern p to v's list (kept in insertion order)
+        out_pat[nouts] = p; out_next[nouts] = -1;
+        if (first_out[v] < 0) first_out[v] = nouts;
+        else { int e = first_out[v]; while (out_next[e] >= 0) e = out_next[e]; out_next[e] = nouts; }
+        nouts++;
+    }
+    int* queue = malloc(nodes * sizeof(int)), head = 0, tail = 0;
+    for (int k = 0; k < 26; k++) if (go[0][k] >= 0) queue[tail++] = go[0][k];
+    while (head < tail) {
+        int v = queue[head++];
+        for (int k = 0; k < 26; k++) {
+            int u = go[v][k];
+            if (u < 0) continue;
+            int f = fail_[v];
+            while (f && go[f][k] < 0) f = fail_[f];
+            fail_[u] = (go[f][k] >= 0 && go[f][k] != u) ? go[f][k] : 0;
+            cnt[u] += cnt[fail_[u]];
+            queue[tail++] = u;
+        }
+    }
+    free(queue);
+}
+
+int step(int v, int k) {
+    while (v && go[v][k] < 0) v = fail_[v];
+    return go[v][k] >= 0 ? go[v][k] : 0;
+}
+
+int cmpstr(const void* a, const void* b) { return strcmp((const char*)a, (const char*)b); }
+
+int main(void) {
+    char small[4][16] = {"he", "she", "his", "hers"};
+    build(small, 4);
+    printf("patterns he she his hers: %d trie nodes; in ushers:", nodes);
+    const char* t = "ushers";
+    int v = 0, firstm = 1;
+    for (int i = 0; t[i]; i++) {
+        v = step(v, t[i] - 'a');
+        for (int u = v; u; u = fail_[u])
+            for (int e = first_out[u]; e >= 0; e = out_next[e]) {
+                printf("%s %s at %d", firstm ? "" : ",", small[out_pat[e]], i - (int)strlen(small[out_pat[e]]) + 1);
+                firstm = 0;
+            }
+    }
+    printf("\n");
+
+    int n = 200000;
+    char* text = malloc(n + 1);
+    for (int i = 0; i < n; i++) text[i] = "acgt"[rnd(4)];
+    text[n] = 0;
+    static char words[1000][16];
+    int nw = 0;
+    while (nw < 1000) {
+        int L = 4 + (int)rnd(5);
+        char w[16];
+        for (int i = 0; i < L; i++) w[i] = "acgt"[rnd(4)];
+        w[L] = 0;
+        int dup = 0;
+        for (int i = 0; i < nw && !dup; i++) dup = strcmp(words[i], w) == 0;
+        if (!dup) strcpy(words[nw++], w);
+    }
+    qsort(words, nw, sizeof(words[0]), cmpstr);
+    build(words, nw);
+    long long total = 0;
+    v = 0;
+    for (int i = 0; i < n; i++) { v = step(v, text[i] - 'a'); total += cnt[v]; }
+    long long check = 0;
+    for (int w = 0; w < nw; w++)
+        for (const char* p = strstr(text, words[w]); p; p = strstr(p + 1, words[w])) check++;
+    printf("1000 random DNA words of 4 to 8 letters, %d trie nodes: %lld matches in 200000 letters (one word at a time: %lld)\n", nodes, total, check);
+    free(text);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdint>
+#include <cstdio>
+#include <map>
+#include <queue>
+#include <set>
+#include <string>
+#include <vector>
+using namespace std;
+
+uint64_t rs = 12345;
+long long rnd(long long n) { rs = rs * 6364136223846793005ULL + 1442695040888963407ULL; return (long long)((rs >> 33) % (uint64_t)n); }
+
+struct AhoCorasick {
+    vector<map<char, int>> go{{}};
+    vector<int> fail{0};
+    vector<long long> cnt{0};
+    vector<vector<int>> out{{}};
+    AhoCorasick(const vector<string>& pats) {
+        for (size_t p = 0; p < pats.size(); p++) {
+            int v = 0;
+            for (char c : pats[p]) {
+                if (!go[v].count(c)) { go.push_back({}); fail.push_back(0); cnt.push_back(0); out.push_back({}); go[v][c] = go.size() - 1; }
+                v = go[v][c];
+            }
+            out[v].push_back(p); cnt[v]++;
+        }
+        queue<int> q;
+        for (auto& [c, u] : go[0]) q.push(u);
+        while (!q.empty()) {
+            int v = q.front(); q.pop();
+            for (auto& [c, u] : go[v]) {
+                int f = fail[v];
+                while (f && !go[f].count(c)) f = fail[f];
+                auto it = go[f].find(c);
+                fail[u] = (it != go[f].end() && it->second != u) ? it->second : 0;
+                cnt[u] += cnt[fail[u]];
+                q.push(u);
+            }
+        }
+    }
+    int step(int v, char c) const {
+        while (v && !go[v].count(c)) v = fail[v];
+        auto it = go[v].find(c);
+        return it != go[v].end() ? it->second : 0;
+    }
+};
+
+int main() {
+    vector<string> small = {"he", "she", "his", "hers"};
+    AhoCorasick a(small);
+    printf("patterns he she his hers: %zu trie nodes; in ushers:", a.go.size());
+    string t = "ushers";
+    int v = 0;
+    bool first = true;
+    for (int i = 0; i < (int)t.size(); i++) {
+        v = a.step(v, t[i]);
+        for (int u = v; u; u = a.fail[u])
+            for (int p : a.out[u]) { printf("%s %s at %d", first ? "" : ",", small[p].c_str(), i - (int)small[p].size() + 1); first = false; }
+    }
+    printf("\n");
+
+    string text;
+    for (int i = 0; i < 200000; i++) text += "acgt"[rnd(4)];
+    set<string> ws;
+    while (ws.size() < 1000) {
+        int L = 4 + rnd(5);
+        string w;
+        for (int i = 0; i < L; i++) w += "acgt"[rnd(4)];
+        ws.insert(w);
+    }
+    vector<string> words(ws.begin(), ws.end());
+    AhoCorasick big(words);
+    long long total = 0, check = 0;
+    v = 0;
+    for (char c : text) { v = big.step(v, c); total += big.cnt[v]; }
+    for (auto& w : words)
+        for (size_t p = text.find(w); p != string::npos; p = text.find(w, p + 1)) check++;
+    printf("1000 random DNA words of 4 to 8 letters, %zu trie nodes: %lld matches in 200000 letters (one word at a time: %lld)\n", big.go.size(), total, check);
+}
+```
+
+```python
+from collections import deque
+
+x = 12345
+def rnd(n):
+    global x
+    x = (x * 6364136223846793005 + 1442695040888963407) & ((1 << 64) - 1)
+    return (x >> 33) % n
+
+
+class AhoCorasick:
+    def __init__(self, patterns):
+        self.go, self.fail, self.out, self.cnt = [{}], [0], [[]], [0]
+        for idx, p in enumerate(patterns):
+            v = 0
+            for c in p:
+                if c not in self.go[v]:
+                    self.go.append({})
+                    self.fail.append(0)
+                    self.out.append([])
+                    self.cnt.append(0)
+                    self.go[v][c] = len(self.go) - 1
+                v = self.go[v][c]
+            self.out[v].append(idx)
+            self.cnt[v] += 1
+        q = deque(self.go[0].values())          # depth-1 nodes fail to the root
+        while q:
+            v = q.popleft()
+            for c, u in self.go[v].items():
+                f = self.fail[v]
+                while f and c not in self.go[f]:
+                    f = self.fail[f]
+                g = self.go[f].get(c, 0)
+                self.fail[u] = g if g != u else 0
+                self.cnt[u] += self.cnt[self.fail[u]]   # patterns ending along the chain
+                q.append(u)
+
+    def step(self, v, c):
+        while v and c not in self.go[v]:
+            v = self.fail[v]
+        return self.go[v].get(c, 0)
+
+
+small = ["he", "she", "his", "hers"]
+a = AhoCorasick(small)
+found, v = [], 0
+for i, c in enumerate("ushers"):
+    v = a.step(v, c)
+    u = v
+    while u:
+        for p in a.out[u]:
+            found.append(f"{small[p]} at {i - len(small[p]) + 1}")
+        u = a.fail[u]
+print(f"patterns he she his hers: {len(a.go)} trie nodes; in ushers: " + ", ".join(found))
+
+text = "".join("acgt"[rnd(4)] for _ in range(200000))
+words = set()
+while len(words) < 1000:
+    L = 4 + rnd(5)
+    words.add("".join("acgt"[rnd(4)] for _ in range(L)))
+words = sorted(words)
+big = AhoCorasick(words)
+total, v = 0, 0
+for c in text:
+    v = big.step(v, c)
+    total += big.cnt[v]
+check = 0
+for w in words:
+    i = text.find(w)
+    while i != -1:
+        check += 1
+        i = text.find(w, i + 1)
+print(f"1000 random DNA words of 4 to 8 letters, {len(big.go)} trie nodes: {total} matches in 200000 letters (one word at a time: {check})")
+```
+
+```text
+patterns he she his hers: 10 trie nodes; in ushers: she at 1, he at 2, hers at 2
+1000 random DNA words of 4 to 8 letters, 2209 trie nodes: 162068 matches in 200000 letters (one word at a time: 162068)
+```
+
+</Code>
+
+The automaton reads the 200 000 letters once and adds up the counts; checking word by word reads them 1 000 times and gets the same total.
+
+<Code title="2. Counting each pattern, and masking words">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define MAXN 2000
+static int go[MAXN][26], fail_[MAXN], nodes, ends_[MAXN][8], nends[MAXN];
+
+int new_node(void) { memset(go[nodes], -1, sizeof(go[nodes])); fail_[nodes] = nends[nodes] = 0; return nodes++; }
+void build(const char** pats, int np) {
+    nodes = 0; new_node();
+    for (int p = 0; p < np; p++) {
+        int v = 0;
+        for (const char* c = pats[p]; *c; c++) { int k = *c - 'a'; if (go[v][k] < 0) go[v][k] = new_node(); v = go[v][k]; }
+        ends_[v][nends[v]++] = p;
+    }
+    int queue[MAXN], head = 0, tail = 0;
+    for (int k = 0; k < 26; k++) if (go[0][k] >= 0) queue[tail++] = go[0][k];
+    while (head < tail) {
+        int v = queue[head++];
+        for (int k = 0; k < 26; k++) {
+            int u = go[v][k];
+            if (u < 0) continue;
+            int f = fail_[v];
+            while (f && go[f][k] < 0) f = fail_[f];
+            fail_[u] = (go[f][k] >= 0 && go[f][k] != u) ? go[f][k] : 0;
+            queue[tail++] = u;
+        }
+    }
+}
+int step(int v, int k) { while (v && go[v][k] < 0) v = fail_[v]; return go[v][k] >= 0 ? go[v][k] : 0; }
+
+void censor(const char* text, const char** words, int nw, char* out) {   // letters inside any match become *
+    int n = strlen(text), v = 0, run = 0;
+    int* mark = calloc(n + 1, sizeof(int));
+    build(words, nw);
+    for (int i = 0; i < n; i++) {
+        int longest = 0;
+        v = text[i] >= 'a' && text[i] <= 'z' ? step(v, text[i] - 'a') : 0;
+        for (int u = v; u; u = fail_[u])
+            for (int e = 0; e < nends[u]; e++) { int L = strlen(words[ends_[u][e]]); if (L > longest) longest = L; }
+        if (longest) { mark[i - longest + 1]++; mark[i + 1]--; }
+    }
+    for (int i = 0; i < n; i++) { run += mark[i]; out[i] = run > 0 ? '*' : text[i]; }
+    out[n] = 0;
+    free(mark);
+}
+
+int main(void) {
+    char* a = malloc(300000); char* b = malloc(300000); char* t = malloc(300000);
+    strcpy(a, "a"); strcpy(b, "ab");
+    while (strlen(b) < 100000) { strcpy(t, b); strcat(t, a); strcpy(a, b); strcpy(b, t); }
+    const char* pats[7] = {"a", "ab", "aba", "abaab", "bab", "bb", "baab"};
+    long long count[7] = {0};
+    build(pats, 7);
+    int v = 0;
+    for (int i = 0; b[i]; i++) {
+        v = step(v, b[i] - 'a');
+        for (int u = v; u; u = fail_[u]) for (int e = 0; e < nends[u]; e++) count[ends_[u][e]]++;
+    }
+    printf("Fibonacci word of %zu letters:", strlen(b));
+    for (int p = 0; p < 7; p++) printf(" %s %lld%s", pats[p], count[p], p < 6 ? "," : "\n");
+
+    char out[256];
+    const char* w1[3] = {"cat", "the", "log"};
+    censor("the cat scattered the catalogue", w1, 3, out); printf("%s\n", out);
+    const char* w2[1] = {"aa"};
+    censor("aaaa", w2, 1, out); printf("%s\n", out);
+    const char* w3[2] = {"bca", "x"};
+    censor("abcabc", w3, 2, out); printf("%s\n", out);
+    free(a); free(b); free(t);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <map>
+#include <queue>
+#include <string>
+#include <vector>
+using namespace std;
+
+struct AhoCorasick {
+    vector<map<char, int>> go{{}};
+    vector<int> fail{0};
+    vector<vector<int>> out{{}};
+    AhoCorasick(const vector<string>& pats) {
+        for (size_t p = 0; p < pats.size(); p++) {
+            int v = 0;
+            for (char c : pats[p]) {
+                if (!go[v].count(c)) { go.push_back({}); fail.push_back(0); out.push_back({}); go[v][c] = go.size() - 1; }
+                v = go[v][c];
+            }
+            out[v].push_back(p);
+        }
+        queue<int> q;
+        for (auto& [c, u] : go[0]) q.push(u);
+        while (!q.empty()) {
+            int v = q.front(); q.pop();
+            for (auto& [c, u] : go[v]) {
+                int f = fail[v];
+                while (f && !go[f].count(c)) f = fail[f];
+                auto it = go[f].find(c);
+                fail[u] = (it != go[f].end() && it->second != u) ? it->second : 0;
+                q.push(u);
+            }
+        }
+    }
+    int step(int v, char c) const {
+        while (v && !go[v].count(c)) v = fail[v];
+        auto it = go[v].find(c);
+        return it != go[v].end() ? it->second : 0;
+    }
+};
+
+string censor(const string& text, const vector<string>& words) {
+    AhoCorasick a(words);
+    int n = text.size(), v = 0, run = 0;
+    vector<int> mark(n + 1);
+    for (int i = 0; i < n; i++) {
+        v = a.step(v, text[i]);
+        size_t longest = 0;
+        for (int u = v; u; u = a.fail[u]) for (int p : a.out[u]) longest = max(longest, words[p].size());
+        if (longest) { mark[i - longest + 1]++; mark[i + 1]--; }
+    }
+    string out = text;
+    for (int i = 0; i < n; i++) { run += mark[i]; if (run > 0) out[i] = '*'; }
+    return out;
+}
+
+int main() {
+    string f = "a", g = "ab";
+    while (g.size() < 100000) { string n = g + f; f = g; g = n; }
+    vector<string> pats = {"a", "ab", "aba", "abaab", "bab", "bb", "baab"};
+    AhoCorasick a(pats);
+    vector<long long> count(pats.size());
+    int v = 0;
+    for (char c : g) { v = a.step(v, c); for (int u = v; u; u = a.fail[u]) for (int p : a.out[u]) count[p]++; }
+    printf("Fibonacci word of %zu letters:", g.size());
+    for (size_t p = 0; p < pats.size(); p++) printf(" %s %lld%s", pats[p].c_str(), count[p], p + 1 < pats.size() ? "," : "\n");
+    printf("%s\n", censor("the cat scattered the catalogue", {"cat", "the", "log"}).c_str());
+    printf("%s\n", censor("aaaa", {"aa"}).c_str());
+    printf("%s\n", censor("abcabc", {"bca", "x"}).c_str());
+}
+```
+
+```python
+from collections import deque
+
+
+class AhoCorasick:
+    def __init__(self, patterns):
+        self.go, self.fail, self.out = [{}], [0], [[]]
+        for idx, p in enumerate(patterns):
+            v = 0
+            for c in p:
+                if c not in self.go[v]:
+                    self.go.append({})
+                    self.fail.append(0)
+                    self.out.append([])
+                    self.go[v][c] = len(self.go) - 1
+                v = self.go[v][c]
+            self.out[v].append(idx)
+        q = deque(self.go[0].values())
+        while q:
+            v = q.popleft()
+            for c, u in self.go[v].items():
+                f = self.fail[v]
+                while f and c not in self.go[f]:
+                    f = self.fail[f]
+                g = self.go[f].get(c, 0)
+                self.fail[u] = g if g != u else 0
+                q.append(u)
+
+    def step(self, v, c):
+        while v and c not in self.go[v]:
+            v = self.fail[v]
+        return self.go[v].get(c, 0)
+
+    def ending_here(self, v):           # patterns that end at v or along its failure chain
+        while v:
+            yield from self.out[v]
+            v = self.fail[v]
+
+
+def censor(text, words):                # letters inside any match become *
+    a = AhoCorasick(words)
+    mark, v = [0] * (len(text) + 1), 0
+    for i, c in enumerate(text):
+        v = a.step(v, c)
+        longest = max((len(words[p]) for p in a.ending_here(v)), default=0)
+        if longest:
+            mark[i - longest + 1] += 1
+            mark[i + 1] -= 1
+    out, run = [], 0
+    for i, c in enumerate(text):
+        run += mark[i]
+        out.append("*" if run > 0 else c)
+    return "".join(out)
+
+
+f, g = "a", "ab"
+while len(g) < 100000:
+    f, g = g, g + f
+pats = ["a", "ab", "aba", "abaab", "bab", "bb", "baab"]
+a = AhoCorasick(pats)
+count, v = [0] * len(pats), 0
+for c in g:
+    v = a.step(v, c)
+    for p in a.ending_here(v):
+        count[p] += 1
+print(f"Fibonacci word of {len(g)} letters:", ", ".join(f"{p} {k}" for p, k in zip(pats, count)))
+print(censor("the cat scattered the catalogue", ["cat", "the", "log"]))
+print(censor("aaaa", ["aa"]))
+print(censor("abcabc", ["bca", "x"]))
+```
+
+```text
+Fibonacci word of 121393 letters: a 75025, ab 46368, aba 46368, abaab 28656, bab 17711, bb 0, baab 28656
+*** *** s***tered *** ***a***ue
+****
+a***bc
+```
+
+</Code>
+
+Masking uses the longest pattern that ends at each letter and a difference array to cover each match's letters, so overlapping matches ("aaaa" with "aa") and matches inside words ("scattered") are all covered in one pass.
+
+## <span class="sec-tag">Costs at a glance</span>Text once, patterns once
+
+| Method | Time for *k* patterns of total length *m* in a text of length *n* |
+|---|---|
+| Search for each pattern separately (KMP) | O(*k* · *n* + *m*) |
+| Rabin-Karp, all patterns one length | O(*n* + *m*) expected |
+| Aho-Corasick | O(*n* + *m* + matches), with O(*m*) trie nodes |
+| Aho-Corasick as a full automaton | the same, each letter one table lookup, O(*m* · alphabet) memory |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="Count every hit">
+
+Write `count_all(text, patterns)` returning the total number of occurrences of all patterns in `text`, overlaps included; if a pattern is listed twice, count it twice. It must handle a text of 200 000 letters and 4 000 patterns.
+
+```python
+def count_all(text, patterns):
+    total = 0
+    for p in patterns:
+        total += sum(1 for i in range(len(text)) if text.startswith(p, i))
+    return total
+```
+
+```python
+count_all("ushers", ["he", "she", "his", "hers"]) ==> 3
+count_all("aaaa", ["a", "aa", "aaa"]) ==> 9
+count_all("abc", ["d"]) ==> 0
+count_all("".join("acgt"[(i * i * 7 + i * 3 + 1) % 97 % 4] for i in range(200000)), ["".join("acgt"[(j * 31 + k * 7) % 11 % 4] for k in range(3 + j % 6)) for j in range(4000)]) ==> 2995844
+```
+
+<details>
+<summary>Solution</summary>
+
+Build the automaton with a count per node (patterns ending there, plus the count of its failure link, added in breadth-first order), then add the count of the current node after each letter. A pattern listed twice adds 2 at its node. The starter scans the whole text once per pattern.
+
+<Code title="Count every hit: solution">
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+#define MAXN 256
+static int go[MAXN][26], fail_[MAXN], cnt[MAXN], nodes;
+
+int main(void) {
+    const char* pats[4] = {"he", "she", "his", "hers"}; const char* text = "ushers";
+    memset(go, -1, sizeof(go));
+    nodes = 1;
+    for (int p = 0; p < 4; p++) {
+        int v = 0;
+        for (const char* c = pats[p]; *c; c++) { int k = *c - 'a'; if (go[v][k] < 0) go[v][k] = nodes++; v = go[v][k]; }
+        cnt[v]++;
+    }
+    int q[MAXN], head = 0, tail = 0;
+    for (int k = 0; k < 26; k++) if (go[0][k] >= 0) q[tail++] = go[0][k];
+    while (head < tail) {
+        int v = q[head++];
+        for (int k = 0; k < 26; k++) {
+            int u = go[v][k];
+            if (u < 0) continue;
+            int f = fail_[v];
+            while (f && go[f][k] < 0) f = fail_[f];
+            fail_[u] = (go[f][k] >= 0 && go[f][k] != u) ? go[f][k] : 0;
+            cnt[u] += cnt[fail_[u]];
+            q[tail++] = u;
+        }
+    }
+    long long total = 0;
+    int v = 0;
+    for (const char* c = text; *c; c++) {
+        int k = *c - 'a';
+        while (v && go[v][k] < 0) v = fail_[v];
+        v = go[v][k] >= 0 ? go[v][k] : 0;
+        total += cnt[v];
+    }
+    printf("%lld\n", total);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <map>
+#include <queue>
+#include <string>
+#include <vector>
+using namespace std;
+
+long long count_all(const string& text, const vector<string>& patterns) {
+    vector<map<char, int>> go{{}};
+    vector<int> fail{0};
+    vector<long long> cnt{0};
+    for (auto& p : patterns) {
+        int v = 0;
+        for (char c : p) {
+            if (!go[v].count(c)) { go.push_back({}); fail.push_back(0); cnt.push_back(0); go[v][c] = go.size() - 1; }
+            v = go[v][c];
+        }
+        cnt[v]++;
+    }
+    queue<int> q;
+    for (auto& [c, u] : go[0]) q.push(u);
+    while (!q.empty()) {
+        int v = q.front(); q.pop();
+        for (auto& [c, u] : go[v]) {
+            int f = fail[v];
+            while (f && !go[f].count(c)) f = fail[f];
+            auto it = go[f].find(c);
+            fail[u] = (it != go[f].end() && it->second != u) ? it->second : 0;
+            cnt[u] += cnt[fail[u]];
+            q.push(u);
+        }
+    }
+    long long total = 0;
+    int v = 0;
+    for (char c : text) {
+        while (v && !go[v].count(c)) v = fail[v];
+        auto it = go[v].find(c);
+        v = it != go[v].end() ? it->second : 0;
+        total += cnt[v];
+    }
+    return total;
+}
+
+int main() { printf("%lld\n", count_all("ushers", {"he", "she", "his", "hers"})); }
+```
+
+```python
+from collections import deque
+
+def count_all(text, patterns):
+    go, fail, cnt = [{}], [0], [0]
+    for p in patterns:
+        v = 0
+        for c in p:
+            if c not in go[v]:
+                go.append({})
+                fail.append(0)
+                cnt.append(0)
+                go[v][c] = len(go) - 1
+            v = go[v][c]
+        cnt[v] += 1
+    q = deque(go[0].values())
+    while q:
+        v = q.popleft()
+        for c, u in go[v].items():
+            f = fail[v]
+            while f and c not in go[f]:
+                f = fail[f]
+            g = go[f].get(c, 0)
+            fail[u] = g if g != u else 0
+            cnt[u] += cnt[fail[u]]
+            q.append(u)
+    total, v = 0, 0
+    for c in text:
+        while v and c not in go[v]:
+            v = fail[v]
+        v = go[v].get(c, 0)
+        total += cnt[v]
+    return total
+
+
+print(count_all("ushers", ["he", "she", "his", "hers"]))
+```
+
+```text
+3
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="Which words appear?">
+
+Write `which_appear(text, patterns)` returning, for each pattern, whether it occurs anywhere in `text`. It must handle a text of 100 000 letters and 3 000 patterns of 18 letters, most of which don't appear.
+
+```python
+def which_appear(text, patterns):
+    return [any(text.startswith(p, i) for i in range(len(text))) for p in patterns]
+```
+
+```python
+which_appear("ushers", ["he", "she", "his", "hers", "us", "x"]) ==> [True, True, False, True, True, False]
+which_appear("aaa", ["aaaa"]) ==> [False]
+T = "".join("ab"[bin(i * 2654435761 % 2**32).count("1") % 2] for i in range(100000))
+r = which_appear(T, [format((j * 7919) % (1 << 18), "018b").replace("0", "a").replace("1", "b") for j in range(3000)])
+sum(r) ==> 959
+r[:8] ==> [False, False, False, True, True, False, True, False]
+```
+
+<details>
+<summary>Solution</summary>
+
+Scan once with the automaton and mark every pattern found at each node and along its failure chain. To keep the work linear even with many matches, stop walking a chain at a node already visited: everything beyond it has been marked. The starter tries every starting position for each pattern, and on the absent ones it never stops early.
+
+<Code title="Which words appear?: solution">
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+#define MAXN 256
+static int go[MAXN][26], fail_[MAXN], endp[MAXN], seen[MAXN], nodes;
+
+int main(void) {
+    const char* pats[6] = {"he", "she", "his", "hers", "us", "x"}; const char* text = "ushers";
+    int found[6] = {0};
+    memset(go, -1, sizeof(go)); memset(endp, -1, sizeof(endp));
+    nodes = 1;
+    for (int p = 0; p < 6; p++) {
+        int v = 0;
+        for (const char* c = pats[p]; *c; c++) { int k = *c - 'a'; if (go[v][k] < 0) go[v][k] = nodes++; v = go[v][k]; }
+        endp[v] = p;
+    }
+    int q[MAXN], head = 0, tail = 0;
+    for (int k = 0; k < 26; k++) if (go[0][k] >= 0) q[tail++] = go[0][k];
+    while (head < tail) {
+        int v = q[head++];
+        for (int k = 0; k < 26; k++) {
+            int u = go[v][k];
+            if (u < 0) continue;
+            int f = fail_[v];
+            while (f && go[f][k] < 0) f = fail_[f];
+            fail_[u] = (go[f][k] >= 0 && go[f][k] != u) ? go[f][k] : 0;
+            q[tail++] = u;
+        }
+    }
+    int v = 0;
+    for (const char* c = text; *c; c++) {
+        int k = *c - 'a';
+        while (v && go[v][k] < 0) v = fail_[v];
+        v = go[v][k] >= 0 ? go[v][k] : 0;
+        for (int u = v; u && !seen[u]; u = fail_[u]) { seen[u] = 1; if (endp[u] >= 0) found[endp[u]] = 1; }
+    }
+    for (int p = 0; p < 6; p++) printf("%s%s", found[p] ? "True" : "False", p < 5 ? " " : "\n");
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <map>
+#include <queue>
+#include <string>
+#include <vector>
+using namespace std;
+
+vector<bool> which_appear(const string& text, const vector<string>& patterns) {
+    vector<map<char, int>> go{{}};
+    vector<int> fail{0};
+    vector<vector<int>> ends{{}};
+    for (size_t p = 0; p < patterns.size(); p++) {
+        int v = 0;
+        for (char c : patterns[p]) {
+            if (!go[v].count(c)) { go.push_back({}); fail.push_back(0); ends.push_back({}); go[v][c] = go.size() - 1; }
+            v = go[v][c];
+        }
+        ends[v].push_back(p);
+    }
+    queue<int> q;
+    for (auto& [c, u] : go[0]) q.push(u);
+    while (!q.empty()) {
+        int v = q.front(); q.pop();
+        for (auto& [c, u] : go[v]) {
+            int f = fail[v];
+            while (f && !go[f].count(c)) f = fail[f];
+            auto it = go[f].find(c);
+            fail[u] = (it != go[f].end() && it->second != u) ? it->second : 0;
+            q.push(u);
+        }
+    }
+    vector<bool> found(patterns.size()), seen(go.size());
+    int v = 0;
+    for (char c : text) {
+        while (v && !go[v].count(c)) v = fail[v];
+        auto it = go[v].find(c);
+        v = it != go[v].end() ? it->second : 0;
+        for (int u = v; u && !seen[u]; u = fail[u]) { seen[u] = true; for (int p : ends[u]) found[p] = true; }
+    }
+    return found;
+}
+
+int main() {
+    auto r = which_appear("ushers", {"he", "she", "his", "hers", "us", "x"});
+    for (size_t i = 0; i < r.size(); i++) printf("%s%s", r[i] ? "True" : "False", i + 1 < r.size() ? " " : "\n");
+}
+```
+
+```python
+from collections import deque
+
+def which_appear(text, patterns):
+    go, fail, ends = [{}], [0], [[]]
+    for idx, p in enumerate(patterns):
+        v = 0
+        for c in p:
+            if c not in go[v]:
+                go.append({})
+                fail.append(0)
+                ends.append([])
+                go[v][c] = len(go) - 1
+            v = go[v][c]
+        ends[v].append(idx)
+    q = deque(go[0].values())
+    while q:
+        v = q.popleft()
+        for c, u in go[v].items():
+            f = fail[v]
+            while f and c not in go[f]:
+                f = fail[f]
+            g = go[f].get(c, 0)
+            fail[u] = g if g != u else 0
+            q.append(u)
+    found, seen, v = [False] * len(patterns), [False] * len(go), 0
+    for c in text:
+        while v and c not in go[v]:
+            v = fail[v]
+        v = go[v].get(c, 0)
+        u = v
+        while u and not seen[u]:        # beyond a seen node, everything is already marked
+            seen[u] = True
+            for idx in ends[u]:
+                found[idx] = True
+            u = fail[u]
+    return found
+
+
+print(*which_appear("ushers", ["he", "she", "his", "hers", "us", "x"]))
+```
+
+```text
+True True False True True False
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Blot them out">
+
+Write `censor(text, words)` returning `text` with every letter that lies inside any occurrence of any word replaced by "*". It must handle a text of 200 000 letters and 4 000 words.
+
+```python
+def censor(text, words):
+    hide = [False] * len(text)
+    for w in words:
+        for i in range(len(text)):
+            if text.startswith(w, i):
+                for j in range(i, i + len(w)):
+                    hide[j] = True
+    return "".join("*" if h else c for h, c in zip(hide, text))
+```
+
+```python
+censor("the cat scattered the catalogue", ["cat", "the", "log"]) ==> "*** *** s***tered *** ***a***ue"
+censor("aaaa", ["aa"]) ==> "****"
+censor("abcabc", ["bca", "x"]) ==> "a***bc"
+censor("hello", []) ==> "hello"
+r = censor("".join("abc"[(i * i + 3 * i) % 7 % 3] for i in range(200000)), ["".join("abc"[(j * j + k) % 5 % 3] for k in range(2 + j % 9)) for j in range(4000)])
+r.count("*") ==> 142858
+r[:30] ==> "*****cc*****cc*****cc*****cc**"
+```
+
+<details>
+<summary>Solution</summary>
+
+At each letter, the longest word ending there covers every shorter one ending there, so only its length matters; precompute it per node along the failure chain while building. Mark each covered range in a difference array (+1 at its start, −1 after its end) and replace the letters where the running sum is positive. The starter checks every word at every position.
+
+<Code title="Blot them out: solution">
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+#define MAXN 256
+static int go[MAXN][26], fail_[MAXN], longest[MAXN], nodes;
+
+int main(void) {
+    const char* words[3] = {"cat", "the", "log"}; const char* text = "the cat scattered the catalogue";
+    int n = strlen(text), mark[64] = {0}, run = 0;
+    char out[64];
+    memset(go, -1, sizeof(go));
+    nodes = 1;
+    for (int w = 0; w < 3; w++) {
+        int v = 0, L = strlen(words[w]);
+        for (int i = 0; i < L; i++) { int k = words[w][i] - 'a'; if (go[v][k] < 0) go[v][k] = nodes++; v = go[v][k]; }
+        if (L > longest[v]) longest[v] = L;
+    }
+    int q[MAXN], head = 0, tail = 0;
+    for (int k = 0; k < 26; k++) if (go[0][k] >= 0) q[tail++] = go[0][k];
+    while (head < tail) {
+        int v = q[head++];
+        for (int k = 0; k < 26; k++) {
+            int u = go[v][k];
+            if (u < 0) continue;
+            int f = fail_[v];
+            while (f && go[f][k] < 0) f = fail_[f];
+            fail_[u] = (go[f][k] >= 0 && go[f][k] != u) ? go[f][k] : 0;
+            if (longest[fail_[u]] > longest[u]) longest[u] = longest[fail_[u]];
+            q[tail++] = u;
+        }
+    }
+    int v = 0;
+    for (int i = 0; i < n; i++) {
+        if (text[i] < 'a' || text[i] > 'z') { v = 0; continue; }
+        int k = text[i] - 'a';
+        while (v && go[v][k] < 0) v = fail_[v];
+        v = go[v][k] >= 0 ? go[v][k] : 0;
+        if (longest[v]) { mark[i - longest[v] + 1]++; mark[i + 1]--; }
+    }
+    for (int i = 0; i < n; i++) { run += mark[i]; out[i] = run > 0 ? '*' : text[i]; }
+    out[n] = 0;
+    printf("%s\n", out);
+    return 0;
+}
+```
+
+```cpp
+#include <algorithm>
+#include <cstdio>
+#include <map>
+#include <queue>
+#include <string>
+#include <vector>
+using namespace std;
+
+string censor(const string& text, const vector<string>& words) {
+    vector<map<char, int>> go{{}};
+    vector<int> fail{0};
+    vector<size_t> longest{0};
+    for (auto& w : words) {
+        int v = 0;
+        for (char c : w) {
+            if (!go[v].count(c)) { go.push_back({}); fail.push_back(0); longest.push_back(0); go[v][c] = go.size() - 1; }
+            v = go[v][c];
+        }
+        longest[v] = max(longest[v], w.size());
+    }
+    queue<int> q;
+    for (auto& [c, u] : go[0]) q.push(u);
+    while (!q.empty()) {
+        int v = q.front(); q.pop();
+        for (auto& [c, u] : go[v]) {
+            int f = fail[v];
+            while (f && !go[f].count(c)) f = fail[f];
+            auto it = go[f].find(c);
+            fail[u] = (it != go[f].end() && it->second != u) ? it->second : 0;
+            longest[u] = max(longest[u], longest[fail[u]]);
+            q.push(u);
+        }
+    }
+    int n = text.size(), v = 0, run = 0;
+    vector<int> mark(n + 1);
+    for (int i = 0; i < n; i++) {
+        while (v && !go[v].count(text[i])) v = fail[v];
+        auto it = go[v].find(text[i]);
+        v = it != go[v].end() ? it->second : 0;
+        if (longest[v]) { mark[i - longest[v] + 1]++; mark[i + 1]--; }
+    }
+    string out = text;
+    for (int i = 0; i < n; i++) { run += mark[i]; if (run > 0) out[i] = '*'; }
+    return out;
+}
+
+int main() { printf("%s\n", censor("the cat scattered the catalogue", {"cat", "the", "log"}).c_str()); }
+```
+
+```python
+from collections import deque
+
+def censor(text, words):
+    go, fail, longest = [{}], [0], [0]
+    for w in words:
+        v = 0
+        for c in w:
+            if c not in go[v]:
+                go.append({})
+                fail.append(0)
+                longest.append(0)
+                go[v][c] = len(go) - 1
+            v = go[v][c]
+        longest[v] = max(longest[v], len(w))
+    q = deque(go[0].values())
+    while q:
+        v = q.popleft()
+        for c, u in go[v].items():
+            f = fail[v]
+            while f and c not in go[f]:
+                f = fail[f]
+            g = go[f].get(c, 0)
+            fail[u] = g if g != u else 0
+            longest[u] = max(longest[u], longest[fail[u]])   # longest word ending here or down the chain
+            q.append(u)
+    mark, v = [0] * (len(text) + 1), 0
+    for i, c in enumerate(text):
+        while v and c not in go[v]:
+            v = fail[v]
+        v = go[v].get(c, 0)
+        if longest[v]:
+            mark[i - longest[v] + 1] += 1
+            mark[i + 1] -= 1
+    out, run = [], 0
+    for i, c in enumerate(text):
+        run += mark[i]
+        out.append("*" if run > 0 else c)
+    return "".join(out)
+
+
+print(censor("the cat scattered the catalogue", ["cat", "the", "log"]))
+```
+
+```text
+*** *** s***tered *** ***a***ue
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'A node\'s failure link points to', o:['its parent','the longest proper suffix of its string that is also a node of the trie','the root always','the next pattern'], a:1, w:'Where the search can continue without losing any match.'},
+{q:'Why are failure links built breadth-first?', o:['To save memory','A node\'s link depends on its parent\'s link, which must be done first','For sorting','It is random'], a:1, w:'Shorter strings are finished before longer ones.'},
+{q:'At node "she" (with patterns he and she), which patterns end here?', o:['she only','she and he, via the failure link','he only','none'], a:1, w:'"he" is a suffix of "she".'},
+{q:'Aho-Corasick finds k patterns of total length m in a text of length n in', o:['O(k·n)','O(n + m + number of matches)','O(n·m)','O(n log k)'], a:1, w:'One pass, plus building the trie, plus reporting.'},
+{q:'Aho-Corasick generalises which single-pattern algorithm?', o:['Rabin-Karp','KMP','Boyer-Moore','Manacher'], a:1, w:'Failure links are the prefix function on a trie.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Output links.** Walking the whole failure chain at every letter can be slow when few nodes on it end a pattern. What shortcut fixes this?
+
+<details>
+<summary>Answer</summary>
+
+Give each node a dictionary (output) link: the nearest node along its failure chain that ends a pattern. Build it with the failure links (`out[u] = fail[u]` if that ends a pattern, else `out[fail[u]]`). Reporting then jumps straight from one match to the next, costing O(1) per match.
+
+</details>
+
+**2. Avoiding every pattern.** How many strings of length *L* over an alphabet contain none of a set of forbidden words?
+
+<details>
+<summary>Answer</summary>
+
+Build the automaton, drop every node where a forbidden word ends (directly or along its failure chain), and count walks of length *L* from the root in the remaining full automaton with dynamic programming: `ways[step + 1][next] += ways[step][v]` over all letters. With a large *L*, raise the transition matrix to the *L*-th power instead.
+
+</details>
+
+**3. One pattern.** What does Aho-Corasick become when there is only one pattern?
+
+<details>
+<summary>Answer</summary>
+
+The trie is a single chain, and the failure link of the node at depth *i* + 1 is the node at depth π[*i*]: exactly KMP with its prefix function.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+That completes the strings line. The last line, Practice, pulls everything together: the patterns that come up in interviews, how to choose a data structure for a job, design problems, two mixed practice sets and two capstone projects.

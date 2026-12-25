@@ -1,0 +1,847 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Rabin-Karp and rolling hashes"
+module: k3
+meta: about 50 minutes · 2 programs · 3 challenges · 5 quiz questions
+lede: "Comparing two strings letter by letter costs their length. A hash turns a string into a single number, so comparing two hashes costs O(1). A polynomial hash can also be rolled: the hash of the next window of a text comes from the previous one with one subtraction, one multiplication and one addition. That gives Rabin-Karp matching, and with prefix hashes, the hash of any substring in O(1), which answers 'are these two pieces equal?', finds the longest repeated substring with a binary search, and checks palindromes. The price is a small chance of collisions, which you either verify or make negligible."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>Strings as numbers
+
+<Fig name="k3-rolling" wide caption="Read a window's letters as the digits of a number in base B. Sliding the window drops the highest digit, shifts the rest and appends a new last digit, which takes three arithmetic steps whatever the window's length." />
+
+Three ideas carry this stop:
+
+1. **A polynomial hash.** h(*s*) = *s*₀·B^(m−1) + *s*₁·B^(m−2) + … + *s*ₘ₋₁, all modulo a large prime *M*. Equal strings always have equal hashes; different strings collide with probability about 1/*M* for a well-chosen base.
+2. **Rolling.** h(next window) = (h − *s*ᵢ·B^(m−1))·B + *s*ᵢ₊ₘ (mod *M*). Rabin-Karp compares the pattern's hash with every window's in O(*n*) total, and checks the letters only when the hashes agree.
+3. **Prefix hashes give any substring.** Store H[*i*] = hash of the first *i* letters and the powers of B. Then hash(*s*[*a*..*a*+*L*−1]) = H[*a*+*L*] − H[*a*]·B^*L* (mod *M*), in O(1) after O(*n*) setup.
+
+## <span class="sec-tag">The idea</span>Matching, then substring questions
+
+```text
+rabin_karp(t, p):   hp = hash(p);  h = hash(t[0..m−1]);  pw = B^(m−1) mod M
+                    for i in 0 .. n−m:
+                        if h == hp and t[i..i+m−1] == p:  report i          # verify, so collisions can't lie
+                        if i + m < n:  h = ((h − t[i]·pw)·B + t[i+m]) mod M
+```
+
+### Collisions, and how to live with them
+
+With *M* near 10⁹, two different windows collide about once per billion comparisons, so verifying each hit costs almost nothing. When you can't verify (comparing pieces by hash alone, as below), use two independent moduli and compare both hashes: about one collision per 10¹⁸. One warning: a fixed, published base and modulus can be attacked with strings built to collide, so code that faces untrusted input should pick its base at random when it starts.
+
+### Longest repeated substring
+
+If a substring of length *L* occurs twice, so does one of every shorter length. So binary search on *L*: for a given *L*, put the hashes of all *n* − *L* + 1 windows in a hash table and look for a repeat. That is O(*n* log *n*) expected time. The suffix arrays of two stops on solve it exactly in the same time.
+
+<Callout kind="core" title="Where rolling hashes are used">
+The `rsync` tool finds matching blocks between two copies of a file with a rolling checksum, and backup and deduplication systems cut files into chunks where a rolling hash hits a chosen value, so an insertion only changes nearby chunks. Plagiarism detectors compare hashes of every k-letter window of two documents.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Hits, misses and a collision
+
+<Viz kind="rolling" args="thecatsatonthemat ; the" caption="With a deliberately tiny modulus of 23, most windows are skipped on their hash alone, the two real matches are confirmed, and one window collides with the pattern's hash and is caught by the letter check. Try abracadabraabra ; abra." />
+
+## <span class="sec-tag">The code</span>Matching, then pieces of a string
+
+<Code title="1. Rabin-Karp, and what a small modulus costs">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define B 131
+static unsigned long long rs = 12345;
+long long rnd(long long n) { rs = rs * 6364136223846793005ULL + 1442695040888963407ULL; return (long long)((rs >> 33) % (unsigned long long)n); }
+
+// returns the number of matches; first[] gets up to 3 positions; *hits counts equal hashes
+int rabin_karp(const char* t, int n, const char* p, int m, long long mod, int* first, int* hits) {
+    long long hp = 0, ht = 0, pw = 1;
+    for (int i = 0; i < m - 1; i++) pw = pw * B % mod;
+    for (int i = 0; i < m; i++) { hp = (hp * B + (unsigned char)p[i]) % mod; ht = (ht * B + (unsigned char)t[i]) % mod; }
+    int found = 0;
+    *hits = 0;
+    for (int i = 0; i + m <= n; i++) {
+        if (ht == hp) {
+            (*hits)++;
+            if (memcmp(t + i, p, m) == 0) { if (found < 3) first[found] = i; found++; }
+        }
+        if (i + m < n) ht = ((ht - (unsigned char)t[i] * pw % mod + mod) % mod * B + (unsigned char)t[i + m]) % mod;
+    }
+    return found;
+}
+
+int main(void) {
+    int first[3], hits;
+    int c = rabin_karp("abababcababa", 12, "aba", 3, 1000000007, first, &hits);
+    int all[8], k = 0;
+    // list every match of the small example
+    {
+        const char* t = "abababcababa";
+        for (int i = 0; i + 3 <= 12; i++) if (memcmp(t + i, "aba", 3) == 0) all[k++] = i;
+    }
+    printf("aba in abababcababa:");
+    for (int i = 0; i < k; i++) printf(" %d", all[i]);
+    printf(" (%d hash hits, %d matches)\n", hits, c);
+
+    int n = 200000;
+    char* s = malloc(n + 1);
+    for (int i = 0; i < n; i++) s[i] = "acgt"[rnd(4)];
+    s[n] = 0;
+    char p[13];
+    memcpy(p, s + 1000, 12); p[12] = 0;
+    printf("200000 random DNA letters, pattern %s:", p);
+    long long mods[3] = {1000000007, 1009, 97};
+    for (int j = 0; j < 3; j++) {
+        int f = rabin_karp(s, n, p, 12, mods[j], first, &hits);
+        printf(" modulo %lld, %d match%s and %d collision%s%s", mods[j], f, f == 1 ? "" : "es", hits - f, hits - f == 1 ? "" : "s", j < 2 ? ";" : "\n");
+    }
+    free(s);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdint>
+#include <cstdio>
+#include <string>
+#include <vector>
+using namespace std;
+
+const long long B = 131;
+uint64_t rs = 12345;
+long long rnd(long long n) { rs = rs * 6364136223846793005ULL + 1442695040888963407ULL; return (long long)((rs >> 33) % (uint64_t)n); }
+
+vector<int> rabin_karp(const string& t, const string& p, long long mod, int& hits) {
+    int n = t.size(), m = p.size();
+    long long hp = 0, ht = 0, pw = 1;
+    for (int i = 0; i < m - 1; i++) pw = pw * B % mod;
+    for (int i = 0; i < m; i++) { hp = (hp * B + (unsigned char)p[i]) % mod; ht = (ht * B + (unsigned char)t[i]) % mod; }
+    vector<int> found;
+    hits = 0;
+    for (int i = 0; i + m <= n; i++) {
+        if (ht == hp) { hits++; if (t.compare(i, m, p) == 0) found.push_back(i); }
+        if (i + m < n) ht = ((ht - (unsigned char)t[i] * pw % mod + mod) % mod * B + (unsigned char)t[i + m]) % mod;
+    }
+    return found;
+}
+
+int main() {
+    int hits;
+    auto f = rabin_karp("abababcababa", "aba", 1000000007, hits);
+    printf("aba in abababcababa:");
+    for (int v : f) printf(" %d", v);
+    printf(" (%d hash hits, %zu matches)\n", hits, f.size());
+
+    string s;
+    for (int i = 0; i < 200000; i++) s += "acgt"[rnd(4)];
+    string p = s.substr(1000, 12);
+    printf("200000 random DNA letters, pattern %s:", p.c_str());
+    vector<long long> mods = {1000000007, 1009, 97};
+    for (size_t j = 0; j < mods.size(); j++) {
+        int k = rabin_karp(s, p, mods[j], hits).size();
+        printf(" modulo %lld, %d match%s and %d collision%s%s", mods[j], k, k == 1 ? "" : "es", hits - k, hits - k == 1 ? "" : "s", j + 1 < mods.size() ? ";" : "\n");
+    }
+}
+```
+
+```python
+B = 131
+
+x = 12345
+def rnd(n):
+    global x
+    x = (x * 6364136223846793005 + 1442695040888963407) & ((1 << 64) - 1)
+    return (x >> 33) % n
+
+
+def rabin_karp(t, p, mod):              # (match positions, hash hits)
+    n, m = len(t), len(p)
+    pw = pow(B, m - 1, mod)
+    hp = ht = 0
+    for i in range(m):
+        hp = (hp * B + ord(p[i])) % mod
+        ht = (ht * B + ord(t[i])) % mod
+    found, hits = [], 0
+    for i in range(n - m + 1):
+        if ht == hp:
+            hits += 1
+            if t[i:i + m] == p:         # check the letters: equal hashes only suggest a match
+                found.append(i)
+        if i + m < n:
+            ht = ((ht - ord(t[i]) * pw) * B + ord(t[i + m])) % mod
+    return found, hits
+
+
+f, hits = rabin_karp("abababcababa", "aba", 1000000007)
+print("aba in abababcababa:", *f, f"({hits} hash hits, {len(f)} matches)")
+
+s = "".join("acgt"[rnd(4)] for _ in range(200000))
+p = s[1000:1012]
+parts = []
+for mod in [1000000007, 1009, 97]:
+    f, hits = rabin_karp(s, p, mod)
+    k, c = len(f), hits - len(f)
+    parts.append(f"modulo {mod}, {k} match{'' if k == 1 else 'es'} and {c} collision{'' if c == 1 else 's'}")
+print(f"200000 random DNA letters, pattern {p}:", "; ".join(parts))
+```
+
+```text
+aba in abababcababa: 0 2 7 9 (4 hash hits, 4 matches)
+200000 random DNA letters, pattern tgagttggctgt: modulo 1000000007, 1 match and 0 collisions; modulo 1009, 1 match and 182 collisions; modulo 97, 1 match and 2074 collisions
+```
+
+</Code>
+
+Each modulus finds the one real match. The small ones also report about one false hit per *M* windows (200 000/1 009 ≈ 198, 200 000/97 ≈ 2 062), which the letter check throws away; with *M* near 10⁹ there are none.
+
+<Code title="2. Prefix hashes: repeats and equal pieces">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define B 131
+#define M1 1000000007LL
+#define M2 998244353LL
+static unsigned long long rs = 12345;
+long long rnd(long long n) { rs = rs * 6364136223846793005ULL + 1442695040888963407ULL; return (long long)((rs >> 33) % (unsigned long long)n); }
+
+static long long *h1, *h2, *p1, *p2;
+void build(const char* t, int n) {
+    h1 = malloc((n + 1) * 8); h2 = malloc((n + 1) * 8); p1 = malloc((n + 1) * 8); p2 = malloc((n + 1) * 8);
+    h1[0] = h2[0] = 0; p1[0] = p2[0] = 1;
+    for (int i = 0; i < n; i++) {
+        h1[i + 1] = (h1[i] * B + (unsigned char)t[i]) % M1; h2[i + 1] = (h2[i] * B + (unsigned char)t[i]) % M2;
+        p1[i + 1] = p1[i] * B % M1; p2[i + 1] = p2[i] * B % M2;
+    }
+}
+void release(void) { free(h1); free(h2); free(p1); free(p2); }
+long long get1(int a, int L) { return ((h1[a + L] - h1[a] * p1[L]) % M1 + M1) % M1; }
+long long get2(int a, int L) { return ((h2[a + L] - h2[a] * p2[L]) % M2 + M2) % M2; }
+
+typedef struct { long long a, b; int at; } Win;
+int cmp(const void* x, const void* y) {
+    const Win *u = x, *v = y;
+    if (u->a != v->a) return u->a < v->a ? -1 : 1;
+    if (u->b != v->b) return u->b < v->b ? -1 : 1;
+    return u->at - v->at;
+}
+
+// is there a repeat of length L? if so, *first and *second get the earliest repeat and its first copy
+int repeat(int n, int L, int* first, int* second) {
+    int cnt = n - L + 1, best = -1;
+    Win* w = malloc(cnt * sizeof(Win));
+    for (int i = 0; i < cnt; i++) { w[i].a = get1(i, L); w[i].b = get2(i, L); w[i].at = i; }
+    qsort(w, cnt, sizeof(Win), cmp);
+    for (int i = 0; i < cnt; ) {
+        int j = i;
+        while (j < cnt && w[j].a == w[i].a && w[j].b == w[i].b) j++;
+        if (j - i >= 2 && (best < 0 || w[i + 1].at < best)) { best = w[i + 1].at; *first = w[i].at; *second = best; }
+        i = j;
+    }
+    free(w);
+    return best >= 0;
+}
+
+int longest_repeat(const char* t, int* a, int* b) {
+    int n = strlen(t), lo = 0, hi = n - 1, x, y;
+    *a = *b = 0;
+    build(t, n);
+    while (lo < hi) {
+        int mid = (lo + hi + 1) / 2;
+        if (repeat(n, mid, &x, &y)) { lo = mid; *a = x; *b = y; } else hi = mid - 1;
+    }
+    release();
+    return lo;
+}
+
+int main(void) {
+    const char* words[4] = {"banana", "abcd", "aaaaa", "mississippi"};
+    printf("longest repeated substring:");
+    for (int i = 0; i < 4; i++) {
+        int a, b, L = longest_repeat(words[i], &a, &b);
+        if (L) printf(" %s %.*s (at %d and %d)%s", words[i], L, words[i] + a, a, b, i < 3 ? "," : "\n");
+        else printf(" %s none%s", words[i], i < 3 ? "," : "\n");
+    }
+    char* s = malloc(50001);
+    for (int i = 0; i < 50000; i++) s[i] = "ab"[rnd(2)];
+    s[50000] = 0;
+    int a, b, L = longest_repeat(s, &a, &b);
+    printf("50000 random letters a and b: the longest repeat has length %d, at %d and %d\n", L, a, b);
+
+    char* f = malloc(300000); char* g = malloc(300000); char* tmp = malloc(300000);
+    strcpy(f, "a"); strcpy(g, "ab");
+    while (strlen(g) < 100000) { strcpy(tmp, g); strcat(tmp, f); strcpy(f, g); strcpy(g, tmp); }
+    build(g, strlen(g));
+    int equal = 0;
+    for (long long i = 0; i < 100000; i++) {
+        int x = (int)(i * 7919 % 60000), y = (int)(i * 104729 % 60000), len = (int)(1 + i * 31 % 5000);
+        if (get1(x, len) == get1(y, len) && get2(x, len) == get2(y, len)) equal++;
+    }
+    printf("Fibonacci word, 100000 pairs of pieces compared by hash: %d equal\n", equal);
+    release(); free(s); free(f); free(g); free(tmp);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdint>
+#include <cstdio>
+#include <map>
+#include <string>
+#include <utility>
+#include <vector>
+using namespace std;
+
+const long long B = 131, M1 = 1000000007, M2 = 998244353;
+uint64_t rs = 12345;
+long long rnd(long long n) { rs = rs * 6364136223846793005ULL + 1442695040888963407ULL; return (long long)((rs >> 33) % (uint64_t)n); }
+
+struct Hashes {
+    vector<long long> h1, h2, p1, p2;
+    Hashes(const string& t) : h1(t.size() + 1), h2(t.size() + 1), p1(t.size() + 1, 1), p2(t.size() + 1, 1) {
+        for (size_t i = 0; i < t.size(); i++) {
+            h1[i + 1] = (h1[i] * B + (unsigned char)t[i]) % M1; h2[i + 1] = (h2[i] * B + (unsigned char)t[i]) % M2;
+            p1[i + 1] = p1[i] * B % M1; p2[i + 1] = p2[i] * B % M2;
+        }
+    }
+    pair<long long, long long> get(int a, int L) const {
+        return {((h1[a + L] - h1[a] * p1[L]) % M1 + M1) % M1, ((h2[a + L] - h2[a] * p2[L]) % M2 + M2) % M2};
+    }
+};
+
+// (length, first copy, earliest second copy)
+tuple<int, int, int> longest_repeat(const string& t) {
+    Hashes h(t);
+    int lo = 0, hi = t.size() - 1, a = 0, b = 0;
+    while (lo < hi) {
+        int mid = (lo + hi + 1) / 2;
+        map<pair<long long, long long>, int> seen;
+        bool found = false;
+        for (int i = 0; i + mid <= (int)t.size(); i++) {
+            auto k = h.get(i, mid);
+            auto it = seen.find(k);
+            if (it != seen.end()) { found = true; a = it->second; b = i; break; }
+            seen[k] = i;
+        }
+        if (found) lo = mid; else hi = mid - 1;
+    }
+    return {lo, a, b};
+}
+
+int main() {
+    vector<string> words = {"banana", "abcd", "aaaaa", "mississippi"};
+    printf("longest repeated substring:");
+    for (size_t i = 0; i < words.size(); i++) {
+        auto [L, a, b] = longest_repeat(words[i]);
+        if (L) printf(" %s %s (at %d and %d)%s", words[i].c_str(), words[i].substr(a, L).c_str(), a, b, i + 1 < words.size() ? "," : "\n");
+        else printf(" %s none%s", words[i].c_str(), i + 1 < words.size() ? "," : "\n");
+    }
+    string s;
+    for (int i = 0; i < 50000; i++) s += "ab"[rnd(2)];
+    auto [L, a, b] = longest_repeat(s);
+    printf("50000 random letters a and b: the longest repeat has length %d, at %d and %d\n", L, a, b);
+
+    string f = "a", g = "ab";
+    while (g.size() < 100000) { string n = g + f; f = g; g = n; }
+    Hashes h(g);
+    int equal = 0;
+    for (long long i = 0; i < 100000; i++) {
+        int x = i * 7919 % 60000, y = i * 104729 % 60000, len = 1 + i * 31 % 5000;
+        equal += h.get(x, len) == h.get(y, len);
+    }
+    printf("Fibonacci word, 100000 pairs of pieces compared by hash: %d equal\n", equal);
+}
+```
+
+```python
+B, M1, M2 = 131, 1000000007, 998244353
+
+x = 12345
+def rnd(n):
+    global x
+    x = (x * 6364136223846793005 + 1442695040888963407) & ((1 << 64) - 1)
+    return (x >> 33) % n
+
+
+class Hashes:                           # two moduli: a collision would need both to agree
+    def __init__(self, t):
+        n = len(t)
+        self.h1, self.h2 = [0] * (n + 1), [0] * (n + 1)
+        self.p1, self.p2 = [1] * (n + 1), [1] * (n + 1)
+        for i, c in enumerate(t):
+            self.h1[i + 1] = (self.h1[i] * B + ord(c)) % M1
+            self.h2[i + 1] = (self.h2[i] * B + ord(c)) % M2
+            self.p1[i + 1] = self.p1[i] * B % M1
+            self.p2[i + 1] = self.p2[i] * B % M2
+
+    def get(self, a, L):                # hash of t[a .. a+L-1] in O(1)
+        return ((self.h1[a + L] - self.h1[a] * self.p1[L]) % M1,
+                (self.h2[a + L] - self.h2[a] * self.p2[L]) % M2)
+
+
+def longest_repeat(t):                  # (length, first copy, earliest second copy)
+    h = Hashes(t)
+    lo, hi, best = 0, len(t) - 1, (0, 0)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        seen, found = {}, None
+        for a in range(len(t) - mid + 1):
+            k = h.get(a, mid)
+            if k in seen:
+                found = (seen[k], a)
+                break
+            seen[k] = a
+        if found:
+            lo, best = mid, found
+        else:
+            hi = mid - 1
+    return lo, best[0], best[1]
+
+
+parts = []
+for w in ["banana", "abcd", "aaaaa", "mississippi"]:
+    L, a, b = longest_repeat(w)
+    parts.append(f"{w} {w[a:a + L]} (at {a} and {b})" if L else f"{w} none")
+print("longest repeated substring:", ", ".join(parts))
+s = "".join("ab"[rnd(2)] for _ in range(50000))
+L, a, b = longest_repeat(s)
+print(f"50000 random letters a and b: the longest repeat has length {L}, at {a} and {b}")
+
+f, g = "a", "ab"
+while len(g) < 100000:
+    f, g = g, g + f
+h = Hashes(g)
+equal = sum(h.get(i * 7919 % 60000, 1 + i * 31 % 5000) == h.get(i * 104729 % 60000, 1 + i * 31 % 5000) for i in range(100000))
+print(f"Fibonacci word, 100000 pairs of pieces compared by hash: {equal} equal")
+```
+
+```text
+longest repeated substring: banana ana (at 1 and 3), abcd none, aaaaa aaaa (at 0 and 1), mississippi issi (at 1 and 4)
+50000 random letters a and b: the longest repeat has length 28, at 42566 and 44850
+Fibonacci word, 100000 pairs of pieces compared by hash: 228 equal
+```
+
+</Code>
+
+In 50 000 random letters the longest repeat is 28 letters long, close to the 2 log₂ 50 000 ≈ 31 that random strings are expected to have. The hash comparisons of pieces up to 5 000 letters long each took O(1); comparing them letter by letter could have taken 5 000 steps each.
+
+## <span class="sec-tag">Costs at a glance</span>O(1) comparisons, with fine print
+
+| Task | With hashing | Without |
+|---|---|---|
+| Find *p* in *t* | O(*n* + *m*) expected (O(*n* · *m*) if every window collides) | O(*n* · *m*) naive, O(*n* + *m*) KMP |
+| Compare two substrings | O(1) after O(*n*) setup | O(length) |
+| Longest repeated substring | O(*n* log *n*) expected | O(*n*²) or worse |
+| Palindrome check of *s*[*l*..*r*] | O(1) with forward and backward hashes | O(length) |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="Count the matches">
+
+Write `count_matches(text, pattern)` returning how many times `pattern` occurs in `text`, overlaps included. It must handle texts of 300 000 letters and patterns of 100 000.
+
+```python
+def count_matches(text, pattern):
+    m, count = len(pattern), 0
+    for i in range(len(text) - m + 1):
+        j = 0
+        while j < m and text[i + j] == pattern[j]:
+            j += 1
+        if j == m:
+            count += 1
+    return count
+```
+
+```python
+count_matches("abababcababa", "aba") ==> 4
+count_matches("aaaa", "b") ==> 0
+count_matches("abc", "abcd") ==> 0
+count_matches("a" * 300000, "a" * 100000) ==> 200001
+count_matches("ab" * 150000, "ab" * 1000) ==> 149001
+```
+
+<details>
+<summary>Solution</summary>
+
+Roll the window hash across the text and confirm each hash hit by comparing the letters (a slice comparison here, which costs O(*m*) per real match). On the fourth test every window is a real match, so the work is mostly those confirmations. The starter compares up to 100 000 letters in Python at each of 200 001 starts.
+
+<Code title="Count the matches: solution">
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+int main(void) {
+    const char* t = "abababcababa"; const char* p = "aba";
+    const long long B = 131, MOD = 1000000007;
+    int n = strlen(t), m = strlen(p), count = 0;
+    long long hp = 0, ht = 0, pw = 1;
+    for (int i = 0; i < m - 1; i++) pw = pw * B % MOD;
+    for (int i = 0; i < m; i++) { hp = (hp * B + p[i]) % MOD; ht = (ht * B + t[i]) % MOD; }
+    for (int i = 0; i + m <= n; i++) {
+        if (ht == hp && memcmp(t + i, p, m) == 0) count++;
+        if (i + m < n) ht = ((ht - t[i] * pw % MOD + MOD) % MOD * B + t[i + m]) % MOD;
+    }
+    printf("%d\n", count);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <string>
+using namespace std;
+
+int count_matches(const string& t, const string& p) {
+    const long long B = 131, MOD = 1000000007;
+    int n = t.size(), m = p.size(), count = 0;
+    if (m == 0 || m > n) return 0;
+    long long hp = 0, ht = 0, pw = 1;
+    for (int i = 0; i < m - 1; i++) pw = pw * B % MOD;
+    for (int i = 0; i < m; i++) { hp = (hp * B + p[i]) % MOD; ht = (ht * B + t[i]) % MOD; }
+    for (int i = 0; i + m <= n; i++) {
+        if (ht == hp && t.compare(i, m, p) == 0) count++;
+        if (i + m < n) ht = ((ht - t[i] * pw % MOD + MOD) % MOD * B + t[i + m]) % MOD;
+    }
+    return count;
+}
+
+int main() { printf("%d\n", count_matches("abababcababa", "aba")); }
+```
+
+```python
+def count_matches(text, pattern):
+    B, MOD = 131, 1000000007
+    n, m = len(text), len(pattern)
+    if m == 0 or m > n:
+        return 0
+    pw = pow(B, m - 1, MOD)
+    hp = ht = 0
+    for i in range(m):
+        hp = (hp * B + ord(pattern[i])) % MOD
+        ht = (ht * B + ord(text[i])) % MOD
+    count = 0
+    for i in range(n - m + 1):
+        if ht == hp and text[i:i + m] == pattern:
+            count += 1
+        if i + m < n:
+            ht = ((ht - ord(text[i]) * pw) * B + ord(text[i + m])) % MOD
+    return count
+
+
+print(count_matches("abababcababa", "aba"))
+```
+
+```text
+4
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="The longest repeat">
+
+Write `longest_repeat(s)` returning the length of the longest substring that occurs at least twice in `s` (the two copies may overlap), or 0 if no letter repeats. It must handle strings of 50 000 letters.
+
+```python
+def longest_repeat(s):
+    for L in range(len(s) - 1, 0, -1):
+        seen = set()
+        for i in range(len(s) - L + 1):
+            piece = s[i:i + L]
+            if piece in seen:
+                return L
+            seen.add(piece)
+    return 0
+```
+
+```python
+longest_repeat("banana") ==> 3
+longest_repeat("abcd") ==> 0
+longest_repeat("aaaaa") ==> 4
+longest_repeat("mississippi") ==> 4
+longest_repeat("".join("ab"[bin(i * 2654435761 % 2**32).count("1") % 2] for i in range(50000))) ==> 28
+```
+
+<details>
+<summary>Solution</summary>
+
+Binary search on the length: a repeat of length *L* implies one of every shorter length. For each candidate length, look for two equal window hashes, using two moduli so a collision is practically impossible. The starter tries every length from the longest down, slicing every window each time.
+
+<Code title="The longest repeat: solution">
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+int has_repeat(const char* s, int n, int L) {      // brute-force check, fine for short words
+    for (int i = 0; i + L <= n; i++)
+        for (int j = i + 1; j + L <= n; j++)
+            if (memcmp(s + i, s + j, L) == 0) return 1;
+    return 0;
+}
+
+int longest_repeat(const char* s) {
+    int n = strlen(s), lo = 0, hi = n - 1;
+    while (lo < hi) { int mid = (lo + hi + 1) / 2; if (has_repeat(s, n, mid)) lo = mid; else hi = mid - 1; }
+    return lo;
+}
+
+int main(void) {
+    const char* w[4] = {"banana", "abcd", "aaaaa", "mississippi"};
+    for (int i = 0; i < 4; i++) printf("%d%s", longest_repeat(w[i]), i < 3 ? " " : "\n");
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <set>
+#include <string>
+#include <utility>
+#include <vector>
+using namespace std;
+
+int longest_repeat(const string& s) {
+    const long long B = 131, M1 = 1000000007, M2 = 998244353;
+    int n = s.size();
+    vector<long long> h1(n + 1), h2(n + 1), p1(n + 1, 1), p2(n + 1, 1);
+    for (int i = 0; i < n; i++) {
+        h1[i + 1] = (h1[i] * B + s[i]) % M1; h2[i + 1] = (h2[i] * B + s[i]) % M2;
+        p1[i + 1] = p1[i] * B % M1; p2[i + 1] = p2[i] * B % M2;
+    }
+    auto get = [&](int a, int L) { return make_pair(((h1[a + L] - h1[a] * p1[L]) % M1 + M1) % M1, ((h2[a + L] - h2[a] * p2[L]) % M2 + M2) % M2); };
+    int lo = 0, hi = n - 1;
+    while (lo < hi) {
+        int mid = (lo + hi + 1) / 2;
+        set<pair<long long, long long>> seen;
+        bool found = false;
+        for (int i = 0; i + mid <= n && !found; i++) found = !seen.insert(get(i, mid)).second;
+        if (found) lo = mid; else hi = mid - 1;
+    }
+    return lo;
+}
+
+int main() {
+    for (string w : {"banana", "abcd", "aaaaa", "mississippi"}) printf("%d ", longest_repeat(w));
+    printf("\n");
+}
+```
+
+```python
+def longest_repeat(s):
+    B, M1, M2 = 131, 1000000007, 998244353
+    n = len(s)
+    h1, h2, p1, p2 = [0] * (n + 1), [0] * (n + 1), [1] * (n + 1), [1] * (n + 1)
+    for i, c in enumerate(s):
+        h1[i + 1] = (h1[i] * B + ord(c)) % M1
+        h2[i + 1] = (h2[i] * B + ord(c)) % M2
+        p1[i + 1] = p1[i] * B % M1
+        p2[i + 1] = p2[i] * B % M2
+
+    def repeats(L):
+        seen = set()
+        for a in range(n - L + 1):
+            k = ((h1[a + L] - h1[a] * p1[L]) % M1, (h2[a + L] - h2[a] * p2[L]) % M2)
+            if k in seen:
+                return True
+            seen.add(k)
+        return False
+
+    lo, hi = 0, n - 1
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if repeats(mid):
+            lo = mid
+        else:
+            hi = mid - 1
+    return lo
+
+
+print(*[longest_repeat(w) for w in ["banana", "abcd", "aaaaa", "mississippi"]], "")
+```
+
+```text
+3 0 4 4 
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Palindrome questions">
+
+Write `palindromes(s, queries)`: for each `(l, r)`, return whether `s[l..r]` (both ends included) reads the same backwards. It must handle a string of 200 001 letters and 100 000 questions about long pieces.
+
+```python
+def palindromes(s, queries):
+    out = []
+    for l, r in queries:
+        out.append(all(s[l + k] == s[r - k] for k in range((r - l + 1) // 2)))
+    return out
+```
+
+```python
+palindromes("abacabad", [(0, 6), (0, 7), (1, 3), (4, 4), (2, 4)]) ==> [True, False, False, True, True]
+palindromes("ab", [(0, 1), (1, 1)]) ==> [False, True]
+s = "ab" * 50000 + "c" + ("ab" * 50000)[::-1]
+r = palindromes(s, [((i * 7919) % 100000, 200000 - (i * 7919) % 100000 - i % 2) for i in range(100000)])
+sum(r) ==> 50000
+r[:4] ==> [True, False, True, False]
+r2 = palindromes(s, [((i * 7919) % 199000, (i * 7919) % 199000 + i % 1000) for i in range(100000)])
+sum(r2) ==> 49869
+```
+
+<details>
+<summary>Solution</summary>
+
+Build prefix hashes of *s* and of reverse(*s*). The piece *s*[*l*..*r*] read backwards is the piece of reverse(*s*) starting at *n* − 1 − *r*, so compare the two hashes, using two moduli. Each question is then O(1). The starter compares letter by letter, and half of the first batch are palindromes about 100 000 letters long.
+
+<Code title="Palindrome questions: solution">
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+int main(void) {
+    const char* s = "abacabad";
+    const long long B = 131, M = 1000000007;
+    int n = strlen(s), q[5][2] = {{0, 6}, {0, 7}, {1, 3}, {4, 4}, {2, 4}};
+    long long hf[16] = {0}, hb[16] = {0}, pw[16] = {1};
+    for (int i = 0; i < n; i++) {
+        hf[i + 1] = (hf[i] * B + s[i]) % M;
+        hb[i + 1] = (hb[i] * B + s[n - 1 - i]) % M;
+        pw[i + 1] = pw[i] * B % M;
+    }
+    for (int k = 0; k < 5; k++) {
+        int l = q[k][0], r = q[k][1], L = r - l + 1, a = n - 1 - r;
+        long long f = ((hf[r + 1] - hf[l] * pw[L]) % M + M) % M, b = ((hb[a + L] - hb[a] * pw[L]) % M + M) % M;
+        printf("%s%s", f == b ? "True" : "False", k < 4 ? " " : "\n");
+    }
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <string>
+#include <utility>
+#include <vector>
+using namespace std;
+
+vector<bool> palindromes(const string& s, const vector<pair<int, int>>& queries) {
+    const long long B = 131, M1 = 1000000007, M2 = 998244353;
+    int n = s.size();
+    vector<long long> f1(n + 1), f2(n + 1), b1(n + 1), b2(n + 1), p1(n + 1, 1), p2(n + 1, 1);
+    for (int i = 0; i < n; i++) {
+        f1[i + 1] = (f1[i] * B + s[i]) % M1; f2[i + 1] = (f2[i] * B + s[i]) % M2;
+        b1[i + 1] = (b1[i] * B + s[n - 1 - i]) % M1; b2[i + 1] = (b2[i] * B + s[n - 1 - i]) % M2;
+        p1[i + 1] = p1[i] * B % M1; p2[i + 1] = p2[i] * B % M2;
+    }
+    auto get = [&](const vector<long long>& h, const vector<long long>& p, long long M, int a, int L) { return ((h[a + L] - h[a] * p[L]) % M + M) % M; };
+    vector<bool> out;
+    for (auto [l, r] : queries) {
+        int L = r - l + 1, a = n - 1 - r;
+        out.push_back(get(f1, p1, M1, l, L) == get(b1, p1, M1, a, L) && get(f2, p2, M2, l, L) == get(b2, p2, M2, a, L));
+    }
+    return out;
+}
+
+int main() {
+    auto r = palindromes("abacabad", {{0, 6}, {0, 7}, {1, 3}, {4, 4}, {2, 4}});
+    for (size_t i = 0; i < r.size(); i++) printf("%s%s", r[i] ? "True" : "False", i + 1 < r.size() ? " " : "\n");
+}
+```
+
+```python
+def palindromes(s, queries):
+    B, M1, M2 = 131, 1000000007, 998244353
+    n = len(s)
+    f1, f2, b1, b2 = [0] * (n + 1), [0] * (n + 1), [0] * (n + 1), [0] * (n + 1)
+    p1, p2 = [1] * (n + 1), [1] * (n + 1)
+    for i in range(n):
+        c, d = ord(s[i]), ord(s[n - 1 - i])
+        f1[i + 1] = (f1[i] * B + c) % M1
+        f2[i + 1] = (f2[i] * B + c) % M2
+        b1[i + 1] = (b1[i] * B + d) % M1
+        b2[i + 1] = (b2[i] * B + d) % M2
+        p1[i + 1] = p1[i] * B % M1
+        p2[i + 1] = p2[i] * B % M2
+    out = []
+    for l, r in queries:
+        L, a = r - l + 1, n - 1 - r     # s[l..r] backwards starts at n-1-r in reversed s
+        same1 = (f1[r + 1] - f1[l] * p1[L]) % M1 == (b1[a + L] - b1[a] * p1[L]) % M1
+        same2 = (f2[r + 1] - f2[l] * p2[L]) % M2 == (b2[a + L] - b2[a] * p2[L]) % M2
+        out.append(same1 and same2)
+    return out
+
+
+print(*palindromes("abacabad", [(0, 6), (0, 7), (1, 3), (4, 4), (2, 4)]))
+```
+
+```text
+True False False True True
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'Equal hashes mean the strings are', o:['certainly equal','probably equal','certainly different','the same length'], a:1, w:'Different strings can collide, rarely.'},
+{q:'Rolling to the next window needs', o:['rehashing all m letters','removing the first letter\'s term, multiplying by B, adding the new letter','sorting the window','a new modulus'], a:1, w:'Three operations, whatever m is.'},
+{q:'With prefix hashes H, hash(s[a..a+L−1]) is', o:['H[a+L] − H[a]','H[a+L] − H[a]·B^L (mod M)','H[a]·H[L]','H[L] − H[a]'], a:1, w:'Shift H[a] up by L places before subtracting.'},
+{q:'Why does binary search work for the longest repeated substring?', o:['Strings are sorted','A repeat of length L implies repeats of every shorter length','Hashes are monotone','It doesn\'t'], a:1, w:'Take a prefix of each copy.'},
+{q:'Why use two moduli when comparing pieces by hash alone?', o:['Speed','To make a collision about as unlikely as both failing at once','Python needs it','To sort the hashes'], a:1, w:'Roughly 1/(M₁·M₂).'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Many patterns of one length.** You have 10 000 patterns, all 8 letters long. How does Rabin-Karp find all of them in a text in one pass?
+
+<details>
+<summary>Answer</summary>
+
+Put the patterns' hashes in a hash set (or a map to the patterns). Roll the 8-letter window across the text, and for each window whose hash is in the set, compare its letters with the patterns that have that hash. That is O(*n* + total pattern length) expected. Different lengths need one pass per length, or Aho-Corasick (the last stop on this line).
+
+</details>
+
+**2. Comparing substrings in sorted order.** How can hashes decide which of two substrings comes first alphabetically in O(log *n*)?
+
+<details>
+<summary>Answer</summary>
+
+Binary search for the length of their longest common prefix, comparing hashes of prefixes of each length. Then compare the next letter (or, if one is a prefix of the other, the shorter comes first). This lets you sort suffixes by hashing in O(*n* log² *n*), a simple alternative to building a suffix array.
+
+</details>
+
+**3. The window that wins.** Why does Rabin-Karp verify a hit by comparing letters, and why is that not slow?
+
+<details>
+<summary>Answer</summary>
+
+A hash hit can be a collision, so only the letter comparison proves a match. Real matches have to be reported anyway, and false hits happen with probability about 1/*M* per window, so with *M* near 10⁹ the verification time is the size of the output plus almost nothing.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+Palindromes get an exact linear-time algorithm of their own: Manacher's algorithm finds the longest palindrome around every centre of a string in O(*n*), reusing what it learned about the palindromes it has already seen.

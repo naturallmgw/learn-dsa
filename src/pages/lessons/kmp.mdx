@@ -1,0 +1,820 @@
+---
+layout: ../../layouts/Lesson.astro
+title: "Pattern matching and KMP"
+module: k1
+meta: about 50 minutes · 2 programs · 3 challenges · 5 quiz questions
+lede: "Finding a pattern in a text by trying every starting position can cost the text length times the pattern length, because after each mismatch it starts over one place to the right and compares letters it has already seen. The Knuth–Morris–Pratt algorithm never looks back. A table built from the pattern alone, the prefix function, says how far the pattern can slide after a mismatch without missing a match, so the whole search takes O(n + m). The same table finds a string's shortest repeating period and the shortest palindrome you can make from it."
+---
+import Fig from '../../components/Fig.astro';
+import Code from '../../components/Code.astro';
+import Callout from '../../components/Callout.astro';
+import Quiz from '../../components/Quiz.astro';
+import Viz from '../../components/Viz.astro';
+import Challenge from '../../components/Challenge.astro';
+
+## <span class="sec-tag">The picture</span>Reuse what already matched
+
+<Fig name="k1-kmp" wide caption="A mismatch after five matching letters doesn't mean starting again from the text's second letter. The matched part is known to be the pattern's own first five letters, and the prefix function says the longest of its endings that is also a beginning: here 'aba'. Sliding the pattern to line that up skips every start that couldn't work." />
+
+Three ideas carry this stop:
+
+1. **A border is a prefix that is also a suffix.** "aba" is a border of "ababa"; "abab" has border "ab". The prefix function π[*i*] is the length of the longest proper border of the pattern's first *i* + 1 letters.
+2. **After a mismatch with *j* letters matched, continue with π[*j* − 1] letters matched.** Any shorter slide would line up a prefix that isn't a suffix of what matched, so it can't succeed; this one loses nothing.
+3. **The text pointer only moves forward.** Each text letter is matched once and can cause a chain of fall-backs, but the number of matched letters only grows by one per text letter, so the fall-backs add up to at most *n*. Total: O(*n* + *m*), with π built the same way in O(*m*).
+
+## <span class="sec-tag">The idea</span>Building π, then searching
+
+```text
+prefix_function(p):             π[0] = 0;  k = 0
+                                for i in 1 .. m−1:
+                                    while k > 0 and p[i] ≠ p[k]:  k = π[k−1]      # fall back to a shorter border
+                                    if p[i] == p[k]:  k += 1
+                                    π[i] = k
+
+search(t, p):                   k = 0                                            # letters of p matched so far
+                                for i in 0 .. n−1:
+                                    while k > 0 and t[i] ≠ p[k]:  k = π[k−1]
+                                    if t[i] == p[k]:  k += 1
+                                    if k == m:  report a match at i − m + 1;   k = π[m−1]
+```
+
+The search is the same loop as the table, run over the text: building π is "searching for the pattern in itself".
+
+### Periods and the shortest palindrome
+
+If a string of length *n* has longest border *b*, then *p* = *n* − *b* is its shortest period: letter *i* equals letter *i* + *p* everywhere. When *p* divides *n*, the string is *n*/*p* copies of its first *p* letters; "abcabcabc" has border 6 and period 3. And the longest palindrome at the start of *s* is the longest border of *s* + "#" + reverse(*s*), which tells you the fewest letters to add in front to make *s* a palindrome.
+
+<Callout kind="core" title="KMP in practice">
+Library `find` functions usually use simpler methods (Boyer–Moore–Horspool, or two-way matching, which glibc and C++'s `std::boyer_moore_searcher` offer) that skip ahead on typical text. KMP's strengths are its guaranteed worst case, reading the text strictly left to right, which suits streams, and the prefix function itself, which shows up all over string problems.
+</Callout>
+
+## <span class="sec-tag">Watch it run</span>Filling in π
+
+<Viz kind="prefix-fn" args="ababaca" caption="Each new letter either extends the current border, or makes k fall back through shorter borders until one can be extended (or none is left). Try abcabcabc, whose period 3 falls out at the end, and aabaaab." />
+
+## <span class="sec-tag">The code</span>Searching, then reusing the table
+
+<Code title="1. The prefix function and KMP search, against the naive search">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+void prefix_function(const char* p, int m, int* pi) {
+    pi[0] = 0;
+    for (int i = 1, k = 0; i < m; i++) {
+        while (k > 0 && p[i] != p[k]) k = pi[k - 1];
+        if (p[i] == p[k]) k++;
+        pi[i] = k;
+    }
+}
+
+// fills found[] with match positions; returns how many; *comps counts letter comparisons
+int kmp(const char* t, int n, const char* p, int m, int* found, long long* comps) {
+    int* pi = malloc(m * sizeof(int)), cnt = 0, k = 0;
+    prefix_function(p, m, pi);
+    for (int i = 0; i < n; i++) {
+        while (1) {
+            (*comps)++;
+            if (t[i] == p[k]) { k++; break; }
+            if (k == 0) break;
+            k = pi[k - 1];
+        }
+        if (k == m) { found[cnt++] = i - m + 1; k = pi[m - 1]; }
+    }
+    free(pi);
+    return cnt;
+}
+
+int naive(const char* t, int n, const char* p, int m, int* found, long long* comps) {
+    int cnt = 0;
+    for (int i = 0; i + m <= n; i++) {
+        int j = 0;
+        while (j < m) { (*comps)++; if (t[i + j] != p[j]) break; j++; }
+        if (j == m) found[cnt++] = i;
+    }
+    return cnt;
+}
+
+int main(void) {
+    const char* w = "aabaaab";
+    int pi[16];
+    prefix_function(w, 7, pi);
+    printf("prefix function of %s:", w);
+    for (int i = 0; i < 7; i++) printf(" %d", pi[i]);
+    printf("\n");
+
+    int found[16];
+    long long ck = 0, cn = 0;
+    int c = kmp("abababcababa", 12, "aba", 3, found, &ck);
+    naive("abababcababa", 12, "aba", 3, found + 8, &cn);
+    printf("aba in abababcababa: found at");
+    for (int i = 0; i < c; i++) printf(" %d", found[i]);
+    printf("; naive made %lld comparisons, KMP %lld\n", cn, ck);
+
+    int n = 10001, m = 500;
+    char* t = malloc(n + 1); char* p = malloc(m + 1);
+    memset(t, 'a', n - 1); t[n - 1] = 'b'; t[n] = 0;
+    memset(p, 'a', m - 1); p[m - 1] = 'b'; p[m] = 0;
+    ck = cn = 0;
+    kmp(t, n, p, m, found, &ck);
+    naive(t, n, p, m, found + 8, &cn);
+    printf("%d letters a...ab, pattern a...ab of %d: naive %lld comparisons, KMP %lld; match at %d\n", n, m, cn, ck, found[0]);
+    free(t); free(p);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <string>
+#include <vector>
+using namespace std;
+
+vector<int> prefix_function(const string& p) {
+    vector<int> pi(p.size());
+    for (size_t i = 1, k = 0; i < p.size(); i++) {
+        while (k > 0 && p[i] != p[k]) k = pi[k - 1];
+        if (p[i] == p[k]) k++;
+        pi[i] = k;
+    }
+    return pi;
+}
+
+vector<int> kmp(const string& t, const string& p, long long& comps) {
+    auto pi = prefix_function(p);
+    vector<int> found;
+    size_t k = 0, m = p.size();
+    for (size_t i = 0; i < t.size(); i++) {
+        while (true) {
+            comps++;
+            if (t[i] == p[k]) { k++; break; }
+            if (k == 0) break;
+            k = pi[k - 1];
+        }
+        if (k == m) { found.push_back(i - m + 1); k = pi[m - 1]; }
+    }
+    return found;
+}
+
+vector<int> naive(const string& t, const string& p, long long& comps) {
+    vector<int> found;
+    for (size_t i = 0; i + p.size() <= t.size(); i++) {
+        size_t j = 0;
+        while (j < p.size()) { comps++; if (t[i + j] != p[j]) break; j++; }
+        if (j == p.size()) found.push_back(i);
+    }
+    return found;
+}
+
+int main() {
+    printf("prefix function of aabaaab:");
+    for (int v : prefix_function("aabaaab")) printf(" %d", v);
+    printf("\n");
+
+    long long ck = 0, cn = 0;
+    auto f = kmp("abababcababa", "aba", ck);
+    naive("abababcababa", "aba", cn);
+    printf("aba in abababcababa: found at");
+    for (int v : f) printf(" %d", v);
+    printf("; naive made %lld comparisons, KMP %lld\n", cn, ck);
+
+    string t = string(10000, 'a') + "b", p = string(499, 'a') + "b";
+    ck = cn = 0;
+    auto g = kmp(t, p, ck);
+    naive(t, p, cn);
+    printf("%zu letters a...ab, pattern a...ab of %zu: naive %lld comparisons, KMP %lld; match at %d\n", t.size(), p.size(), cn, ck, g[0]);
+}
+```
+
+```python
+def prefix_function(p):
+    pi = [0] * len(p)
+    k = 0
+    for i in range(1, len(p)):
+        while k > 0 and p[i] != p[k]:
+            k = pi[k - 1]               # fall back to a shorter border
+        if p[i] == p[k]:
+            k += 1
+        pi[i] = k
+    return pi
+
+
+def kmp(t, p):                          # (match positions, letter comparisons)
+    pi, k, m = prefix_function(p), 0, len(p)
+    found, comps = [], 0
+    for i, c in enumerate(t):
+        while True:
+            comps += 1
+            if c == p[k]:
+                k += 1
+                break
+            if k == 0:
+                break
+            k = pi[k - 1]
+        if k == m:
+            found.append(i - m + 1)
+            k = pi[m - 1]
+    return found, comps
+
+
+def naive(t, p):
+    found, comps = [], 0
+    for i in range(len(t) - len(p) + 1):
+        j = 0
+        while j < len(p):
+            comps += 1
+            if t[i + j] != p[j]:
+                break
+            j += 1
+        if j == len(p):
+            found.append(i)
+    return found, comps
+
+
+print("prefix function of aabaaab:", *prefix_function("aabaaab"))
+f, ck = kmp("abababcababa", "aba")
+_, cn = naive("abababcababa", "aba")
+print("aba in abababcababa: found at", *f, end="")
+print(f"; naive made {cn} comparisons, KMP {ck}")
+
+t, p = "a" * 10000 + "b", "a" * 499 + "b"
+g, ck = kmp(t, p)
+_, cn = naive(t, p)
+print(f"{len(t)} letters a...ab, pattern a...ab of {len(p)}: naive {cn} comparisons, KMP {ck}; match at {g[0]}")
+```
+
+```text
+prefix function of aabaaab: 0 1 0 1 2 2 3
+aba in abababcababa: found at 0 2 7 9; naive made 20 comparisons, KMP 13
+10001 letters a...ab, pattern a...ab of 500: naive 4751000 comparisons, KMP 19502; match at 9501
+```
+
+</Code>
+
+On the second example the naive search compares almost the whole pattern at each of 9 502 starts before failing at the last letter; KMP compares each text letter about twice.
+
+<Code title="2. Periods, counting matches and the shortest palindrome">
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+void prefix_function(const char* p, int m, int* pi) {
+    pi[0] = 0;
+    for (int i = 1, k = 0; i < m; i++) {
+        while (k > 0 && p[i] != p[k]) k = pi[k - 1];
+        if (p[i] == p[k]) k++;
+        pi[i] = k;
+    }
+}
+
+int count(const char* t, const char* p) {
+    int n = strlen(t), m = strlen(p), k = 0, c = 0;
+    int* pi = malloc(m * sizeof(int));
+    prefix_function(p, m, pi);
+    for (int i = 0; i < n; i++) {
+        while (k > 0 && t[i] != p[k]) k = pi[k - 1];
+        if (t[i] == p[k]) k++;
+        if (k == m) { c++; k = pi[m - 1]; }
+    }
+    free(pi);
+    return c;
+}
+
+char* shortest_palindrome(const char* s) {     // fewest letters added in front
+    int n = strlen(s);
+    char* u = malloc(2 * n + 2);
+    memcpy(u, s, n); u[n] = '#';
+    for (int i = 0; i < n; i++) u[n + 1 + i] = s[n - 1 - i];
+    int* pi = malloc((2 * n + 1) * sizeof(int));
+    prefix_function(u, 2 * n + 1, pi);
+    int keep = pi[2 * n], add = n - keep;      // keep = the longest palindrome at the start of s
+    char* out = malloc(n + add + 1);
+    for (int i = 0; i < add; i++) out[i] = s[n - 1 - i];
+    memcpy(out + add, s, n + 1);
+    free(u); free(pi);
+    return out;
+}
+
+int main(void) {
+    const char* words[5] = {"abcabcabc", "abcab", "aaaa", "abab", "x"};
+    int pi[16];
+    for (int w = 0; w < 5; w++) {
+        int n = strlen(words[w]);
+        prefix_function(words[w], n, pi);
+        int b = pi[n - 1], p = n - b;
+        printf("%s: border %d, period %d, %s\n", words[w], b, p, n % p == 0 && p < n ? "a repetition" : "not a repetition");
+    }
+
+    char* a = malloc(200000); char* b = malloc(200000); char* tmp = malloc(200000);
+    strcpy(a, "a"); strcpy(b, "ab");
+    while (strlen(b) < 100000) { strcpy(tmp, b); strcat(tmp, a); strcpy(a, b); strcpy(b, tmp); }
+    printf("Fibonacci word of %zu letters: abaab %d times, aabaa %d, bb %d\n", strlen(b), count(b, "abaab"), count(b, "aabaa"), count(b, "bb"));
+
+    const char* ps[3] = {"aacecaaa", "abcd", "racecar"};
+    for (int i = 0; i < 3; i++) { char* r = shortest_palindrome(ps[i]); printf("shortest palindrome from %s: %s\n", ps[i], r); free(r); }
+    free(a); free(b); free(tmp);
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <string>
+#include <vector>
+using namespace std;
+
+vector<int> prefix_function(const string& p) {
+    vector<int> pi(p.size());
+    for (size_t i = 1, k = 0; i < p.size(); i++) {
+        while (k > 0 && p[i] != p[k]) k = pi[k - 1];
+        if (p[i] == p[k]) k++;
+        pi[i] = k;
+    }
+    return pi;
+}
+
+int count(const string& t, const string& p) {
+    auto pi = prefix_function(p);
+    size_t k = 0;
+    int c = 0;
+    for (char ch : t) {
+        while (k > 0 && ch != p[k]) k = pi[k - 1];
+        if (ch == p[k]) k++;
+        if (k == p.size()) { c++; k = pi[k - 1]; }
+    }
+    return c;
+}
+
+string shortest_palindrome(const string& s) {
+    string r(s.rbegin(), s.rend());
+    int keep = prefix_function(s + "#" + r).back();
+    return r.substr(0, s.size() - keep) + s;
+}
+
+int main() {
+    for (string w : {"abcabcabc", "abcab", "aaaa", "abab", "x"}) {
+        int n = w.size(), b = prefix_function(w).back(), p = n - b;
+        printf("%s: border %d, period %d, %s\n", w.c_str(), b, p, n % p == 0 && p < n ? "a repetition" : "not a repetition");
+    }
+    string a = "a", b = "ab";
+    while (b.size() < 100000) { string next = b + a; a = b; b = next; }
+    printf("Fibonacci word of %zu letters: abaab %d times, aabaa %d, bb %d\n", b.size(), count(b, "abaab"), count(b, "aabaa"), count(b, "bb"));
+    for (string s : {"aacecaaa", "abcd", "racecar"}) printf("shortest palindrome from %s: %s\n", s.c_str(), shortest_palindrome(s).c_str());
+}
+```
+
+```python
+def prefix_function(p):
+    pi = [0] * len(p)
+    k = 0
+    for i in range(1, len(p)):
+        while k > 0 and p[i] != p[k]:
+            k = pi[k - 1]
+        if p[i] == p[k]:
+            k += 1
+        pi[i] = k
+    return pi
+
+
+def count(t, p):
+    pi, k, c = prefix_function(p), 0, 0
+    for ch in t:
+        while k > 0 and ch != p[k]:
+            k = pi[k - 1]
+        if ch == p[k]:
+            k += 1
+        if k == len(p):
+            c += 1
+            k = pi[k - 1]
+    return c
+
+
+def shortest_palindrome(s):             # fewest letters added in front
+    r = s[::-1]
+    keep = prefix_function(s + "#" + r)[-1]   # the longest palindrome at the start of s
+    return r[:len(s) - keep] + s
+
+
+for w in ["abcabcabc", "abcab", "aaaa", "abab", "x"]:
+    n = len(w)
+    b = prefix_function(w)[-1]
+    p = n - b
+    print(f"{w}: border {b}, period {p}, {'a repetition' if n % p == 0 and p < n else 'not a repetition'}")
+
+a, b = "a", "ab"
+while len(b) < 100000:
+    a, b = b, b + a
+print(f"Fibonacci word of {len(b)} letters: abaab {count(b, 'abaab')} times, aabaa {count(b, 'aabaa')}, bb {count(b, 'bb')}")
+for s in ["aacecaaa", "abcd", "racecar"]:
+    print(f"shortest palindrome from {s}: {shortest_palindrome(s)}")
+```
+
+```text
+abcabcabc: border 6, period 3, a repetition
+abcab: border 2, period 3, not a repetition
+aaaa: border 3, period 1, a repetition
+abab: border 2, period 2, a repetition
+x: border 0, period 1, not a repetition
+Fibonacci word of 121393 letters: abaab 28656 times, aabaa 10945, bb 0
+shortest palindrome from aacecaaa: aaacecaaa
+shortest palindrome from abcd: dcbabcd
+shortest palindrome from racecar: racecar
+```
+
+</Code>
+
+The Fibonacci word (each one is the previous two joined) is a classic test text for string algorithms: it is highly repetitive, yet never contains "bb", and its counts of short patterns sit right next to Fibonacci numbers (one less than 28 657 and 10 946).
+
+## <span class="sec-tag">Costs at a glance</span>Linear, guaranteed
+
+| Method | Preprocessing | Search, worst case | Extra memory |
+|---|---|---|---|
+| Naive | none | O(*n* · *m*) | none |
+| KMP | O(*m*) | O(*n*), at most 2*n* comparisons | *m* integers |
+| Boyer–Moore style | O(*m* + alphabet) | O(*n* · *m*) for simple versions, sublinear on typical text | a table per letter |
+
+## <span class="sec-tag">Your turn</span>Challenges
+
+<Challenge n="1" title="Every match">
+
+Write `find_all(text, pattern)` returning every position where `pattern` starts in `text`, overlapping matches included, in increasing order. It must handle texts of 200 000 letters and patterns of 100 000.
+
+```python
+def find_all(text, pattern):
+    m, out = len(pattern), []
+    for i in range(len(text) - m + 1):
+        j = 0
+        while j < m and text[i + j] == pattern[j]:
+            j += 1
+        if j == m:
+            out.append(i)
+    return out
+```
+
+```python
+find_all("abababcababa", "aba") ==> [0, 2, 7, 9]
+find_all("aaaa", "aa") ==> [0, 1, 2]
+find_all("abc", "abcd") ==> []
+find_all("a" * 200000 + "b" + "a" * 1000, "a" * 100000 + "b") ==> [100000]
+r = find_all(("abc" * 70000)[:200000], "abcab")
+len(r) ==> 66666
+sum(r) ==> 6666433335
+```
+
+<details>
+<summary>Solution</summary>
+
+Build π for the pattern and run KMP over the text, recording `i − m + 1` each time all `m` letters match and falling back to `π[m − 1]` so overlapping matches are found. The starter is the naive search: on the fourth test it compares up to 100 000 letters at each of 100 001 starts. (Comparing slices, `text[i:i + m] == pattern`, is the same method; it only runs faster because the comparing happens in C.)
+
+<Code title="Every match: solution">
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+int main(void) {
+    const char* t = "abababcababa"; const char* p = "aba";
+    int n = strlen(t), m = strlen(p), pi[16] = {0}, first = 1;
+    for (int i = 1, k = 0; i < m; i++) {
+        while (k > 0 && p[i] != p[k]) k = pi[k - 1];
+        if (p[i] == p[k]) k++;
+        pi[i] = k;
+    }
+    for (int i = 0, k = 0; i < n; i++) {
+        while (k > 0 && t[i] != p[k]) k = pi[k - 1];
+        if (t[i] == p[k]) k++;
+        if (k == m) { printf(first ? "%d" : " %d", i - m + 1); first = 0; k = pi[m - 1]; }
+    }
+    printf("\n");
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <string>
+#include <vector>
+using namespace std;
+
+vector<int> find_all(const string& t, const string& p) {
+    size_t m = p.size();
+    vector<int> pi(m), out;
+    if (m == 0 || m > t.size()) return out;
+    for (size_t i = 1, k = 0; i < m; i++) {
+        while (k > 0 && p[i] != p[k]) k = pi[k - 1];
+        if (p[i] == p[k]) k++;
+        pi[i] = k;
+    }
+    for (size_t i = 0, k = 0; i < t.size(); i++) {
+        while (k > 0 && t[i] != p[k]) k = pi[k - 1];
+        if (t[i] == p[k]) k++;
+        if (k == m) { out.push_back(i - m + 1); k = pi[m - 1]; }
+    }
+    return out;
+}
+
+int main() {
+    auto r = find_all("abababcababa", "aba");
+    for (size_t i = 0; i < r.size(); i++) printf("%d%s", r[i], i + 1 < r.size() ? " " : "\n");
+}
+```
+
+```python
+def find_all(text, pattern):
+    m = len(pattern)
+    if m == 0 or m > len(text):
+        return []
+    pi, k = [0] * m, 0
+    for i in range(1, m):
+        while k > 0 and pattern[i] != pattern[k]:
+            k = pi[k - 1]
+        if pattern[i] == pattern[k]:
+            k += 1
+        pi[i] = k
+    out, k = [], 0
+    for i, c in enumerate(text):
+        while k > 0 and c != pattern[k]:
+            k = pi[k - 1]
+        if c == pattern[k]:
+            k += 1
+        if k == m:
+            out.append(i - m + 1)
+            k = pi[m - 1]
+    return out
+
+
+print(*find_all("abababcababa", "aba"))
+```
+
+```text
+0 2 7 9
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="2" title="The repeating unit">
+
+For each string, find the length of the shortest piece that, repeated a whole number of times, makes the string ("abcabc" → 3, "abcab" → 5, because it isn't a whole number of copies of anything shorter). Write `periods(strings)` returning those lengths. It must handle strings of 720 720 letters.
+
+```python
+def periods(strings):
+    out = []
+    for s in strings:
+        n = len(s)
+        for p in range(1, n + 1):
+            if n % p == 0 and all(s[i] == s[i % p] for i in range(n)):
+                out.append(p)
+                break
+    return out
+```
+
+```python
+periods(["abcabcabc", "abcab", "aaaa", "x", "abab"]) ==> [3, 5, 1, 1, 2]
+periods(["ab" * 360359 + "ac", "abc" * 240240, "abcd" * 180180]) ==> [720720, 3, 4]
+periods([("abcab" * 144144)[:-1] + "x"]) ==> [720720]
+```
+
+<details>
+<summary>Solution</summary>
+
+With *b* the last value of the prefix function, *p* = *n* − *b* is the shortest period; the string is a whole number of copies exactly when *p* divides *n*, and otherwise the answer is *n*. The starter tests every divisor of 720 720 (there are 240) and, on these strings, most fail only at the last letter.
+
+<Code title="The repeating unit: solution">
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+int period(const char* s) {
+    int n = strlen(s), pi[64] = {0};
+    for (int i = 1, k = 0; i < n; i++) {
+        while (k > 0 && s[i] != s[k]) k = pi[k - 1];
+        if (s[i] == s[k]) k++;
+        pi[i] = k;
+    }
+    int p = n - pi[n - 1];
+    return n % p == 0 ? p : n;
+}
+
+int main(void) {
+    const char* w[5] = {"abcabcabc", "abcab", "aaaa", "x", "abab"};
+    for (int i = 0; i < 5; i++) printf("%d%s", period(w[i]), i < 4 ? " " : "\n");
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <string>
+#include <vector>
+using namespace std;
+
+vector<int> periods(const vector<string>& strings) {
+    vector<int> out;
+    for (auto& s : strings) {
+        int n = s.size();
+        vector<int> pi(n);
+        for (int i = 1, k = 0; i < n; i++) {
+            while (k > 0 && s[i] != s[k]) k = pi[k - 1];
+            if (s[i] == s[k]) k++;
+            pi[i] = k;
+        }
+        int p = n - pi[n - 1];
+        out.push_back(n % p == 0 ? p : n);
+    }
+    return out;
+}
+
+int main() {
+    auto r = periods({"abcabcabc", "abcab", "aaaa", "x", "abab"});
+    for (size_t i = 0; i < r.size(); i++) printf("%d%s", r[i], i + 1 < r.size() ? " " : "\n");
+}
+```
+
+```python
+def periods(strings):
+    out = []
+    for s in strings:
+        n = len(s)
+        pi, k = [0] * n, 0
+        for i in range(1, n):
+            while k > 0 and s[i] != s[k]:
+                k = pi[k - 1]
+            if s[i] == s[k]:
+                k += 1
+            pi[i] = k
+        p = n - pi[-1]
+        out.append(p if n % p == 0 else n)
+    return out
+
+
+print(*periods(["abcabcabc", "abcab", "aaaa", "x", "abab"]))
+```
+
+```text
+3 5 1 1 2
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+<Challenge n="3" title="Make it a palindrome">
+
+Write `shortest_palindrome(s)`: add as few letters as possible to the front of `s` to make a palindrome, and return the result. It must handle strings of 200 000 letters.
+
+```python
+def shortest_palindrome(s):
+    for k in range(len(s), -1, -1):
+        if s[:k] == s[:k][::-1]:
+            return s[k:][::-1] + s
+```
+
+```python
+shortest_palindrome("aacecaaa") ==> "aaacecaaa"
+shortest_palindrome("abcd") ==> "dcbabcd"
+shortest_palindrome("racecar") ==> "racecar"
+shortest_palindrome("") ==> ""
+s = "a" * 99999 + "bc" + "a" * 100000
+r = shortest_palindrome(s)
+len(r) ==> 300003
+r == r[::-1] ==> True
+r.endswith(s) ==> True
+```
+
+<details>
+<summary>Solution</summary>
+
+The longest palindrome at the start of *s* is the longest border of *s* + "#" + reverse(*s*): the "#" stops a border from running past *s*. Keep that part, and put the reverse of the rest in front. The starter tries every prefix from the longest down, copying and reversing each; on the big test it tries 100 000 of them.
+
+<Code title="Make it a palindrome: solution">
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+void shortest_palindrome(const char* s, char* out) {
+    int n = strlen(s), pi[64] = {0};
+    char u[64];
+    memcpy(u, s, n); u[n] = '#';
+    for (int i = 0; i < n; i++) u[n + 1 + i] = s[n - 1 - i];
+    int len = 2 * n + 1;
+    for (int i = 1, k = 0; i < len; i++) {
+        while (k > 0 && u[i] != u[k]) k = pi[k - 1];
+        if (u[i] == u[k]) k++;
+        pi[i] = k;
+    }
+    int add = n - pi[len - 1];
+    for (int i = 0; i < add; i++) out[i] = s[n - 1 - i];
+    strcpy(out + add, s);
+}
+
+int main(void) {
+    char out[64];
+    const char* w[3] = {"aacecaaa", "abcd", "racecar"};
+    for (int i = 0; i < 3; i++) { shortest_palindrome(w[i], out); printf("%s%s", out, i < 2 ? " " : "\n"); }
+    return 0;
+}
+```
+
+```cpp
+#include <cstdio>
+#include <string>
+#include <vector>
+using namespace std;
+
+string shortest_palindrome(const string& s) {
+    string r(s.rbegin(), s.rend()), u = s + "#" + r;
+    vector<int> pi(u.size());
+    for (size_t i = 1, k = 0; i < u.size(); i++) {
+        while (k > 0 && u[i] != u[k]) k = pi[k - 1];
+        if (u[i] == u[k]) k++;
+        pi[i] = k;
+    }
+    return r.substr(0, s.size() - pi.back()) + s;
+}
+
+int main() {
+    printf("%s %s %s\n", shortest_palindrome("aacecaaa").c_str(), shortest_palindrome("abcd").c_str(), shortest_palindrome("racecar").c_str());
+}
+```
+
+```python
+def shortest_palindrome(s):
+    r = s[::-1]
+    u = s + "#" + r
+    pi, k = [0] * len(u), 0
+    for i in range(1, len(u)):
+        while k > 0 and u[i] != u[k]:
+            k = pi[k - 1]
+        if u[i] == u[k]:
+            k += 1
+        pi[i] = k
+    return r[:len(s) - pi[-1]] + s
+
+
+print(shortest_palindrome("aacecaaa"), shortest_palindrome("abcd"), shortest_palindrome("racecar"))
+```
+
+```text
+aaacecaaa dcbabcd racecar
+```
+
+</Code>
+
+</details>
+
+</Challenge>
+
+## <span class="sec-tag">Check yourself</span>Quiz
+
+<Quiz q={[
+{q:'π[i] is the length of', o:['the longest palindrome ending at i','the longest proper prefix of p[0..i] that is also its suffix','the number of matches so far','the next position to compare'], a:1, w:'A border of the first i + 1 letters.'},
+{q:'What is π for "abab"?', o:['0 0 1 2','0 1 2 3','0 0 0 2','1 2 3 4'], a:0, w:'"ab" is the longest border of "abab".'},
+{q:'Why is KMP O(n + m) even with the inner while loop?', o:['The loop runs once','Each fall-back shortens the match, and the match grows by at most one per text letter','The text is short','It skips letters'], a:1, w:'Fall-backs are paid for by earlier growth.'},
+{q:'A string of length 12 has longest border 8. Its shortest period is', o:['8','4','12','3'], a:1, w:'Period = n − border = 4, and 4 divides 12: three copies.'},
+{q:'In s + "#" + reverse(s), why the "#"?', o:['Decoration','It stops a border from being longer than s','It marks the middle for printing','It speeds up the loop'], a:1, w:'The separator appears nowhere else, so no border crosses it.'},
+]} />
+
+## <span class="sec-tag">Practice</span>Exercises
+
+**1. Search through π alone.** How can you find all matches of *p* in *t* using only `prefix_function`, without a separate search loop?
+
+<details>
+<summary>Answer</summary>
+
+Compute π for *p* + "#" + *t* (with "#" in neither string). A match ends wherever π equals *m*; the match starts *m* − 1 positions earlier in *t*. This costs O(*n* + *m*) memory instead of O(*m*), but the code is only the one function.
+
+</details>
+
+**2. Counting how often each prefix occurs.** For every prefix of *s*, how many times does it occur in *s*?
+
+<details>
+<summary>Answer</summary>
+
+Start with a count of 1 for each prefix length *i* (it occurs at the start), add `cnt[π[i]] += 1` for every position, then pass counts down borders from the longest length to the shortest: `cnt[π[len − 1]] += cnt[len]`. Each occurrence of a long prefix ending somewhere is also an occurrence of each of its borders.
+
+</details>
+
+**3. The KMP automaton.** For a fixed alphabet, how can you avoid the while loop entirely during the search?
+
+<details>
+<summary>Answer</summary>
+
+Precompute `next[state][letter]` for states 0..*m*: if `p[state] == letter` it is `state + 1`, otherwise it is `next[π[state − 1]][letter]` (and 0 from state 0). That table takes O(*m* · alphabet) to build, and then each text letter costs exactly one lookup.
+
+</details>
+
+## <span class="sec-tag">Next stop</span>Where this goes
+
+The Z-algorithm computes, for every position, how long a prefix of the string starts there. It is another linear-time view of the same structure, often easier to use for matching and for questions about prefixes.
