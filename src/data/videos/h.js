@@ -10,4 +10,5 @@ export const VIDEOS = {
   "XaXsJJh-Q5Y": { title: "4.7 Traveling Salesperson Problem - Dynamic Programming", channel: "Abdul Bari", handle: "@abdul_bari", checked: '2026-12-26' },
   "lDPJqDCuBfk": { title: "Dynamic Programming on Trees | Graphs, Depth First Search | DSA", channel: "Saurav Prateek", handle: "@saurav_prateek_", checked: '2026-12-26' },
   "HnZKQJtGeHs": { title: "Convex Hull Trick - Dynamic Programming Optimisation", channel: "Algorithms Conquered", handle: "@AlgorithmsConquered", checked: '2026-12-26' },
+  "Pa4YwO8B8-w": { title: "Digit DP | Counting problems from A to B", channel: "Go code", handle: "@Gocode", checked: '2026-12-26' },
 };
