@@ -4,6 +4,7 @@ title: "Aho-Corasick"
 module: k6
 meta: about 50 minutes · 2 programs · 3 challenges · 5 quiz questions
 lede: "Searching a text for 1 000 words one at a time reads the text 1 000 times. Aho-Corasick reads it once. All the patterns go into one trie, and each node gets a failure link: where to continue when the next letter has no child, which is the longest end of the current string that is also the start of some pattern. It is KMP's prefix function spread over a tree. One pass over the text, plus the matches themselves, finds every occurrence of every pattern; this is how antivirus scanners, intrusion detectors and grep -F search for many strings at once."
+video: XWujo7KQL54
 ---
 import Fig from '../../components/Fig.astro';
 import Code from '../../components/Code.astro';

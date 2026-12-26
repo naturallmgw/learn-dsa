@@ -2,6 +2,7 @@
 // Layout for every lesson. Frontmatter: title, module (e.g. d1), meta, lede.
 // The previous and next stops come from the curriculum, so no links need setting by hand.
 import Base from './Base.astro';
+import Video from '../components/Video.astro';
 import { T, ALL, LEVELS } from '../data/curriculum.js';
 const { frontmatter: f } = Astro.props;
 const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
@@ -36,8 +37,17 @@ const href = (m) => `${base}lessons/${m.lesson}/`;
       </ol>
     </div></div>
     <div class="wrap lbody">
-      <div class="panel build"><p class="kicker">At this stop you'll solve</p><p>{me.build}</p></div>
+      <div class={`brief${f.video ? '' : ' novid'}`}>
+        {f.video && <div class="brief-v"><p class="kicker">Watch alongside</p><Video id={f.video} note={f.videoNote} /></div>}
+        <div class="panel build"><p class="kicker">At this stop you'll solve</p><p>{me.build}</p></div>
+      </div>
       <slot />
+      {f.more && f.more.length > 0 && (
+        <section class="more">
+          <h2>More to watch</h2>
+          <div class="more-g">{f.more.map((id) => <Video id={id} small />)}</div>
+        </section>
+      )}
       <div class="lfoot">
         <button class="done" type="button" data-m={f.module} aria-pressed="false">Mark stop complete</button>
         <div class="pn">

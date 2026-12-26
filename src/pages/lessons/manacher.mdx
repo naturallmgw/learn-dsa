@@ -4,6 +4,7 @@ title: "Palindromes and Manacher's algorithm"
 module: k4
 meta: about 45 minutes · 2 programs · 3 challenges · 5 quiz questions
 lede: "Every palindrome has a centre: a letter for odd lengths, a gap between two letters for even ones. Expanding outwards from each of the 2n − 1 centres finds every palindrome, but on a string like 'aaaa…' that costs O(n²). Manacher's algorithm uses the palindromes it has already found: inside a long palindrome the right half mirrors the left, so the radius at a centre on the right can start from the radius of its mirror image. Each letter is then compared outward only once, which gives the longest palindrome, and the number of palindromic substrings, in O(n)."
+video: nbTSfrEfo6M
 ---
 import Fig from '../../components/Fig.astro';
 import Code from '../../components/Code.astro';

@@ -351,4 +351,18 @@
     });
     upd(); el.appendChild(score);
   });
+
+  // YouTube: load the player only when the reader presses play
+  $$('.video[data-yt]').forEach(function (v) {
+    var btn = $('.yt-face', v); if (!btn) return;
+    btn.addEventListener('click', function () {
+      var f = document.createElement('iframe');
+      f.src = 'https://www.youtube.com/embed/' + encodeURIComponent(v.dataset.yt) + '?autoplay=1&rel=0';
+      f.referrerPolicy = 'strict-origin-when-cross-origin';
+      f.title = btn.getAttribute('aria-label').replace(/^Play the video: /, '');
+      f.allow = 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture';
+      f.allowFullscreen = true;
+      btn.replaceWith(f);
+    });
+  });
 })();

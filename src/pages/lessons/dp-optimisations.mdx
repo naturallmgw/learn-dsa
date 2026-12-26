@@ -4,6 +4,7 @@ title: "Making DP faster"
 module: h10
 meta: about 65 minutes · 2 programs · 3 challenges · 5-question quiz
 lede: "A correct DP can still be too slow. When each state looks back over a window of earlier states, or over all of them, the transitions cost O(n) each and the whole DP O(n²). Often the structure of the formula lets you do better: a deque gives the minimum of a sliding window in O(1); the convex hull trick turns a minimum over many earlier states into a query against a set of lines; and when the best choice moves in one direction, divide and conquer or Knuth's trick cuts the search. This stop builds the first two in full and shows where the others apply."
+video: HnZKQJtGeHs
 ---
 import Fig from '../../components/Fig.astro';
 import Code from '../../components/Code.astro';

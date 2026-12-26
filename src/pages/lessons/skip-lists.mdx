@@ -4,6 +4,7 @@ title: "Skip lists"
 module: j7
 meta: about 45 minutes · 2 programs · 3 challenges · 5 quiz questions
 lede: "A sorted linked list is easy to keep sorted, but finding anything in it means walking from the front. A skip list adds express lanes: every node is in the bottom lane, about half of them also in the lane above, a quarter in the lane above that, and so on, decided by coin flips. A search rides the top lane until it would overshoot, drops a lane, and repeats, which takes O(log n) steps on average. It does the job of a balanced tree with no rotations at all, and with a width on each link it can also find the k-th element."
+video: ol-FaNLXlR0
 ---
 import Fig from '../../components/Fig.astro';
 import Code from '../../components/Code.astro';

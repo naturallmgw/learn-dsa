@@ -4,6 +4,7 @@ title: "Rabin-Karp and rolling hashes"
 module: k3
 meta: about 50 minutes · 2 programs · 3 challenges · 5 quiz questions
 lede: "Comparing two strings letter by letter costs their length. A hash turns a string into a single number, so comparing two hashes costs O(1). A polynomial hash can also be rolled: the hash of the next window of a text comes from the previous one with one subtraction, one multiplication and one addition. That gives Rabin-Karp matching, and with prefix hashes, the hash of any substring in O(1), which answers 'are these two pieces equal?', finds the longest repeated substring with a binary search, and checks palindromes. The price is a small chance of collisions, which you either verify or make negligible."
+video: qQ8vS2btsxI
 ---
 import Fig from '../../components/Fig.astro';
 import Code from '../../components/Code.astro';

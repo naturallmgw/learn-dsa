@@ -4,6 +4,7 @@ title: "Fenwick trees"
 module: j2
 meta: about 50 minutes · 2 programs · 3 challenges · 5-question quiz
 lede: "A Fenwick tree, or binary indexed tree, keeps running totals of an array that keeps changing. Updating one number and asking for the sum of a prefix both take O(log n), and the whole thing is an ordinary array plus two loops of three lines each. The secret is the lowest-set-bit trick: cell i stores the sum of a block whose length is i AND −i. This stop builds the tree, extends it to range updates, and uses it to count inversions in a list of 200 000 numbers in a fraction of a second."
+video: RgITNht_f4Q
 ---
 import Fig from '../../components/Fig.astro';
 import Code from '../../components/Code.astro';

@@ -4,6 +4,7 @@ title: "Floyd-Warshall and all-pairs paths"
 module: f8
 meta: about 45 minutes · 2 programs · 3 challenges · 5-question quiz
 lede: "Sometimes you want the shortest distance between every pair of vertices: a table of travel times, or \"which city is closest to everything\". Floyd-Warshall builds that whole table with three nested loops and no queue at all. The idea is dynamic programming: first allow no stops in the middle, then allow vertex A, then A and B, and so on, improving the table each time. It is O(V³), fine for a few hundred vertices, and it handles negative edges too."
+video: 4NQ3HnhyNfQ
 ---
 import Fig from '../../components/Fig.astro';
 import Code from '../../components/Code.astro';

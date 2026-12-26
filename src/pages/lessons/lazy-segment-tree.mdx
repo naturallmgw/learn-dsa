@@ -4,6 +4,7 @@ title: "Lazy propagation"
 module: j4
 meta: about 55 minutes · 2 programs · 3 challenges · 5-question quiz
 lede: "A plain segment tree updates one element at a time. To add 5 to every element from l to r, it would have to touch every leaf in the range, which is O(n) for a long range. Lazy propagation fixes that: update the O(log n) nodes that cover the range, and leave each of them a note saying what its children still owe. The note is passed down only when a later operation needs to look inside. This stop builds range add with range sum, then range assign, and a switchboard of lights that can be flipped and counted by range."
+video: CN0N1ddJ9hA
 ---
 import Fig from '../../components/Fig.astro';
 import Code from '../../components/Code.astro';

@@ -4,6 +4,7 @@ title: "Pattern matching and KMP"
 module: k1
 meta: about 50 minutes · 2 programs · 3 challenges · 5 quiz questions
 lede: "Finding a pattern in a text by trying every starting position can cost the text length times the pattern length, because after each mismatch it starts over one place to the right and compares letters it has already seen. The Knuth–Morris–Pratt algorithm never looks back. A table built from the pattern alone, the prefix function, says how far the pattern can slide after a mismatch without missing a match, so the whole search takes O(n + m). The same table finds a string's shortest repeating period and the shortest palindrome you can make from it."
+video: V5-7GzOfADQ
 ---
 import Fig from '../../components/Fig.astro';
 import Code from '../../components/Code.astro';
